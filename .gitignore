@@ -1,0 +1,15 @@
+# Account session — never commit or share
+.roblosecurity
+
+# Installed dependencies and derived caches
+node_modules/
+.cache/
+
+# Debug output
+*.log
+.chrome-test/
+*.pcapng
+*.etl
+
+# App metadata
+.freebuff/

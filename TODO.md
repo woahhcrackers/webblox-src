@@ -1,0 +1,239 @@
+# TODO
+
+State as of the last session: a full join to RIVALS works (lobby, avatars, chat, scoreboard),
+asset requests return 200, and the text double-draw at scaled displays is fixed. The visual
+issues below are the remaining gap against native.
+
+---
+
+## Open — rendering
+
+### 1. Map-tile previews and the lobby Play button have no artwork
+**Status:** reproduced in a clean profile, **not isolated**.
+
+Both are missing while the engine logs **no** asset load failure for them, and the proxy log
+shows no 4xx for any image. Asset resolution and HTTP are therefore not the cause; something
+draws them wrong or drops them silently.
+
+Next steps, in order:
+1. Log the `errors` array of every `/v1/assets/batch` response. Roblox answers `200` with
+   per-id errors for refused assets, and the engine drops those without logging — this is the
+   one blind spot left. If a tile's id appears there, it is an asset problem after all.
+2. Capture the map screen (click "Play" while in the lobby) and diff its frames against the
+   native client at the same camera. Anything that differs consistently is the shape of the
+   bug (image missing vs. image black vs. image present but not drawn).
+3. Check whether the elements are `ImageLabel`s at all. If they are `ViewportFrame`s or
+   `EditableImage`s, the cause is a renderer/feature gap rather than a texture.
+
+### 2. Some VFX render with the wrong colour
+**Status:** reported, not reproduced deterministically.
+
+Particle textures are present in the bundle and no longer fail to decode (that was fixed by
+the content import). Candidates, cheapest first:
+- emissive/colour-sequence handling in the wasm renderer,
+- texture `Color3` tint applied twice,
+- sRGB vs linear sampling for the specific texture format.
+
+Reproduce by finding a scene with a known native appearance (the lobby fire/portal) and
+comparing pixel values, not by eye alone.
+
+### 3. Premium/rank name-tag badges render as black pills
+**Status:** observed in screenshots, cause unknown.
+
+Small dark rectangles sit where badges should be, on name tags and scoreboard rows. Consistent
+with a blocked thumbnail placeholder **or** a texture uploaded as all-black. Verify by
+checking whether any `thumbnails`/`assetdelivery` call backs those elements at all; if not,
+they are drawn from an image asset and the batch-errors log above will name it.
+
+---
+
+## Open — tooling
+
+### 4. Opt-in asset audit
+Add `ASSET_LOG=1` to the server that records, per join:
+- every asset id the engine requests (from `/v1/assets/batch` bodies),
+- every id Roblox refuses (from the response `errors` array),
+- the instance path when the engine logs a failure.
+
+This turns "some images are missing" into a list of ids that can be checked with one `curl`.
+Keep it off by default; ids only, never tokens or tickets.
+
+### 5. Confirm the DPI fix on real hardware
+The `renderScale` fix is verified at emulated 2×. Confirm on an actual 125 %, 150 % and 200 %
+display, and check that switching monitors mid-session does not leave a stale ratio.
+
+---
+
+## Open — caching and benchmarking
+
+### 6. Prune `.cache/enc`
+The compression cache is keyed by path + size and never evicts. Add a startup sweep that drops
+entries no longer matching a file, and cap the total (~65 MB today).
+
+### 7. Re-measure after the content import
+The published numbers predate the 2,730-file content import. Re-run the cold/warm measurement
+(transfer, engine-ready time, wasm cache hit) and update the table in the README.
+
+---
+
+## Open — code health
+
+### 8. Split `server.js`
+It is ~1,290 lines covering static serving, metadata patching, the API/CDN proxy with its LRU,
+the join flow, and the UDP relay. Split into
+`serve-static.js`, `proxy.js`, `join.js`, `relay.js` once the rendering work stops churning it.
+No behaviour change intended.
+
+### 9. Make the port configurable
+`PORT` is a constant (`3000`). A second instance for comparison testing currently needs a code
+edit. Read `process.env.PORT` with `3000` as the default.
+
+### 10. Smoke test
+A script that boots the server, requests `/games/start`, a handful of engine assets, the
+metadata table and a proxy URL, and asserts status + content type. Enough to catch a broken
+bundle path or a missing dependency without opening a browser.
+
+---
+
+## Open — FPS performance
+
+### 11. Establish a frame-time baseline before changing anything
+**Status:** not measured. No optimisation claim goes into the README until this exists.
+
+The client already exposes the instruments:
+- `window.Module.get_render_time_ms()` — engine render time,
+- `window.startMicroProfile()` / `stopMicroProfile()` / `dumpMicroProfile(seconds, frames)` —
+  engine microprofile HTML with per-pass timings,
+- Chrome tracing (CDP `Tracing`, or `chrome://tracing`) for main-thread, worker and GPU time.
+
+Capture, for each scene (lobby standing, lobby with effects, mid-duel, map screen):
+1. FPS and 1 % low over 60 s, window visible, effective `renderScale` = 1;
+2. `get_render_time_ms()` samples, not just averages;
+3. GPU renderer string (`WEBGL_debug_renderer_info`), canvas size, device pixel ratio;
+4. the native client at the same place, camera and player count, as the reference point.
+
+Store the table in the README once it exists, with the machine spec next to it.
+
+### 12. Find the dominant frame cost
+Each hypothesis gated on a measurement from #11, ordered by expected payoff:
+- **Fill rate / overdraw.** RIVALS' lobby is transparency-heavy. Compare 1280×720 against
+  1920×1080: frame time scaling with pixels means fill-bound, flat means CPU/draw-call bound.
+- **Resolution.** Compare `renderScale` 1 / 0.75 / 0.5. If fill-bound, this is the cheapest
+  lever available without touching the engine.
+- **Shadows and lighting.** Toggle lighting quality flags; shadow map size is a common cost in
+  wasm graphics ports.
+- **Draw calls / batching.** The microprofile render pass shows whether instancing collapses
+  when many parts share a mesh.
+- **Wasm SIMD / threads.** Confirm the build uses SIMD and whether pthreads are active
+  (`navigator.hardwareConcurrency`, worker count in the console). A single-threaded render or
+  physics loop is a hard ceiling no JS change can lift.
+- **Frame pacing vs raw FPS.** Check whether stutter is periodic (GC, texture decode, relay
+  bursts) rather than constant; that changes the fix entirely.
+
+### 13. Adaptive quality and an FPS cap
+Once #12 names the cost: target-FPS cap (stop rendering frames nobody sees), dynamic
+`renderScale` (drop while moving, restore when idle), and a small quality preset. Persist the
+choice per machine.
+
+---
+
+## Open — overall optimisation
+
+### 14. Startup, memory and network budgets
+**Startup** — the client already logs `[WASM-TIMING]`, `[encode]` and per-request proxy lines;
+turn them into a cold-vs-warm comparison and record it. Known big items on the first load:
+16 MB CJK font, 14 MB `InExperience.rbxm`, 4.1 MB shader pack, 3.3 MB metadata (already gzipped
+to ~279 KB). Skip the CJK font unless the locale actually needs it; prefetch the wasm in
+parallel with settings + locale instead of after them.
+
+**Memory** — sample `performance.memory` and wasm heap growth over a 10-minute session. The
+heap is fixed by `FIntWasmMemoryPages` (32768 pages ≈ 2 GB); confirm actual RSS and whether
+it ever fails to grow. Add texture/asset eviction only if a leak is measured.
+
+**Network / proxy** — log the cache hit rate (`[cache] proxy …`) over a full session; dedupe
+identical in-flight batch requests (236+ per join today); review per-host TTLs. On the relay,
+try `RELAY_RCVBUF`/`RELAY_SNDBUF` tuning and batched WebSocket writes instead of one syscall
+per datagram.
+
+**Rule:** every item lands with a before/after number in the README, otherwise it does not
+land.
+
+---
+
+## Open — asset loading
+
+### 15. Degrade refused assets predictably
+- One consolidated console line per refused id plus a counter, instead of silence (blocked ids
+  currently surface only through a failed image load, if at all).
+- Experiment: substitute a neutral transparent PNG for CDN `UnapprovedImage` URLs at the proxy,
+  so blocked thumbnails render as an empty slot rather than a black pill.
+- State the retry policy explicitly: never retry `403`/`404`, retry `429`/`5xx` with jittered
+  backoff, cap attempts per asset.
+- Verify end to end that `200`-with-`errors` batch responses get the 60 s TTL (implemented, not
+  yet proven by a log line).
+
+### 16. Prefetch the first frame
+- Right after the join script, request what the lobby needs (UI icons, local avatar, equipped
+  weapons) instead of discovering them one by one — the first seconds currently pop in.
+- Re-test `FFlagWasmPrefetchAllAssets` behind a flag and measure startup cost against pop-in.
+
+### 17. Automate the content import
+The 2,730-file copy from `%LOCALAPPDATA%\Roblox\Versions` was done by hand. Add
+`tools/import-content.js` that finds the newest installed player, copies only files the bundle
+lacks, skips the native D3D/Vulkan shader packs, writes a manifest (count, bytes, source
+version) and lists what is still missing. Required to survive an engine update.
+
+---
+
+## Open — Roblox sign-in
+
+### 18. Replace the manual cookie with a real sign-in flow
+**Status:** manual. `.roblosecurity` was removed from the folder; the running server still
+holds the session in memory, so the next restart needs the cookie re-pasted.
+
+Roblox does not publish an OAuth flow that hands a client session cookie to third-party apps,
+so the workable design is to let the user sign in through a real browser and capture the
+session from that profile. Passwords never touch this code.
+
+Plan:
+1. `login.js`: launch a dedicated Chrome profile with `--remote-debugging-port` at
+   `https://www.roblox.com/login`, poll CDP `Storage.getCookies` until `.ROBLOSECURITY` appears,
+   write it atomically to `.roblosecurity` with owner-only permissions, then close the window.
+2. UI state: `Signed in as <name>` via `users.roblox.com/v1/users/authenticated`, with
+   "Sign in" / "Sign out" actions.
+3. Persist rotation: the server already receives rotated `set-cookie` values; write the newest
+   cookie back to disk (opt-in, 0600) so a restart does not silently log the user out.
+4. Expiry: detect `401`, show "Session expired — sign in again", and never loop on failed joins.
+5. Sign out: delete the file, clear the in-memory jar and session-scoped caches (account,
+   thumbnails).
+6. Never log the value; redact it from errors; keep it in `.gitignore` (already).
+
+Tests: fresh sign-in, restart persistence, expiry, sign-out, and two accounts in sequence with
+no cache bleed.
+
+---
+
+## Done
+
+- [x] Engine bundle served locally; load screen and join flow wired end to end.
+- [x] Session cookie handling, join UA fallback, `gameFqdn` patch, UDMUX token injection.
+- [x] Local relay (WS → UDP) with per-channel bridging and redacted diagnostics.
+- [x] wasm delivered as zstd (~30.8 MB, under Chrome's ~40 MB cache limit); immutable assets,
+      gzip for text/JSON, in-memory proxy cache — reload transfer down to ~0.4 MB.
+- [x] Missing 2,730 content files imported from the installed player (sounds, R6 meshes,
+      fonts, particles, sky, cursors).
+- [x] Metadata reconciliation so files on disk that the table lacks are still served.
+- [x] Native text fields made transparent — no white box over focused chat input.
+- [x] Device-pixel-ratio double-draw fixed via `renderScale` (verified at 2×).
+
+---
+
+## Known limitations
+
+- Four asset ids are refused by Roblox for every requester (`403`, code 19); the native client
+  only shows them from its local KTX2 cache. They cannot be fetched or reconstructed here.
+- The engine must run in a visible tab: background/occluded windows throttle the animation
+  frame loop and startup stalls at "Loading experience…".
+- Browsers without JSPI/`exnref` cannot run the client at all.
+- No guarantee that a future engine build keeps the patched `WasmPlayer.js`/`WebFlags.json`
+  contract; see "Changing the engine build" in the README.

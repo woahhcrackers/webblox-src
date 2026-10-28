@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script>
+    window._tl=[];
+    ['log','warn','error'].forEach(l=>{const o=console[l];console[l]=function(...a){
+      const m=a.map(x=>typeof x==='object'?JSON.stringify(x):String(x)).join(' ');
+      if(/transport|relay|connect|channel|raknet|join|Flags|WebFlags|selectedTransport|WHIP|WebRTC|local-relay|ch\d|gamejoin|failure|disconnect|kick|NetStack|CONNECTED|DISCONNECTED|RbxTransport|forward|status|HttpResponse|cors|WASM-TIMING|LoadingScreen/i.test(m))
+        window._tl.push('['+l+'] '+m);
+      o.apply(console,a);
+    };});
+  </script>
+  <script>
+    // XHR interceptor: rewrite cross-origin requests through the local proxy.
+    // This replaces the service worker approach which doesn't work in all browsers.
+    (function(){
+      var origin = location.origin;
+      var proxyPrefix = origin + '/__proxy__/';
+
+      function isCrossOrigin(url) {
+        if (!url) return false;
+        try {
+          if (!/^https?:\/\//i.test(url)) return false;
+          return new URL(url).origin !== origin;
+        } catch { return false; }
+      }
+
+      // Patch XMLHttpRequest.open
+      var _xhrOpen = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function(method, url) {
+        if (typeof url === 'string' && isCrossOrigin(url)) {
+          arguments[1] = proxyPrefix + url;
+        }
+        return _xhrOpen.apply(this, arguments);
+      };
+
+      // Patch fetch
+      var _fetch = window.fetch;
+      window.fetch = function(input, init) {
+        var url = typeof input === 'string' ? input : (input && input.url);
+        if (typeof url === 'string' && isCrossOrigin(url)) {
+          var newUrl = proxyPrefix + url;
+          if (typeof input === 'string') {
+            arguments[0] = newUrl;
+          } else if (input && typeof input === 'object') {
+            arguments[0] = new Request(newUrl, input);
+          }
+        }
+        return _fetch.apply(this, arguments);
+      };
+
+      console.log('[local] XHR/fetch interceptor active — cross-origin requests will be proxied');
+    })();
+  </script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Roblox Web Experience</title>
+  <link rel="icon" type="image/svg+xml" href="/038e4bd621bee962e64ed84fac16608407267adc/assets/favicon.svg" />
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #1b2a3b; }
+    /* The engine moves this container onto the exact rect of the focused Roblox TextBox and
+       paints the text itself. Anything visible here shows up as a white HTML box over the
+       game, so the fields are permanently transparent and never resizable. */
+    #input-container {
+      position: fixed; top: -9999px; left: -9999px;
+      overflow: hidden; pointer-events: none; background: transparent;
+    }
+    #input-container textarea,
+    #input-container input {
+      display: block; width: 100%; height: 100%; margin: 0; padding: 0;
+      border: 0; outline: 0; box-shadow: none;
+      background: transparent !important;
+      color: transparent !important;
+      caret-color: transparent;
+      resize: none; overflow: hidden;
+      -webkit-appearance: none; appearance: none;
+      font: inherit; line-height: normal;
+      pointer-events: none;
+    }
+    .emscripten_border { width: 100vw; height: 100vh; position: relative; }
+    canvas.emscripten { display: block; width: 100%; height: 100%; }
+    canvas.fullscreencanvas { width: 100vw; height: 100vh; }
+    canvas.mobilecanvas { width: 100vw; height: 100vh; touch-action: none; }
+    canvas.tab-lock-contended { filter: blur(4px); pointer-events: none; }
+
+    #loading-overlay {
+      position: fixed; inset: 0; z-index: 100;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: #1b2a3b; color: #fff; font-family: 'Builder Sans', system-ui, sans-serif;
+      transition: opacity 0.4s ease;
+    }
+    #loading-overlay[hidden] { display: none; }
+    #loading-overlay.loading-exiting { opacity: 0; pointer-events: none; }
+    #loading-overlay.tab-lock-contended { background: rgba(0,0,0,0.85); }
+
+    .loading-background { position: absolute; inset: 0; overflow: hidden; }
+    .loading-background img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.5s; }
+    .loading-image-ready img { opacity: 1; }
+    .loading-dark-gradient {
+      position: absolute; inset: 0;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.3), rgba(0,0,0,0.7));
+    }
+
+    .loading-info-card {
+      position: relative; z-index: 1; text-align: center; padding: 20px;
+    }
+    #loading-icon-shell {
+      width: 96px; height: 96px; margin: 0 auto 16px; border-radius: 16px; overflow: hidden;
+      background: rgba(255,255,255,0.1);
+    }
+    #loading-icon-shell img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.3s; }
+    #loading-icon-shell.loading-image-ready img { opacity: 1; }
+    #loading-experience-title { font-size: 24px; font-weight: 700; margin-bottom: 8px; }
+    .loading-creator-line { font-size: 14px; opacity: 0.75; }
+
+    .loading-error-panel {
+      position: relative; z-index: 2; background: rgba(0,0,0,0.8);
+      border-radius: 12px; padding: 24px; max-width: 400px; text-align: center;
+    }
+    .loading-error-panel[hidden] { display: none; }
+    .loading-error-header h1 { font-size: 20px; font-weight: 700; }
+    .loading-error-divider { height: 1px; background: rgba(255,255,255,0.2); margin: 12px 0; }
+    .loading-error-body { display: flex; flex-direction: column; gap: 12px; }
+    .loading-error-copy p { margin: 4px 0; }
+    #loading-error-leave {
+      padding: 8px 24px; border: none; border-radius: 8px; cursor: pointer;
+      background: #fff; color: #1b2a3b; font-size: 14px; font-weight: 600;
+    }
+
+    #status {
+      position: relative; z-index: 1; margin-top: 24px;
+      font-size: 14px; opacity: 0.85;
+    }
+    .loading-status-spinner {
+      position: relative; z-index: 1; margin-top: 16px;
+      width: 32px; height: 32px; border: 3px solid rgba(255,255,255,0.2);
+      border-top-color: #fff; border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    .loading-failed .loading-status-spinner { display: none; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #loading-cancel {
+      position: absolute; top: 16px; right: 16px; z-index: 3;
+      width: 32px; height: 32px; border: none; border-radius: 50%; cursor: pointer;
+      background: rgba(255,255,255,0.15); color: #fff; font-size: 18px; line-height: 32px;
+      background-image: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/cancelButton.png');
+      background-size: contain; background-repeat: no-repeat;
+    }
+
+    @font-face {
+      font-family: 'Builder Sans';
+      src: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Regular.otf') format('opentype');
+      font-weight: 400;
+    }
+    @font-face {
+      font-family: 'Builder Sans';
+      src: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Medium.otf') format('opentype');
+      font-weight: 500;
+    }
+    @font-face {
+      font-family: 'Builder Sans';
+      src: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Bold.otf') format('opentype');
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div id="input-container">
+    <textarea id="input-textarea" autocapitalize="off"></textarea>
+    <input id="input-input" autocapitalize="off" />
+  </div>
+
+  <div class="emscripten_border">
+    <canvas class="emscripten" id="canvas" tabindex="-1"></canvas>
+
+    <div id="loading-overlay" role="dialog" aria-label="Loading Roblox" aria-busy="true">
+      <div class="loading-background" aria-hidden="true">
+        <img id="loading-background-image" alt="" crossorigin="anonymous" />
+      </div>
+      <div class="loading-dark-gradient" aria-hidden="true"></div>
+
+      <section class="loading-info-card" aria-labelledby="loading-experience-title">
+        <div id="loading-icon-shell" aria-hidden="true">
+          <img id="loading-experience-icon" alt="" crossorigin="anonymous" />
+        </div>
+        <h1 id="loading-experience-title">Joining experience</h1>
+        <div class="loading-creator-line">
+          <span id="loading-experience-creator" hidden></span>
+          <span id="loading-verified-badge" role="img" aria-label="Verified creator" title="Verified creator" hidden></span>
+        </div>
+      </section>
+
+      <section class="loading-error-panel" role="alertdialog" aria-modal="true"
+               aria-labelledby="loading-error-title" aria-describedby="loading-error-message loading-error-code" hidden>
+        <header class="loading-error-header">
+          <h1 id="loading-error-title">Join Error</h1>
+        </header>
+        <div class="loading-error-divider" aria-hidden="true"></div>
+        <div class="loading-error-body">
+          <div class="loading-error-copy">
+            <p id="loading-error-message"></p>
+            <p id="loading-error-code"></p>
+          </div>
+          <button id="loading-error-leave" type="button">Leave</button>
+        </div>
+      </section>
+
+      <div id="status" role="status" aria-live="polite">Preparing Roblox…</div>
+      <div class="loading-status-spinner" aria-hidden="true"></div>
+      <button id="loading-cancel" type="button" aria-label="Cancel loading" title="Cancel"></button>
+    </div>
+  </div>
+
+  <div class="emscripten" hidden>
+    <span id="server"></span>
+    <span id="proxyenabled"></span>
+  </div>
+
+  <script>
+    // The engine rasterises glyphs at a 1:1 ratio but stretches the canvas by
+    // devicePixelRatio, so at 2x every label is painted twice with its outline offset by a
+    // pixel (glitchy text). renderScale is the engine's own knob for the effective ratio,
+    // so pin it to one device pixel per CSS pixel unless the page asked for something else.
+    (() => {
+      try {
+        const url = new URL(location.href);
+        if (url.searchParams.has('renderScale')) return;
+        const dpr = window.devicePixelRatio || 1;
+        if (dpr <= 1) return;
+        url.searchParams.set('renderScale', String(1 / dpr));
+        history.replaceState(null, '', url);
+      } catch (err) {
+        console.warn('[local] renderScale adjustment failed:', err);
+      }
+    })();
+
+    document.getElementById('canvas').addEventListener('contextmenu', e => e.preventDefault());
+
+    (async () => {
+      // Register the Service Worker that proxies *.roblox.com requests through our local server
+      if ('serviceWorker' in navigator) {
+        try {
+          const reg = await navigator.serviceWorker.register('/sw.js');
+          // Wait for the SW to be active so it intercepts engine requests
+          if (reg.installing || reg.waiting) {
+            const sw = reg.installing || reg.waiting;
+            await new Promise(resolve => {
+              if (sw.state === 'activated') return resolve();
+              sw.addEventListener('statechange', () => {
+                if (sw.state === 'activated') resolve();
+              });
+            });
+          }
+          if (!navigator.serviceWorker.controller) {
+            await new Promise(resolve =>
+              navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })
+            );
+          }
+          console.log('[local] Service Worker active — Roblox API requests will be proxied');
+        } catch (err) {
+          console.warn('[local] Service Worker registration failed:', err);
+        }
+      }
+
+      window.robloxWasmHostConfig = {
+        server: 'prod',
+        useCdnBinary: false,
+        workerStubUrl: '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/stub.js'
+      };
+
+      var version = 'version-f4a4dba57f874ad0';
+      localStorage.setItem('clientVersion_prod', JSON.stringify({
+        clientVersionUpload: version,
+        version: '',
+        channelName: '',
+        cachedAt: Date.now()
+      }));
+
+      var script = document.createElement('script');
+      script.src = '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/WasmLoader.js';
+      document.body.appendChild(script);
+    })();
+  </script>
+</body>
+</html>

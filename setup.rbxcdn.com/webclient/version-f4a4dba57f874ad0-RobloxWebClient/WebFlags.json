@@ -1,0 +1,8 @@
+{
+    "applicationSettings": {
+        "FFlagRbxTransportWasmUtf8CloseReason": "True",
+        "DFFlagRbxTransportWasmReportConnectionLost": "True",
+        "FFlagUseRbxTransportClient3": "True",
+        "DFFlagDebugDisableRbxTransportDummyClient": "True"
+    }
+}
