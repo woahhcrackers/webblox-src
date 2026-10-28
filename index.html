@@ -2,18 +2,56 @@
 <html lang="en">
 <head>
   <script>
+    // This repo ships two transports and exactly one may own the network:
+    //   node  — server.js serves the bundle and proxies Roblox from this machine
+    //   wisp  — no server at all; Cobalt's wisp client tunnels everything from the page
+    // Precedence: ?mode=…, then the marker server.js injects, then the last explicit choice.
+    (function () {
+      var q = new URLSearchParams(location.search).get('mode');
+      var saved = null;
+      try { saved = localStorage.getItem('webblox.mode'); } catch (e) {}
+      // An explicit choice sticks, but a remembered 'node' is only valid where a server is
+      // actually serving the page — otherwise a static host would be stranded in node mode.
+      var mode = (q === 'node' || q === 'wisp') ? q
+        : saved === 'wisp' ? 'wisp'
+        : (saved === 'node' && window.WEBLOX_SERVER) ? 'node'
+        : window.WEBLOX_SERVER ? 'node'
+        : 'wisp';
+      if (q === 'node' || q === 'wisp') {
+        try { localStorage.setItem('webblox.mode', q); } catch (e) {}
+      }
+      window.WEBLOX_MODE = mode;
+      document.documentElement.setAttribute('data-mode', mode);
+      // Switch modes from the console: webbloxMode('wisp') / webbloxMode('node').
+      window.webbloxMode = function (next) {
+        try { localStorage.setItem('webblox.mode', next); } catch (e) {}
+        location.reload();
+      };
+    })();
+  </script>
+  <script>
+    // Ring buffer of interesting engine lines, for debugging a failed join.
+    // The engine logs heavily during startup, so the filter must stay cheap: a compiled
+    // regex, no JSON.stringify, and a hard cap on retained lines.
     window._tl=[];
-    ['log','warn','error'].forEach(l=>{const o=console[l];console[l]=function(...a){
-      const m=a.map(x=>typeof x==='object'?JSON.stringify(x):String(x)).join(' ');
-      if(/transport|relay|connect|channel|raknet|join|Flags|WebFlags|selectedTransport|WHIP|WebRTC|local-relay|ch\d|gamejoin|failure|disconnect|kick|NetStack|CONNECTED|DISCONNECTED|RbxTransport|forward|status|HttpResponse|cors|WASM-TIMING|LoadingScreen/i.test(m))
-        window._tl.push('['+l+'] '+m);
-      o.apply(console,a);
-    };});
+    (function(){
+      const keep=/transport|relay|connect|channel|raknet|join|flags|webflags|selectedtransport|whip|webrtc|local-relay|ch\d|gamejoin|failure|disconnect|kick|netstack|rbxtransport|forward|status|httpresponse|cors|wasm-timing|loadingscreen/i;
+      ['log','warn','error'].forEach(l=>{const o=console[l];console[l]=function(...a){
+        if(window._tl.length<4000){
+          let m='';
+          try{for(let i=0;i<a.length;i++){const x=a[i];m+=(typeof x==='string'?x:String(x))+' ';}}catch{}
+          if(keep.test(m)) window._tl.push('['+l+'] '+m);
+        }
+        o.apply(console,a);
+      };});
+    })();
   </script>
   <script>
     // XHR interceptor: rewrite cross-origin requests through the local proxy.
     // This replaces the service worker approach which doesn't work in all browsers.
     (function(){
+      // In wisp mode the service worker and upstream.js own cross-origin traffic.
+      if (window.WEBLOX_MODE !== 'node') return;
       var origin = location.origin;
       var proxyPrefix = origin + '/__proxy__/';
 
@@ -218,6 +256,10 @@
     <span id="proxyenabled"></span>
   </div>
 
+  <!-- Must run before WasmPlayer.js: the game's WebGL context is created there and its
+       attributes cannot be changed afterwards. See perf.js for the switches. -->
+  <script src="/perf.js"></script>
+
   <script>
     // The engine rasterises glyphs at a 1:1 ratio but stretches the canvas by
     // devicePixelRatio, so at 2x every label is painted twice with its outline offset by a
@@ -238,11 +280,22 @@
 
     document.getElementById('canvas').addEventListener('contextmenu', e => e.preventDefault());
 
+    const mode = window.WEBLOX_MODE;
+    const loadScript = src => new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = src;
+      el.onload = resolve;
+      el.onerror = () => reject(new Error('failed to load ' + src));
+      document.head.appendChild(el);
+    });
+
     (async () => {
-      // Register the Service Worker that proxies *.roblox.com requests through our local server
+      // One service worker, one transport. The mode rides in the script URL, so switching
+      // modes replaces this registration instead of leaving two handlers fighting over
+      // the same requests.
       if ('serviceWorker' in navigator) {
         try {
-          const reg = await navigator.serviceWorker.register('/sw.js');
+          const reg = await navigator.serviceWorker.register('/sw.js?mode=' + mode, { scope: '/' });
           // Wait for the SW to be active so it intercepts engine requests
           if (reg.installing || reg.waiting) {
             const sw = reg.installing || reg.waiting;
@@ -258,9 +311,30 @@
               navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })
             );
           }
-          console.log('[local] Service Worker active — Roblox API requests will be proxied');
+          console.log('[local] Service Worker active (' + mode + ' mode)');
         } catch (err) {
           console.warn('[local] Service Worker registration failed:', err);
+        }
+      }
+
+      // A static host gets COOP/COEP from the worker, and the first load predates it.
+      // server.js sends those headers itself, so node mode never needs the reload.
+      if (mode === 'wisp' && !crossOriginIsolated && !sessionStorage.getItem('coi-reloaded')) {
+        sessionStorage.setItem('coi-reloaded', '1');
+        location.reload();
+        return;
+      }
+
+      if (mode === 'wisp') {
+        try {
+          await loadScript('/cobalt/public/wisps.js');
+          await loadScript('/cobalt/public/cobalt.js');
+          if (window.CobaltIframe) window.CobaltIframe.wispUrl = (window.COBALT_WISP_URLS || [])[0];
+          await loadScript('/upstream.js');
+          await loadScript('/relay.js');
+        } catch (err) {
+          console.error('[local] wisp transport failed to load:', err);
+          return;
         }
       }
 

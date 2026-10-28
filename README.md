@@ -24,6 +24,40 @@ browser (index.html, Chrome)
 
 ---
 
+## Two transports
+
+The same page reaches Roblox two ways, and exactly one may own the network at a time.
+
+| | `node` | `wisp` |
+|---|---|---|
+| Serves the files | `server.js` on localhost | any static host — no build step |
+| Roblox HTTP | server-side proxy, session held in the server's memory | Cobalt's wisp client in the page, session in `localStorage` |
+| Game UDP | `ws://localhost:3000/local-relay` → a real UDP socket | `cb_udp` over the wisp relay |
+| Needs Node | yes | no |
+| Who sees the traffic | you | a public wisp relay (`cobalt/public/wisps.js`) |
+
+`server.js` injects `window.WEBLOX_SERVER` into the HTML it serves, so the page selects `node`
+by itself when the server is running. A static host serves the file untouched, and the page
+falls back to `wisp`. To override:
+
+```
+?mode=node            ?mode=wisp        # per load; the choice is remembered
+webbloxMode('wisp')                     # console helper, then reloads
+```
+
+The mode also rides in the service-worker URL (`/sw.js?mode=node`), so switching replaces the
+registration rather than leaving two fetch handlers competing over the same requests.
+
+For the static side, serve the repository root and open `/` — the wisp worker maps both `/`
+and `/games/start` to `index.html`. Run `node tools/prep.js` only when the engine bundle
+changes; it regenerates `gen/routes.json` and `gen/WebClient.metadata.json`, which is the
+worker's replacement for the server's file resolution.
+
+> Wisp mode is not a drop-in equivalent. See the trust note in
+> [Security and privacy](#security-and-privacy) before using it with a real account.
+
+---
+
 ## Requirements
 
 | | |
@@ -88,9 +122,14 @@ replaced.
 
 | Path | Role |
 |---|---|
-| `server.js` | Static server, API/CDN proxy, asset metadata patcher, UDP relay. Everything below is implemented here unless noted. |
-| `index.html` | Loading screen, canvas, native text-input bridge, client config, DPI fix. |
-| `sw.js` | Service worker. Rewrites every cross-origin request to `/__proxy__/<url>` so the engine's HTTP goes through the local proxy (and therefore through your session, with caching). |
+| `server.js` | **node mode.** Static server, API/CDN proxy, asset metadata patcher, UDP relay. Injects the mode marker into the HTML it serves. |
+| `index.html` | Loading screen, canvas, native text-input bridge, client config, DPI fix, transport selection. |
+| `perf.js` | Client performance layer: fast WebGL2 context, frame-time sampling, adaptive resolution, `?hud=1`, `window.perfReport()`. Runs in both modes. |
+| `sw.js` | Service worker for **both** modes, chosen by `?mode=`. `node`: rewrites cross-origin requests to `/__proxy__/<url>`. `wisp`: serves the bundle from `gen/routes.json` with COOP/COEP and hands cross-origin traffic to the page. |
+| `upstream.js` | **wisp mode.** Join, header and cache logic in the page, calling Cobalt's `cb_fetch`. |
+| `relay.js` | **wisp mode.** `/local-relay` WebSocket shim that carries game datagrams over `cb_udp`, including the UDMUX token handling. |
+| `cobalt/public/` | **wisp mode.** Cobalt (epoxy/libcurl) plus the public wisp relay list. 3.7 MB, only fetched in wisp mode. |
+| `gen/` | **wisp mode.** Pregenerated route table and reconciled metadata, written by `tools/prep.js`. |
 | `whip.js` | WebRTC/WHIP bridge: terminates the engine's data channels and hands them to the relay over a WebSocket. Started by `server.js`; also usable standalone. |
 | `play.roblox.com/` | Page assets for `/games/start`: `WasmLoader.js`, `stub.js`, fonts, favicon, Next chunks. |
 | `setup.rbxcdn.com/webclient/version-f4a4dba57f874ad0-RobloxWebClient/` | The engine: `WebClient.wasm`, `WebClient.js`, `WasmPlayer.js`, `WebFlags.json`, shaders, fonts, `content/`, `ExtraContent/`, `PlatformContent/`. |
@@ -106,8 +145,12 @@ replaced.
    `WasmPlayer.js` from the engine bundle.
 2. `WasmPlayer.js` fetches `WebFlags.json` (transport flags), `WebClient.metadata.json` (the
    VFS asset table) and your account locales, then compiles `WebClient.wasm`.
-3. The engine asks for `https://gamejoin.roblox.com/...`. That request is captured by the
-   service worker and forwarded to `/__proxy__/https://gamejoin.roblox.com/...`.
+3. The engine asks for `https://gamejoin.roblox.com/...`. In **node** mode the request is
+   captured by the service worker and forwarded to
+   `/__proxy__/https://gamejoin.roblox.com/...`. In **wisp** mode the worker hands it to
+   `upstream.js`, which calls it through Cobalt. Steps 4–6 below describe node mode; wisp
+   mode performs the same join work in `upstream.js` and sends datagrams over `cb_udp`
+   instead of a local UDP socket.
 4. `server.js` answers the join:
    - tries the **web** UA first,
    - retries with a **native** UA (`Roblox/WinInet`) when the place refuses the web client
@@ -201,6 +244,37 @@ What makes that work:
 The numbers are a snapshot, not a guarantee — first load still depends on disk speed and
 Roblox's CDN.
 
+### Join path and startup
+
+Measured with [tools/bench.js](tools/bench.js). Run it before and after touching this code:
+`node tools/bench.js --spawn` (add `--env PROXY_CACHE_ALL=1` to exercise coalescing).
+
+| | Before | After |
+|---|---|---|
+| 40 simultaneous requests for the same asset | 40 upstream calls | **1** |
+| Repeat of an identical request | 0/10 served locally | **10/10** |
+| wasm transfer starts at | after settings + locale + join | **14 ms** after navigation |
+
+The three changes behind that:
+
+- **Request coalescing.** The engine asks for the same asset batch dozens of times at once
+  and has no in-flight dedupe of its own. One request now goes upstream and the rest wait for
+  its cache entry, which also removes the `429`s those duplicates used to earn.
+- **Compression moved off the event loop, capped at 512 KB.** A large body crosses loopback in
+  about a millisecond; gzipping it costs ~15 ms of CPU competing with the join's own file
+  reads. Small JSON/JS is still compressed, once per cache entry.
+- **The wasm is preloaded** with a `Link: rel=preload` header on `/games/start`, so the 30 MB
+  transfer overlaps the settings/locale/join round trips instead of following them. Verified
+  in the browser: one request only, so the engine's own fetch reuses it rather than
+  downloading it twice.
+
+Also: immutable CDN GETs are now browser-cacheable (`max-age=604800` for `rbxcdn.com`, a day
+elsewhere), `.cache/enc` is swept at startup to a 192 MB budget, and `PORT` comes from the
+environment.
+
+**Not measured:** the effect on a real join's wall time — that needs a live session. The
+duplicate-request count is the measured claim; the time saving follows from it.
+
 ---
 
 ## Rendering notes
@@ -224,6 +298,50 @@ if (!url.searchParams.has('renderScale') && devicePixelRatio > 1) {
 
 Verified at emulated 2× — canvas becomes 1280×800 for a 1280×800 viewport and text renders
 single-pass. At 100 % scaling nothing changes. Pass your own `?renderScale=` to override.
+
+### Frame time and adaptive resolution
+
+The engine builds its WebGL2 context in `WasmPlayer.js` as
+`getContext('webgl2', {powerPreference: 'high-performance'})` — every other attribute left at
+its browser default. A canvas keeps the context it was first given, so the attributes the
+wasm then requests are silently discarded. Those defaults are expensive for a full-screen
+game: **MSAA on** (a multisampled backbuffer resolved every frame) and **alpha on** (the
+compositor blends an opaque full-screen canvas with the page every frame).
+
+[perf.js](perf.js) patches `getContext` for `#canvas` before the engine runs and creates the
+surface the engine actually wants:
+
+| Attribute | Default | Now |
+|---|---|---|
+| `antialias` | `true` | `false` — `?msaa=1` restores it |
+| `alpha` | `true` | `false` — `?alpha=1` restores it |
+| `premultipliedAlpha` | `true` | `false` |
+| `desynchronized` | `false` | `false` — `?desync=1` opts into the low-latency path |
+| `powerPreference` | `high-performance` | unchanged (keeps the discrete GPU) |
+
+Verified in a browser with `canvas.getContext('webgl2').getContextAttributes()`.
+
+It then samples frame times and adapts resolution live. `WasmPlayer` exposes the ratio as a
+plain property, `Module.getEffectiveDevicePixelRatio`, and re-reads it whenever the canvas'
+`ResizeObserver` fires — so replacing that property changes render resolution without
+touching the engine. The governor targets 60 fps, drops the ratio in 15 % steps down to 0.5,
+climbs back after three comfortable seconds, and remembers the result per machine. It sits
+out the first four seconds (texture upload, shader compile) and only acts when the ratio
+actually changes.
+
+| Switch | Effect |
+|---|---|
+| `?hud=1` | Overlay: fps, p95 frame time, engine render time, current ratio. |
+| `?scale=0.75` | Pin an absolute ratio and disable adaptation. |
+| `?adaptive=0` | Keep the engine's own resolution. |
+| `window.perfReport()` | The same numbers as JSON, plus GPU renderer, context attributes and canvas size. |
+| `window.perfReset()` | Restart the sample window. |
+
+Verified so far: the attributes take effect, the hook is installed and returns our value, and
+a 1 px padding nudge fires the engine's `ResizeObserver` while leaving `clientWidth`
+unchanged. **Frame-time improvement is not yet measured** — this environment cannot run the
+engine (it needs a browser with `exnref`/JSPI, and a session). Measure it with `?hud=1`
+before quoting a number.
 
 ### Text input
 
@@ -256,8 +374,12 @@ Environment variables:
 | `RELAY_RCVBUF`, `RELAY_SNDBUF` | UDP socket buffer sizes. |
 | `NATIVE_JOIN=1` | Try the native UA before the web UA on join. |
 | `WHIP_PORT`, `WHIP_LOG`, `RELAY_PORT` | Bridge ports and verbosity (`whip.js`). |
+| `PORT` | Listen port, default `3000`. Two instances can run side by side. |
+| `PROXY_CACHE_ALL=1` | Diagnostics only: treat every proxied origin as cacheable, so coalescing can be measured against a local upstream. |
 
-Query parameters: `placeId`, `renderScale`, `baseUrl`.
+Query parameters: `placeId`, `renderScale`, `baseUrl`, and the performance switches
+`msaa`, `alpha`, `desync`, `adaptive`, `scale`, `hud` (see "Frame time and adaptive
+resolution").
 
 Ports: `3000` (HTTP + relay WebSocket), `4308` (WHIP bridge, loopback only).
 
@@ -289,6 +411,11 @@ Ports: `3000` (HTTP + relay WebSocket), `4308` (WHIP bridge, loopback only).
   service worker forwards requests with `credentials: 'omit'`.
 - Join responses are summarized before logging — `ClientTicket`, `TokenValue`, signatures and
   appearance URLs are filtered out — and routing headers are redacted.
+- **Wisp mode moves the trust boundary.** The session lives in this browser's `localStorage`
+  and every Roblox request — cookie attached — transits whichever public relay
+  `cobalt/public/wisps.js` picks. A wisp relay terminates TLS upstream, so that host sees the
+  requests and the cookie in the clear. Node mode keeps the cookie in this machine's memory
+  and sends it from your own IP. Choose deliberately; the relays are community-run.
 - Nothing is uploaded anywhere. All traffic goes to Roblox endpoints with your session, so
   Roblox sees the same requests a web session would.
 - Using this may conflict with Roblox's terms of service. Your account, your call.

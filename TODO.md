@@ -67,12 +67,15 @@ display, and check that switching monitors mid-session does not leave a stale ra
 ## Open — caching and benchmarking
 
 ### 6. Prune `.cache/enc`
-The compression cache is keyed by path + size and never evicts. Add a startup sweep that drops
-entries no longer matching a file, and cap the total (~65 MB today).
+**Done.** Startup sweep keeps the newest entries under a 192 MB budget (128 MB today, so it
+only acts once engine updates have piled up variants).
 
 ### 7. Re-measure after the content import
 The published numbers predate the 2,730-file content import. Re-run the cold/warm measurement
 (transfer, engine-ready time, wasm cache hit) and update the table in the README.
+
+`tools/bench.js` now covers the server side of this (asset latency, wasm transfer, proxy
+overhead). Engine-ready time still needs a real session.
 
 ---
 
@@ -85,8 +88,7 @@ the join flow, and the UDP relay. Split into
 No behaviour change intended.
 
 ### 9. Make the port configurable
-`PORT` is a constant (`3000`). A second instance for comparison testing currently needs a code
-edit. Read `process.env.PORT` with `3000` as the default.
+**Done.** `PORT` from the environment, default `3000`.
 
 ### 10. Smoke test
 A script that boots the server, requests `/games/start`, a handful of engine assets, the
@@ -98,7 +100,14 @@ bundle path or a missing dependency without opening a browser.
 ## Open — FPS performance
 
 ### 11. Establish a frame-time baseline before changing anything
-**Status:** not measured. No optimisation claim goes into the README until this exists.
+**Status:** still not measured — but the instruments now ship with the harness, so this is one
+run away rather than a build task.
+
+`perf.js` adds `?hud=1` (fps, p95 frame time, engine render ms, live ratio) and
+`window.perfReport()` (the same plus GPU renderer, context attributes, canvas size,
+`crossOriginIsolated`). It also installs the resolution governor, so the A/B for #12 is
+`?adaptive=0` vs default at a fixed camera. Run this on hardware that can actually start the
+engine: the environment used for the server work has a Chromium without `exnref`.
 
 The client already exposes the instruments:
 - `window.Module.get_render_time_ms()` — engine render time,
@@ -150,10 +159,11 @@ parallel with settings + locale instead of after them.
 heap is fixed by `FIntWasmMemoryPages` (32768 pages ≈ 2 GB); confirm actual RSS and whether
 it ever fails to grow. Add texture/asset eviction only if a leak is measured.
 
-**Network / proxy** — log the cache hit rate (`[cache] proxy …`) over a full session; dedupe
-identical in-flight batch requests (236+ per join today); review per-host TTLs. On the relay,
-try `RELAY_RCVBUF`/`RELAY_SNDBUF` tuning and batched WebSocket writes instead of one syscall
-per datagram.
+**Network / proxy** — **dedupe done** (single-flight per cache key: measured 40 concurrent
+duplicate requests → 1 upstream call) and **immutable CDN GETs are now browser-cacheable**
+(`max-age=604800` for `rbxcdn.com`). Still open: log the real cache hit rate over a full
+session and review per-host TTLs. On the relay, try `RELAY_RCVBUF`/`RELAY_SNDBUF` tuning and
+batched WebSocket writes instead of one syscall per datagram.
 
 **Rule:** every item lands with a before/after number in the README, otherwise it does not
 land.
@@ -225,6 +235,18 @@ no cache bleed.
 - [x] Metadata reconciliation so files on disk that the table lacks are still served.
 - [x] Native text fields made transparent — no white box over focused chat input.
 - [x] Device-pixel-ratio double-draw fixed via `renderScale` (verified at 2×).
+- [x] Server-side join path: single-flight dedupe, compression off the event loop and capped
+      at 512 KB, wasm `Link: rel=preload`, browser-cacheable CDN GETs, `.cache/enc` sweep,
+      configurable `PORT`, `/__stats`. Numbers in the README.
+- [x] `tools/bench.js`: asset latency, wasm transfer, proxy overhead, coalescing, loop stalls.
+- [x] Both transports merged: `node` (server.js) and `wisp` (static + Cobalt) coexist in one
+      checkout, selected by `?mode=` or auto-detected from the marker the server injects. One
+      mode-aware service worker (`/sw.js?mode=`), so a mode switch replaces the registration
+      instead of leaving two fetch handlers competing. Verified in both directions.
+- [x] Client performance layer (`perf.js`): MSAA and alpha compositing off, discrete-GPU
+      context, frame-time sampling, live adaptive resolution through the engine's own
+      `getEffectiveDevicePixelRatio` hook, `?hud=1` and `window.perfReport()`.
+      *Context attributes verified in a browser; frame-time gain not yet measured.*
 
 ---
 
@@ -235,5 +257,7 @@ no cache bleed.
 - The engine must run in a visible tab: background/occluded windows throttle the animation
   frame loop and startup stalls at "Loading experience…".
 - Browsers without JSPI/`exnref` cannot run the client at all.
+- Wisp mode sends the session cookie and every Roblox request through a public relay; node
+  mode does not. The two are not interchangeable in trust terms.
 - No guarantee that a future engine build keeps the patched `WasmPlayer.js`/`WebFlags.json`
   contract; see "Changing the engine build" in the README.

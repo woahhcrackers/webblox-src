@@ -6,7 +6,8 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const PORT = 3000;
+// A second instance (benchmarks, side-by-side comparison) must not need a code edit.
+const PORT = Number(process.env.PORT) || 3000;
 const BASE = __dirname;
 const BUILD_ID = '038e4bd621bee962e64ed84fac16608407267adc';
 const ENGINE_VERSION = 'version-f4a4dba57f874ad0';
@@ -14,6 +15,30 @@ const ENGINE_VERSION = 'version-f4a4dba57f874ad0';
 const PLAY_DIR = path.join(BASE, 'play.roblox.com');
 const ENGINE_DIR = path.join(BASE, 'setup.rbxcdn.com', 'webclient', `${ENGINE_VERSION}-RobloxWebClient`);
 const WEBCLIENT_PREFIX = `/${BUILD_ID}/assets/webclient/`;
+const INDEX_FILE = path.join(BASE, 'index.html');
+// Dropped in as a preload so the 30 MB compressed engine download starts during HTML parse
+// instead of after settings, locale and the join script have all been fetched.
+const WASM_URL = `${WEBCLIENT_PREFIX}WebClient.wasm`;
+
+// The page ships two transports and must know which one is live before it loads anything.
+// Only the thing serving the HTML can answer that at parse time, so the Node path marks
+// itself; a static host serves the file untouched and the page falls back to wisp.
+const SERVER_MARKER = '<script>window.WEBLOX_SERVER=!0<\/script>';
+function injectServerMarker(buf) {
+  const html = buf.toString('utf8');
+  const at = html.indexOf('<head>');
+  if (at < 0) return buf;
+  const cut = at + '<head>'.length;
+  return Buffer.from(html.slice(0, cut) + SERVER_MARKER + html.slice(cut));
+}
+
+// Bodies this server rewrites get their own validator, so a cached copy of the file as it
+// sits on disk can never be served in place of the rewritten one.
+function bodyVariant(filePath) {
+  if (filePath.endsWith('WebClient.js')) return '-x';
+  if (filePath === INDEX_FILE) return '-s';
+  return '';
+}
 
 const MIME = {
   '.html': 'text/html',
@@ -91,6 +116,33 @@ const XHR_INTERCEPTOR = `
 const ENC_DIR = path.join(BASE, '.cache', 'enc');
 try { fs.mkdirSync(ENC_DIR, { recursive: true }); } catch {}
 
+// The compression cache is keyed by path + size + mtime and never evicts on its own, so an
+// engine update leaves every old variant behind. Keep the newest entries under a budget.
+const ENC_BUDGET = 192 * 1024 * 1024;
+function pruneEncodedCache() {
+  let names;
+  try { names = fs.readdirSync(ENC_DIR); } catch { return; }
+  const files = [];
+  let total = 0;
+  for (const name of names) {
+    const full = path.join(ENC_DIR, name);
+    try {
+      const st = fs.statSync(full);
+      files.push({ full, size: st.size, mtime: st.mtimeMs });
+      total += st.size;
+    } catch {}
+  }
+  if (total <= ENC_BUDGET) return;
+  files.sort((a, b) => a.mtime - b.mtime);
+  let removed = 0;
+  let freed = 0;
+  for (const f of files) {
+    if (total <= ENC_BUDGET) break;
+    try { fs.unlinkSync(f.full); total -= f.size; freed += f.size; removed++; } catch {}
+  }
+  if (removed) console.log(`[encode] pruned ${removed} stale entries (${(freed / 1048576).toFixed(1)}MB)`);
+}
+
 const COMPRESSIBLE = /\.(js|mjs|json|svg|html|css|txt|xml|map)$/i;
 // Files that never change for a given build hash can be cached forever.
 const VOLATILE_ASSETS = /(WasmPlayer\.js|WebFlags\.json)$/i;
@@ -110,12 +162,13 @@ function cacheableAsset(filePath) {
 
 function readPayload(filePath) {
   const stat = fs.statSync(filePath);
-  const etag = etagFor(stat) + (filePath.endsWith('WebClient.js') ? '-x' : '');
+  const etag = etagFor(stat) + bodyVariant(filePath);
   const cached = fileCache.get(filePath);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.etag === etag) return cached;
 
   let buf = fs.readFileSync(filePath);
   if (filePath.endsWith('WebClient.js')) buf = Buffer.concat([Buffer.from(XHR_INTERCEPTOR), buf]);
+  else if (filePath === INDEX_FILE) buf = injectServerMarker(buf);
   const entry = { buf, etag, mtimeMs: stat.mtimeMs, gzip: null };
 
   if (buf.length <= FILE_CACHE_LIMIT) {
@@ -154,6 +207,21 @@ function gzipFor(filePath, buf) {
 const BIG_COMPRESSIBLE = /\.wasm$/i;
 const bigEncoded = new Map(); // filePath -> { key, zstd, gzip }
 const bigPending = new Set();
+// The wasm is 96 MB. zstd and gzip both need the bytes, and reading the file twice put a
+// ~200 MB spike on the heap for no reason; share one async read between them instead.
+const bigSource = new Map(); // filePath -> { key, promise }
+
+function loadBigSource(filePath, key) {
+  const current = bigSource.get(filePath);
+  if (current && current.key === key) return current.promise;
+  const promise = fs.promises.readFile(filePath).then(buf => {
+    const entry = bigSource.get(filePath);
+    if (entry && entry.key === key) entry.promise = Promise.resolve(buf);
+    return buf;
+  });
+  bigSource.set(filePath, { key, promise });
+  return promise;
+}
 
 function statKey(stat) {
   return `${stat.size}:${Math.floor(stat.mtimeMs)}`;
@@ -189,21 +257,29 @@ function ensureEncoded(filePath, enc, stat) {
   if (bigPending.has(marker)) return null;
   bigPending.add(marker);
   const started = Date.now();
-  const done = (err, out) => {
-    bigPending.delete(marker);
-    if (err) { console.error(`[encode] ${enc} failed:`, err.message); return; }
-    const current = bigEncoded.get(filePath);
-    if (current && current.key === entry.key) current[enc] = out;
-    try { fs.writeFileSync(diskPath, out); } catch {}
-    console.log(`[encode] ${path.basename(filePath)} ${enc} ${(out.length / 1048576).toFixed(1)}MB in ${Date.now() - started}ms`);
-  };
-  let src;
-  try { src = fs.readFileSync(filePath); } catch (e) { bigPending.delete(marker); return null; }
-  if (enc === 'zstd' && typeof zlib.zstdCompress === 'function') {
-    zlib.zstdCompress(src, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } }, done);
-  } else {
-    zlib.gzip(src, { level: 6 }, done);
-  }
+  loadBigSource(filePath, entry.key)
+    .then(src => new Promise((resolve, reject) => {
+      const done = (err, out) => (err ? reject(err) : resolve(out));
+      if (enc === 'zstd' && typeof zlib.zstdCompress === 'function') {
+        zlib.zstdCompress(src, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } }, done);
+      } else {
+        zlib.gzip(src, { level: 6 }, done);
+      }
+    }))
+    .then(out => {
+      bigPending.delete(marker);
+      const current = bigEncoded.get(filePath);
+      if (current && current.key === entry.key) current[enc] = out;
+      try { fs.writeFileSync(diskPath, out); } catch {}
+      console.log(`[encode] ${path.basename(filePath)} ${enc} ${(out.length / 1048576).toFixed(1)}MB in ${Date.now() - started}ms`);
+      // Both variants are on disk now; the 96 MB source is pure overhead from here on.
+      const built = bigEncoded.get(filePath);
+      if (built && built.zstd && built.gzip) bigSource.delete(filePath);
+    })
+    .catch(err => {
+      bigPending.delete(marker);
+      console.error(`[encode] ${enc} failed:`, err.message);
+    });
   return null;
 }
 
@@ -234,7 +310,7 @@ function sendFile(req, res, filePath) {
     else if (/\bgzip\b/.test(acceptsEncoding)) encoding = 'gzip';
   }
   // The encoded and identity variants are different bodies, so they need different ETags.
-  const variant = (filePath.endsWith('WebClient.js') ? '-x' : '') + (encoding ? `-${encoding}` : '');
+  const variant = bodyVariant(filePath) + (encoding ? `-${encoding}` : '');
   const headers = {
     'Content-Type': mime,
     'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
@@ -242,6 +318,7 @@ function sendFile(req, res, filePath) {
     'Last-Modified': stat.mtime.toUTCString(),
     ...ISOLATION_HEADERS,
   };
+  if (filePath === INDEX_FILE) headers.Link = `<${WASM_URL}>; rel=preload; as=fetch; crossorigin`;
 
   if (req.headers['if-none-match'] === headers.ETag) {
     assetStats.notModified++;
@@ -713,13 +790,18 @@ const proxyCache = new Map(); // key -> { status, headers, body, expires }
 const PROXY_CACHE_LIMIT = 512 * 1024 * 1024;
 const PROXY_ENTRY_LIMIT = 64 * 1024 * 1024;
 let proxyCacheBytes = 0;
-const proxyStats = { hits: 0, misses: 0, bytesServed: 0 };
+const proxyStats = { hits: 0, misses: 0, coalesced: 0, bytesServed: 0 };
+// Requests for the same key that are currently on the wire to Roblox.
+const inflight = new Map();
 const CACHEABLE_HOST = /(^|\.)(rbxcdn\.com|assetdelivery\.roblox\.com|contentdelivery\.roblox\.com|thumbnails\.roblox\.com|assetgame\.roblox\.com|clientsettingscdn\.roblox\.com|clientsettings\.roblox\.com|users\.roblox\.com)$/i;
+// Diagnostics: treat every origin as cacheable so the proxy cache and its request
+// coalescing can be measured against a local upstream. Never enable it for normal use.
+const PROXY_CACHE_ALL = process.env.PROXY_CACHE_ALL === '1';
 
 function proxyCacheKey(req, targetUrl, body) {
   let parsed;
   try { parsed = new URL(targetUrl); } catch { return null; }
-  if (!CACHEABLE_HOST.test(parsed.hostname)) return null;
+  if (!PROXY_CACHE_ALL && !CACHEABLE_HOST.test(parsed.hostname)) return null;
   if (req.method === 'GET' || req.method === 'HEAD') return `G ${targetUrl}`;
   // Batch lookups answer with short-lived signed URLs; the user lookup is a pure function of
   // the requested id list, and the engine re-requests it on every join (which earns a 429).
@@ -746,20 +828,44 @@ function proxyCacheTtl(method, headers) {
   return 60 * 60 * 1000;
 }
 
-// Browser-facing compression for proxied payloads. Upstream already hands us decompressed
-// bodies, so large JSON (the 1.3 MB application-settings blob) was crossing the loopback
-// uncompressed. Cache the compressed copy alongside the raw one.
-function encodeForClient(req, headers, data, entry) {
-  if (data.length <= 64 * 1024) return data;
+// Browser-facing compression for proxied payloads. Upstream hands us decompressed bodies,
+// so the compressed copy is cached alongside the raw one.
+const gzipAsync = (data, opts) => new Promise((resolve, reject) => {
+  zlib.gzip(data, opts, (err, out) => (err ? reject(err) : resolve(out)));
+});
+
+// Everything here crosses loopback, so compression only pays while it is cheap. A 2 MB body
+// costs about a millisecond to move and roughly fifteen to gzip, so it is served as-is;
+// small JSON and JS still benefit and are compressed once per cache entry.
+const ENCODE_MAX = 512 * 1024;
+
+// Runs off the event loop (the old gzipSync made every other in-flight request wait for the
+// compression it was doing) and shares one job per entry.
+async function encodeForClient(req, headers, data, entry) {
+  if (data.length <= 64 * 1024 || data.length > ENCODE_MAX) return data;
   if (headers['content-encoding']) return data;
   if (!/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return data;
   const contentType = String(headers['Content-Type'] || headers['content-type'] || '');
   if (!/json|javascript|text|xml|svg/i.test(contentType)) return data;
   let gz = entry && entry.gz;
   if (!gz) {
-    gz = zlib.gzipSync(data, { level: 6 });
-    if (entry) entry.gz = gz;
+    if (entry && entry.gzPending) {
+      gz = await entry.gzPending.catch(() => null);
+    } else {
+      const pending = gzipAsync(data, { level: 6 });
+      if (entry) entry.gzPending = pending;
+      gz = await pending.catch(err => {
+        console.error('[proxy] gzip failed:', err.message);
+        return null;
+      });
+      if (entry) {
+        // A rejected promise left on the entry would fail every later request for it.
+        entry.gzPending = null;
+        if (gz) entry.gz = gz;
+      }
+    }
   }
+  if (!gz) return data;
   headers['Content-Encoding'] = 'gzip';
   headers['Vary'] = 'Accept-Encoding';
   return gz;
@@ -779,6 +885,21 @@ function proxyCacheGet(key) {
   proxyStats.hits++;
   proxyStats.bytesServed += hit.body.length;
   return hit;
+}
+
+// Immutable CDN payloads (rbxcdn paths are content-addressed by hash) can be cached by the
+// browser itself, so a reload stops asking this server at all.
+function browserCacheControl(hostname) {
+  if (/(^|\.)rbxcdn\.com$/i.test(hostname)) return 'public, max-age=604800, immutable';
+  return 'public, max-age=86400';
+}
+
+async function serveProxyHit(req, res, hit, label) {
+  const headers = { ...hit.headers, ...ISOLATION_HEADERS, 'X-Local-Cache': label };
+  const out = await encodeForClient(req, headers, hit.body, hit);
+  headers['Content-Length'] = out.length;
+  res.writeHead(hit.status, headers);
+  res.end(out);
 }
 
 function proxyCacheSet(key, status, headers, body, ttlMs) {
@@ -839,11 +960,7 @@ async function handleProxy(req, res, targetUrl) {
   if (cacheKey) {
     const hit = proxyCacheGet(cacheKey);
     if (hit) {
-      const headers = { ...hit.headers, ...ISOLATION_HEADERS, 'X-Local-Cache': 'hit' };
-      const out = encodeForClient(req, headers, hit.body, hit);
-      headers['Content-Length'] = out.length;
-      res.writeHead(hit.status, headers);
-      res.end(out);
+      await serveProxyHit(req, res, hit, 'hit');
       return;
     }
   }
@@ -858,6 +975,28 @@ async function handleProxy(req, res, targetUrl) {
       res.end('Proxy error');
     }
     return;
+  }
+
+  // A join asks for the same asset batch dozens of times at once; the engine has no
+  // in-flight dedupe of its own. Let one request go upstream and make the rest wait for
+  // its cache entry instead of repeating the round trip (and the 429s that follow).
+  let release = null;
+  if (cacheKey) {
+    const pending = inflight.get(cacheKey);
+    if (pending) {
+      proxyStats.coalesced++;
+      await pending;
+      const shared = proxyCacheGet(cacheKey);
+      if (shared) {
+        await serveProxyHit(req, res, shared, 'coalesced');
+        return;
+      }
+      // The leader did not produce a cacheable response; fall through and do our own.
+    } else {
+      let done;
+      inflight.set(cacheKey, new Promise(resolve => { done = resolve; }));
+      release = () => { inflight.delete(cacheKey); done(); };
+    }
   }
 
   try {
@@ -875,6 +1014,10 @@ async function handleProxy(req, res, targetUrl) {
       if (!SKIP_RESPONSE_HEADERS.has(k)) resHeaders[k] = v;
     }
     Object.assign(resHeaders, ISOLATION_HEADERS);
+    if (isRoblox && req.method === 'GET' && resp.status === 200 &&
+        CACHEABLE_HOST.test(parsedTarget.hostname)) {
+      resHeaders['Cache-Control'] = browserCacheControl(parsedTarget.hostname);
+    }
     if (PROXY_LOG || resp.status >= 400) {
       console.log(`[proxy] → ${resp.status} ${req.method} ${parsedTarget.hostname}${parsedTarget.pathname}`);
     }
@@ -892,7 +1035,7 @@ async function handleProxy(req, res, targetUrl) {
     }
 
     const entry = cacheKey ? proxyCache.get(cacheKey) : null;
-    const out = encodeForClient(req, resHeaders, data, entry);
+    const out = await encodeForClient(req, resHeaders, data, entry);
     resHeaders['Content-Length'] = out.length;
     res.writeHead(resp.status, resHeaders);
     res.end(out);
@@ -900,6 +1043,8 @@ async function handleProxy(req, res, targetUrl) {
     console.error('[proxy]', req.method, targetUrl, '-', err.message);
     res.writeHead(502, ISOLATION_HEADERS);
     res.end('Proxy error');
+  } finally {
+    if (release) release();
   }
 }
 
@@ -919,7 +1064,13 @@ const server = http.createServer((req, res) => {
   // Proxy route: /__proxy__/https://...
   if (req.url.startsWith(PROXY_PREFIX)) {
     const targetUrl = req.url.slice(PROXY_PREFIX.length);
-    handleProxy(req, res, targetUrl);
+    // handleProxy awaits now, so a rejection must not become an unhandled one and take the
+    // process down mid-join.
+    handleProxy(req, res, targetUrl).catch(err => {
+      console.error('[proxy] unhandled:', err.message);
+      if (!res.headersSent) res.writeHead(502, ISOLATION_HEADERS);
+      try { res.end('Proxy error'); } catch {}
+    });
     return;
   }
 
@@ -936,6 +1087,18 @@ const server = http.createServer((req, res) => {
   if (urlPath === '/perf-collect/ingest' || urlPath.startsWith('/perf-collect/')) {
     res.writeHead(200, { 'Content-Type': 'application/json', ...ISOLATION_HEADERS });
     res.end('{}');
+    return;
+  }
+
+  // Live counters, used by tools/bench.js and handy when a join feels slow.
+  if (urlPath === '/__stats') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
+    res.end(JSON.stringify({
+      proxy: { ...proxyStats, inflight: inflight.size, residentMB: +(proxyCacheBytes / 1048576).toFixed(1) },
+      assets: { ...assetStats, fileCacheMB: +(fileCacheBytes / 1048576).toFixed(1) },
+      rssMB: +(process.memoryUsage().rss / 1048576).toFixed(1),
+      uptimeS: Math.round(process.uptime()),
+    }));
     return;
   }
 
@@ -1275,11 +1438,12 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`Engine: ${ENGINE_VERSION}`);
   console.log(`Build:  ${BUILD_ID}\n`);
   startWhipBridge();
+  pruneEncodedCache();
   warmEncodedAssets();
 
   setInterval(() => {
     if (proxyStats.hits || proxyStats.misses) {
-      console.log(`[cache] proxy ${proxyStats.hits} hit / ${proxyStats.misses} miss, ${(proxyCacheBytes / 1048576).toFixed(1)}MB resident, ${(proxyStats.bytesServed / 1048576).toFixed(1)}MB served locally`);
+      console.log(`[cache] proxy ${proxyStats.hits} hit / ${proxyStats.misses} miss / ${proxyStats.coalesced} coalesced, ${(proxyCacheBytes / 1048576).toFixed(1)}MB resident, ${(proxyStats.bytesServed / 1048576).toFixed(1)}MB served locally`);
     }
     if (assetStats.served) {
       console.log(`[cache] assets ${assetStats.served} sent (${(assetStats.bytes / 1048576).toFixed(1)}MB), ${assetStats.notModified} not-modified`);
