@@ -123,7 +123,9 @@
     .emscripten_border { width: 100vw; height: 100vh; position: relative; }
     /* The black background matters: the input container sits at z-index:-100 when idle,
        and the canvas has to be opaque for that to hide it. */
-    canvas.emscripten { display: block; width: 100%; height: 100%; background-color: #000; }
+    canvas.emscripten { display: block; width: 100%; height: 100%; background-color: #000; outline: none; cursor: none; }
+    canvas.emscripten:focus, canvas.emscripten:focus-visible { outline: none; }
+    #input-container, #input-input, #input-textarea { cursor: none; }
     canvas.fullscreencanvas { width: 100vw; height: 100vh; }
     canvas.mobilecanvas { width: 100vw; height: 100vh; touch-action: none; }
     canvas.tab-lock-contended { filter: blur(4px); pointer-events: none; }
