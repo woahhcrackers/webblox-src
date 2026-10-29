@@ -434,13 +434,13 @@ function patchFlags() {
 }
 
 const WORDING = [
-  ['"aria-label","Loading Roblox"', '"aria-label","Loading WebBlox"', 1],
-  ['t?"Joining experience":"Roblox"', 't?"Joining experience":"WebBlox"', 1],
-  ['`Downloading Roblox\\u2026', '`Downloading WebBlox\\u2026', 2],
-  ['"aria-label","Unable to join Roblox"', '"aria-label","Unable to join WebBlox"', 1],
-  ['"Roblox is already running in another tab.', '"WebBlox is already running in another tab.', 1],
-  ['"Preparing Roblox\\u2026"', '"Preparing WebBlox\\u2026"', 1],
-  ['"Failed to load Roblox. Please reload the page."', '"Failed to load WebBlox. Please reload the page."', 1],
+  ['"aria-label","Loading Roblox"', '"aria-label","Loading WebBlox 26"', 1],
+  ['t?"Joining experience":"Roblox"', 't?"Joining experience":"WebBlox 26"', 1],
+  ['`Downloading Roblox\\u2026', '`Downloading WebBlox 26\\u2026', 2],
+  ['"aria-label","Unable to join Roblox"', '"aria-label","Unable to join WebBlox 26"', 1],
+  ['"Roblox is already running in another tab.', '"WebBlox 26 is already running in another tab.', 1],
+  ['"Preparing Roblox\\u2026"', '"Preparing WebBlox 26\\u2026"', 1],
+  ['"Failed to load Roblox. Please reload the page."', '"Failed to load WebBlox 26. Please reload the page."', 1],
   ['window.close(),window.location.replace("about:blank")', 'window.__webbloxExit()', 3],
   ['textContent="Close tab"', 'textContent="Leave"', 1],
   ['n=t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0', 'n=Number(t.headers.get("X-Decoded-Length"))||(t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0)', 1],
