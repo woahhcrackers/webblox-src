@@ -8,6 +8,7 @@
         "FFlagDebugSkipPostTtiSignatureVerification": "True",
         "DFFlagDebugSkipPostTtiSignatureVerification": "True",
         "FFlagDebugSkipOtaPatchVerification": "True",
-        "DFFlagDebugSkipOtaPatchVerification": "True"
+        "DFFlagDebugSkipOtaPatchVerification": "True",
+        "DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance": "16"
     }
 }

@@ -131,6 +131,7 @@ replaced.
 | `server.js` | **node mode.** Static server, API/CDN proxy, asset metadata patcher, UDP relay. Injects the mode marker into the HTML it serves. |
 | `index.html` | Loading screen, canvas, native text-input bridge, client config, DPI fix, transport selection. |
 | `perf.js` | Client performance layer: fast WebGL2 context, frame cap, frame-time sampling, opt-in adaptive resolution, `?hud=1`, `window.perfReport()`. Runs in both modes. |
+| `shaders.js` | Shader warm-up: records the programs the engine links and pre-links them in parallel on the next start, which removes the freeze while a game loads. |
 | `sw.js` | Service worker for **both** modes, chosen by `?mode=`. `node`: rewrites cross-origin requests to `/__proxy__/<url>`. `wisp`: serves the bundle from `gen/routes.json` with COOP/COEP and hands cross-origin traffic to the page. |
 | `upstream.js` | **wisp mode.** Join, header and cache logic in the page, calling Cobalt's `cb_fetch`. |
 | `relay.js` | **wisp mode.** `/local-relay` WebSocket shim that carries game datagrams over `cb_udp`, including the UDMUX token handling. |
@@ -300,6 +301,54 @@ environment.
 
 **Not measured:** the effect on a real join's wall time — that needs a live session. The
 duplicate-request count is the measured claim; the time saving follows from it.
+
+### Shader warm-up (join freeze)
+
+The freeze while a game loads its assets was shader linking. The engine links each program
+and immediately asks for `LINK_STATUS`, which blocks the main thread until the GPU process
+finishes, one program after another. Measured on a join of 150–190 programs:
+
+| | First load | Reload | With warm-up |
+|---|---|---|---|
+| Main thread blocked in `getProgramParameter` | 3,300 ms | 1,104 ms | **38 ms** |
+| Slowest single call | 260 ms | 166 ms | **4 ms** |
+| Longest main-thread task | 3,157 ms | 1,046 ms | **none over 100 ms** |
+
+[shaders.js](shaders.js) records every program the engine links (sources plus attribute
+bindings), and on start links them all ahead of time with `KHR_parallel_shader_compile`, 12
+at a time, polling the non-blocking completion status. The browser keeps the linked binaries,
+so the engine's own blocking links hit the cache. The list is shared: `gen/shader-warmup.json`
+ships with the repo and is warmed on every start, so a fresh browser profile is fast on its
+first join too. In node mode the page reports programs the file lacks to `POST /__shaders`,
+which merges them in; a browser's own extras are also kept in IndexedDB. Without the
+extension it only records. `?warm=0` turns it off; `shaderWarmReport()` shows the counts.
+
+### Asset prefetch (slow asset loading)
+
+The browser opens at most six connections to `localhost:3000`, and every engine asset request
+goes through it. Upstream each download takes ~200 ms, so assets arrived about thirty a second
+regardless of line speed — measured as six requests in flight, rarely more, for the whole join.
+The engine also resolves locations in tiny `assetdelivery` batches (one or two assets each).
+
+A batch response already lists every asset's signed URL, so the server now downloads them
+itself as soon as the batch answers, 32 at a time, into the proxy cache under the key the
+engine's own request will use. An engine request for an asset still queued skips the line; one
+still downloading waits for that download instead of starting another. The engine's six
+connections then get loopback cache hits. `DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance`
+is raised from 2 to 16 in `WebFlags.json` so more batches resolve at once.
+
+Measured on a visible, first-visit join of the same game (engine asset cache and browser cache
+empty, fresh server):
+
+| | Without prefetch | With prefetch |
+|---|---|---|
+| Assets delivered | 1,725 | 1,596 |
+| 50% delivered | 44.9 s | **16.7 s** |
+| 90% delivered | 59.4 s | **24.1 s** |
+
+Time to the loading screen leaving varied 14–53 s between joins of the same game (different
+servers and spawn areas pull very different asset sets), so it is not a stable measure of this
+change. `PREFETCH=0` turns prefetching off.
 
 ---
 
@@ -476,10 +525,12 @@ Environment variables:
 | `WHIP_PORT`, `WHIP_LOG`, `RELAY_PORT` | Bridge ports and verbosity (`whip.js`). |
 | `PORT` | Listen port, default `3000`. Two instances can run side by side. |
 | `PROXY_CACHE_ALL=1` | Diagnostics only: treat every proxied origin as cacheable, so coalescing can be measured against a local upstream. |
+| `PREFETCH=0` | Turn off asset prefetching (the server downloading every asset a batch lookup lists before the engine asks). |
+| `PROXY_BROWSER_CACHE=0` | Diagnostics only: mark proxied assets `no-store`, so a repeated join measures a first visit rather than a reload. |
 
 Query parameters: `placeId`, `renderScale`, `baseUrl`, and the performance switches
 `msaa`, `alpha`, `desync`, `adaptive`, `scale`, `hud` (see "Frame time and adaptive
-resolution").
+resolution"), and `warm=0` to disable the shader warm-up.
 
 Ports: `3000` (HTTP + relay WebSocket), `4308` (WHIP bridge, loopback only).
 

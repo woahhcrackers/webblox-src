@@ -310,6 +310,11 @@ no cache bleed.
       edits. The `HASH` chunk is BLAKE2b-128 per script and is recomputed; `SIGN` is left stale.
 - [x] Edited bundle files no longer stick in the browser cache: the page response carries a
       fingerprint cookie of the bundle and sends `Clear-Site-Data: "cache"` when it changes.
+- [x] Join freeze removed: shader programs are pre-linked in parallel at startup from a shared
+      list (`gen/shader-warmup.json`, grown by `POST /__shaders`), so the engine's blocking
+      link checks hit the browser's program cache (3.3 s → 38 ms on the main thread).
+- [x] Asset loading ~2.5x faster: the server prefetches every URL a batch lookup returns, so
+      the browser's six-connection limit stops pacing downloads (50% of assets 44.9 s → 16.7 s).
 - [x] **Replaced assets rendered as nothing** — the engine rejects a `rbxasset://` file whose
       size disagrees with `WebClient.metadata.json`, and two caches kept it disagreeing: the
       metadata `ETag` was JSON length + file mtime (2458 → 7052 is the same character count,

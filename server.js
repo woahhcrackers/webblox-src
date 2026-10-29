@@ -656,6 +656,56 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
+// Shared shader warm-up list. Pages report the programs the engine links; the list is served
+// as a static file, so every browser (and every fresh clone, once it is committed) pre-links
+// them on its first join instead of only after it has played once.
+const SHADER_FILE = path.join(BASE, 'gen', 'shader-warmup.json');
+const SHADER_LIMIT = 4000;
+const SHADER_SOURCE_MAX = 256 * 1024;
+let shaderWrite = Promise.resolve();
+
+function readShaderList() {
+  try {
+    const data = JSON.parse(fs.readFileSync(SHADER_FILE, 'utf8'));
+    if (data && data.programs && typeof data.programs === 'object') return data;
+  } catch {}
+  return { version: 1, programs: {} };
+}
+
+async function handleShaderPost(req, res) {
+  const body = await readBody(req);
+  if (body.length > 32 * 1024 * 1024) {
+    res.writeHead(413, ISOLATION_HEADERS);
+    res.end();
+    return;
+  }
+  const incoming = JSON.parse(body.toString('utf8'));
+  const result = await (shaderWrite = shaderWrite.catch(() => {}).then(() => {
+    const list = readShaderList();
+    let added = 0;
+    for (const rec of Array.isArray(incoming) ? incoming : []) {
+      if (!rec || typeof rec.key !== 'string' || !/^[0-9a-f]{16}$/.test(rec.key)) continue;
+      if (list.programs[rec.key] || Object.keys(list.programs).length >= SHADER_LIMIT) continue;
+      if (typeof rec.vs !== 'string' || typeof rec.fs !== 'string') continue;
+      if (rec.vs.length > SHADER_SOURCE_MAX || rec.fs.length > SHADER_SOURCE_MAX) continue;
+      const attribs = Array.isArray(rec.attribs) ? rec.attribs.filter(a => typeof a === 'string' && a.length < 256) : [];
+      list.programs[rec.key] = { vs: rec.vs, fs: rec.fs, attribs };
+      added++;
+    }
+    if (added) {
+      const sorted = {};
+      for (const key of Object.keys(list.programs).sort()) sorted[key] = list.programs[key];
+      const tmp = SHADER_FILE + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, programs: sorted }));
+      fs.renameSync(tmp, SHADER_FILE);
+      console.log(`[shaders] added ${added} program(s) to the warm-up list (${Object.keys(sorted).length} total)`);
+    }
+    return { added, total: Object.keys(list.programs).length };
+  }));
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
+  res.end(JSON.stringify(result));
+}
+
 // In-memory cookie jar so the auth cookie set by roblox.com survives across proxied requests.
 const cookieJar = new Map();
 
@@ -944,9 +994,94 @@ const proxyCache = new Map(); // key -> { status, headers, body, expires }
 const PROXY_CACHE_LIMIT = 512 * 1024 * 1024;
 const PROXY_ENTRY_LIMIT = 64 * 1024 * 1024;
 let proxyCacheBytes = 0;
-const proxyStats = { hits: 0, misses: 0, coalesced: 0, bytesServed: 0 };
+const proxyStats = { hits: 0, misses: 0, coalesced: 0, bytesServed: 0, prefetched: 0 };
 // Requests for the same key that are currently on the wire to Roblox.
 const inflight = new Map();
+
+// The browser opens at most six connections to this origin, so the engine's asset downloads
+// ran six at a time at ~200 ms each upstream: about thirty assets a second, whatever the line
+// speed. Every asset URL is known as soon as its batch lookup answers, so the server starts
+// those downloads itself, many at once, and the engine's six connections get cache hits.
+const PREFETCH = process.env.PREFETCH !== '0';
+const PREFETCH_CONCURRENCY = 32;
+const prefetchQueue = [];
+const prefetchJobs = new Map();
+let prefetchActive = 0;
+
+function prefetchHeaders(headers) {
+  const out = {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (!/^(content-type|content-length|content-encoding)$/i.test(k)) out[k] = v;
+  }
+  return out;
+}
+
+function prefetchLocations(data, headers) {
+  if (!PREFETCH) return;
+  let list;
+  try { list = JSON.parse(data.toString('utf8')); } catch { return; }
+  if (!Array.isArray(list)) return;
+  const base = prefetchHeaders(headers);
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const urls = [];
+    if (typeof item.location === 'string') urls.push(item.location);
+    if (Array.isArray(item.locations)) {
+      for (const loc of item.locations) if (loc && typeof loc.location === 'string') urls.push(loc.location);
+    }
+    for (const url of urls) {
+      let host;
+      try { host = new URL(url).hostname; } catch { continue; }
+      if (!CACHEABLE_HOST.test(host)) continue;
+      const key = `G ${url}`;
+      if (proxyCache.has(key) || inflight.has(key)) continue;
+      let done;
+      inflight.set(key, new Promise(resolve => { done = resolve; }));
+      const job = { url, host, key, headers: base, done, started: false };
+      prefetchJobs.set(key, job);
+      prefetchQueue.push(job);
+    }
+  }
+  pumpPrefetch();
+}
+
+function runPrefetch(job) {
+  job.started = true;
+  prefetchActive++;
+  (async () => {
+    try {
+      const resp = await fetch(job.url, { headers: job.headers, redirect: 'follow' });
+      const resHeaders = {};
+      for (const [k, v] of resp.headers) if (!SKIP_RESPONSE_HEADERS.has(k)) resHeaders[k] = v;
+      Object.assign(resHeaders, ISOLATION_HEADERS);
+      if (resp.status === 200) resHeaders['Cache-Control'] = browserCacheControl(job.host);
+      const data = Buffer.from(await resp.arrayBuffer());
+      proxyCacheSet(job.key, resp.status, resHeaders, data, proxyCacheTtl('GET', resp.headers));
+      proxyStats.prefetched++;
+      if (PROXY_LOG) console.log(`[prefetch] ${resp.status} ${job.host} ${data.length}B @${(performance.now() / 1000).toFixed(2)}s`);
+    } catch {}
+  })().finally(() => {
+    prefetchActive--;
+    prefetchJobs.delete(job.key);
+    inflight.delete(job.key);
+    job.done();
+    pumpPrefetch();
+  });
+}
+
+function pumpPrefetch() {
+  while (prefetchActive < PREFETCH_CONCURRENCY && prefetchQueue.length) {
+    const job = prefetchQueue.shift();
+    if (!job.started) runPrefetch(job);
+  }
+}
+
+// The engine asked for something still waiting in the queue: it is needed now, so it skips
+// the line instead of waiting behind assets nobody has asked for yet.
+function promotePrefetch(key) {
+  const job = prefetchJobs.get(key);
+  if (job && !job.started) runPrefetch(job);
+}
 const CACHEABLE_HOST = /(^|\.)(rbxcdn\.com|assetdelivery\.roblox\.com|contentdelivery\.roblox\.com|thumbnails\.roblox\.com|assetgame\.roblox\.com|clientsettingscdn\.roblox\.com|clientsettings\.roblox\.com|users\.roblox\.com)$/i;
 // Diagnostics: treat every origin as cacheable so the proxy cache and its request
 // coalescing can be measured against a local upstream. Never enable it for normal use.
@@ -1043,7 +1178,11 @@ function proxyCacheGet(key) {
 
 // Immutable CDN payloads (rbxcdn paths are content-addressed by hash) can be cached by the
 // browser itself, so a reload stops asking this server at all.
+// Diagnostics: PROXY_BROWSER_CACHE=0 keeps proxied assets out of the browser cache, so a
+// repeated join measures a first visit instead of a reload.
+const PROXY_BROWSER_CACHE = process.env.PROXY_BROWSER_CACHE !== '0';
 function browserCacheControl(hostname) {
+  if (!PROXY_BROWSER_CACHE) return 'no-store';
   if (/(^|\.)rbxcdn\.com$/i.test(hostname)) return 'public, max-age=604800, immutable';
   return 'public, max-age=86400';
 }
@@ -1115,6 +1254,7 @@ async function handleProxy(req, res, targetUrl) {
     const hit = proxyCacheGet(cacheKey);
     if (hit) {
       await serveProxyHit(req, res, hit, 'hit');
+      if (PROXY_LOG) console.log(`[proxy] ⇒ hit ${req.method} ${parsedTarget.hostname}${parsedTarget.pathname} @${(performance.now() / 1000).toFixed(2)}s`);
       return;
     }
   }
@@ -1139,10 +1279,12 @@ async function handleProxy(req, res, targetUrl) {
     const pending = inflight.get(cacheKey);
     if (pending) {
       proxyStats.coalesced++;
+      promotePrefetch(cacheKey);
       await pending;
       const shared = proxyCacheGet(cacheKey);
       if (shared) {
         await serveProxyHit(req, res, shared, 'coalesced');
+        if (PROXY_LOG) console.log(`[proxy] ⇒ coalesced ${req.method} ${parsedTarget.hostname}${parsedTarget.pathname} @${(performance.now() / 1000).toFixed(2)}s`);
         return;
       }
       // The leader did not produce a cacheable response; fall through and do our own.
@@ -1153,6 +1295,7 @@ async function handleProxy(req, res, targetUrl) {
     }
   }
 
+  const upstreamStart = performance.now();
   try {
     const resp = await fetch(targetUrl, {
       method: req.method,
@@ -1172,11 +1315,11 @@ async function handleProxy(req, res, targetUrl) {
         CACHEABLE_HOST.test(parsedTarget.hostname)) {
       resHeaders['Cache-Control'] = browserCacheControl(parsedTarget.hostname);
     }
-    if (PROXY_LOG || resp.status >= 400) {
-      console.log(`[proxy] → ${resp.status} ${req.method} ${parsedTarget.hostname}${parsedTarget.pathname}`);
-    }
-
     const data = Buffer.from(await resp.arrayBuffer());
+
+    if (PROXY_LOG || resp.status >= 400) {
+      console.log(`[proxy] → ${resp.status} ${req.method} ${parsedTarget.hostname}${parsedTarget.pathname} ${Math.round(performance.now() - upstreamStart)}ms ${data.length}B ${resp.headers.get('content-encoding') || '-'} ${resp.headers.get('content-type') || '-'} @${(performance.now() / 1000).toFixed(2)}s`);
+    }
 
     if (cacheKey) {
       let ttl = proxyCacheTtl(req.method, resp.headers);
@@ -1186,6 +1329,9 @@ async function handleProxy(req, res, targetUrl) {
         ttl = Math.min(ttl, 60 * 1000);
       }
       proxyCacheSet(cacheKey, resp.status, resHeaders, data, ttl);
+    }
+    if (resp.status === 200 && req.method === 'POST' && /\/v1\/assets\/batch$/.test(parsedTarget.pathname)) {
+      prefetchLocations(data, headers);
     }
 
     const entry = cacheKey ? proxyCache.get(cacheKey) : null;
@@ -1253,6 +1399,15 @@ const server = http.createServer((req, res) => {
       rssMB: +(process.memoryUsage().rss / 1048576).toFixed(1),
       uptimeS: Math.round(process.uptime()),
     }));
+    return;
+  }
+
+  if (urlPath === '/__shaders' && req.method === 'POST') {
+    handleShaderPost(req, res).catch(err => {
+      console.error('[shaders] merge failed:', err.message);
+      if (!res.headersSent) res.writeHead(500, ISOLATION_HEADERS);
+      res.end();
+    });
     return;
   }
 
