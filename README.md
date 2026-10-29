@@ -151,7 +151,8 @@ WebBlox 2.0/
 │   ├── shader-list.js       POST /__shaders, merging reported programs into public/gen/shader-warmup.json
 │   └── shared.js            isolation headers, trusted-host check, small HTTP helpers
 ├── tools/                   patch-engine.js, prep.js, bench.js, make-logo.js and helpers
-│   └── lua/                 Luau sources the patch tool compiles into the engine's CoreScripts
+│   ├── lua/                 Luau sources the patch tool compiles into the engine's CoreScripts
+│   └── backport/            the home screen backport for the new engine and the scripts that derive it
 ├── art/                     source images: logos used by the patch tool, the loader GIF
 ├── bench/                   benchmark results written by tools/bench.js
 ├── README.md, TODO.md
@@ -165,6 +166,43 @@ Not in the repository: `.roblosecurity` (your session cookie, created on sign-in
 Only `public/` is reachable over HTTP; the server answers 404 for anything outside it.
 
 ---
+
+## Engine build `version-75f1039cb4964863`
+
+Roblox's 29 October build (client 0.745.0.7451145) changed three things this harness depends on.
+
+**Game traffic goes over WebTransport.** The WebRTC transport and the ring buffers that fed
+`WasmPlayer.js` are gone. The engine opens `https://<gameFqdn>:<NetStackPort>/wt` itself, with
+certificate hashes from the join script, so game packets now go straight from the browser to
+Roblox. The local relay and the WHIP bridge are not used by this build.
+
+**Only some places allow the web client.** A join made with the web client's identity is refused
+for most places ("You are not allowed to play this game. (Playtesters Only)"). The server still
+retries those with a native user agent, and native joins come back with `gameFqdn` empty.
+[server/join.js](server/join.js) then builds the hostname the web client would have been given:
+
+```
+<NetStackTokenValue as hex>-<MachineAddress as hex>-<NetStackPort as hex>.<edge as hex>.qdmux.roblox.com
+```
+
+The edge is the UDMUX address with its last octet plus one (`.33` → `.34`); that held in every
+datacenter seen so far. Roblox's DNS resolves these names to the edge IP they encode. The proxy
+now sends the web client's own `Origin: https://play.roblox.com` and leaves `rbx-user-agent`
+untouched, because places that do allow the web client only hand out `gameFqdn` to it.
+
+**The home screen was compiled out.** `startLuaApp`, `initializeLuaApp`,
+`initializeLuaAppWithLoggedInUser`, `returnToLuaApp` and `restartLuaApp` are stubs that log
+"ignored, LuaApp unsupported", and `main` exits when there is no `placeId`. The rest of the home
+app is still in the binary, so [tools/backport](tools/backport) puts it back: it ports those
+functions from the previous build and splices them into the new `WebClient.wasm` (see "Home screen
+backport" below).
+
+Flags no longer come from a `WebFlags.json` in the bundle; the player fetches
+`clientsettingscdn.roblox.com/v2/settings/application/WebClientApp`. `WebFlags.json` is now
+WebBlox's own override file, and `public/index.html` merges it, the graphics settings and any
+`?flag=` values into that response.
+
+The rest of this section describes the previous build's relay path, kept for reference.
 
 ## How a join works
 
@@ -651,8 +689,8 @@ blurred, behind a dark centre that keeps the text readable. WasmPlayer fetches b
 artwork is loaded through `/__proxy__/` because the page's cross-origin isolation blocks the
 CDN images otherwise. The bar under the title fills with the engine download and sweeps for
 the steps that report no percentage. The server sends `X-Decoded-Length` with the compressed
-wasm so WasmPlayer can compute that percentage. Leave (on the error panel or in game) goes to
-`/`, the Roblox home screen.
+wasm so WasmPlayer can compute that percentage. Leave on the error panel goes to `/`, the
+Roblox home screen; leaving a game from the in-game menu returns to the home screen inside the engine.
 
 ## Troubleshooting
 
@@ -693,15 +731,16 @@ wasm so WasmPlayer can compute that percentage. Leave (on the error panel or in 
 
 ## Changing the engine build
 
-1. Download the new bundle and put it under
-   `public/setup.rbxcdn.com/webclient/version-<hash>-RobloxWebClient/`.
-2. Update `BUILD_ID` and `ENGINE_VERSION` in `server/config.js`.
-3. Re-apply the two client patches the bundle needs:
-   - `WasmPlayer.js`: the `whipUrl` passed to the transport,
-   - `WebFlags.json`: `FFlagDebugLocalRccServerConnection: "True"`,
-     `FFlagUseRbxTransportClient3: "False"`.
-4. Re-import the native content files (see Assets).
-5. Re-apply this project's own engine patches:
+1. Download the new bundle: every path in its `WebClient.metadata.json`, plus `WasmPlayer.js`,
+   `WebClient.js`, `WebClient.wasm`, `WebClient.metadata.json`, `audio-processor-fast.js` and
+   `shaders/shaders_glsles3_web.pack`, under
+   `public/setup.rbxcdn.com/webclient/version-<hash>-RobloxWebClient/`. Copy the previous bundle
+   first and download over it, so files the CDN no longer lists (such as `UniversalApp.rbxm`) stay.
+2. Update the version in `server/config.js`, `tools/prep.js`, `tools/bench.js`,
+   `tools/patch-engine.js` and `public/index.html`, then run `node tools/prep.js`.
+3. Re-derive the home screen backport if the new build still lacks it (see below); the patch
+   step refuses any `WebClient.wasm` other than the one the backport was made from.
+4. Re-apply this project's own engine patches:
 
    ```bash
    node tools/patch-engine.js --check
@@ -716,11 +755,37 @@ wasm so WasmPlayer can compute that percentage. Leave (on the error panel or in 
    artwork through the proxy). Each patch
    reports `applied`, `already applied` or `FAILED`; `--check` reports without writing, and
    `--bundle <dir>` / `--logo <png>` override the defaults. The sprite rects and the Lua
-   bytecode patterns were measured on `version-f4a4dba57f874ad0`, so on a new engine those
+   bytecode patterns were measured on `version-75f1039cb4964863`, so on a new engine those
    patches fail loudly instead of guessing; re-derive them and update the tables in the script.
    Needs Node 22.15+ (zstd).
 
 ---
+
+### Home screen backport
+
+[tools/backport](tools/backport) holds the result and the scripts that produced it.
+`luaapp-bodies.wasm` (the ported function bodies) and `luaapp-plan.json` (where they go) are
+applied by `patch-engine.js`, which checks the SHA-256 of the stock `WebClient.wasm` before and of
+the result after, so it either reproduces the exact tested binary or fails.
+
+What the splice does:
+
+- replaces the five stub functions and the two callers of `startLuaApp` with their old bodies, and
+  appends 37 functions they need that the new build stripped (44 in total);
+- remaps every call, type, string, flag and data address to the new build, and copies the small
+  vtables and callback tables the old code uses into a 4 KB block the heap no longer covers
+  (the `sbrk` start moves up by 4 KB, and an active data segment fills the block);
+- appends 17 function-table slots for function pointers inside those tables;
+- changes `main`'s "no startup place id" branch to call a new function that runs the three
+  calls the previous build's `main` made: `initializeLuaAppWithLoggedInUser`, the call that starts
+  the app, and the launch-parameters call.
+
+To re-derive it for another engine build, keep the previous build's `WebClient.wasm` next to the
+new one and run the scripts in order: `wasm-tools print` both, `index_funcs.py`, `mkimage.py`,
+`match.py`, `match2.py`, `constmap.py`, `constmap2.py`, `port.py`, `build.py`. `port.py` lists
+anything it cannot map instead of guessing. Callee matches are only trusted when the bodies are
+identical or at least three callers agree; one wrongly paired template instantiation was enough to
+throw at startup.
 
 ## Provenance
 

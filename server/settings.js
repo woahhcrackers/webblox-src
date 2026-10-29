@@ -45,7 +45,6 @@ async function handlePageSettings(req, res, url) {
       const posted = JSON.parse(body.toString('utf8'));
       if (posted && typeof posted === 'object' && !Array.isArray(posted)) settings = posted;
     } catch {}
-    publish();
     return send(res, { version, settings });
   }
   const after = Number(url.searchParams.get('after'));

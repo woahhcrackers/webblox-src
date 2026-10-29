@@ -380,16 +380,21 @@
     const fetchWithoutSettings = window.fetch;
     window.fetch = function (input, init) {
       const url = typeof input === 'string' ? input : input && input.url;
-      if (typeof url !== 'string' || !/\/WebFlags\.json(\?|$)/.test(url)) return fetchWithoutSettings.apply(this, arguments);
+      if (typeof url !== 'string' || !/\/v2\/settings\/application\/WebClientApp(\?|$)/.test(url)) return fetchWithoutSettings.apply(this, arguments);
       return fetchWithoutSettings.apply(this, arguments).then(async res => {
         if (!res.ok) return res;
         const data = await res.json();
+        let local = {};
+        try {
+          const own = await fetchWithoutSettings('/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/WebFlags.json', { cache: 'no-cache' });
+          if (own.ok) local = (await own.json()).applicationSettings || {};
+        } catch (e) {}
         const urlFlags = {};
         for (const pair of new URL(location.href).searchParams.getAll('flag')) {
           const at = pair.indexOf('=');
           if (at > 0) urlFlags[pair.slice(0, at)] = pair.slice(at + 1);
         }
-        data.applicationSettings = Object.assign(data.applicationSettings || {}, settingsFlags(loadSettings()), urlFlags);
+        data.applicationSettings = Object.assign(data.applicationSettings || {}, local, settingsFlags(loadSettings()), urlFlags);
         return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
       });
     };
@@ -531,7 +536,7 @@
         workerStubUrl: '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/stub.js'
       };
 
-      var version = 'version-f4a4dba57f874ad0';
+      var version = 'version-75f1039cb4964863';
       localStorage.setItem('clientVersion_prod', JSON.stringify({
         clientVersionUpload: version,
         version: '',

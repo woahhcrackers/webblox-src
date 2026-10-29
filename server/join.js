@@ -65,6 +65,20 @@ function lookupUdmuxToken(key) {
   }
 }
 
+function qdmuxFqdn(joinScript) {
+  const udmux = joinScript.UdmuxEndpoints && joinScript.UdmuxEndpoints[0];
+  const nst = String(joinScript.NetStackTokenValue || '');
+  if (!udmux || !nst || !joinScript.MachineAddress || !joinScript.NetStackPort) return null;
+  const token = /^[0-9a-f]{32}$/i.test(nst) ? nst.toLowerCase() : Buffer.from(nst, 'base64').toString('hex');
+  if (token.length !== 32) return null;
+  const octets = udmux.Address.split('.').map(Number);
+  if (octets.length !== 4 || octets.some(n => !(n >= 0 && n <= 255))) return null;
+  octets[3] += 1;
+  const hex = list => list.map(n => n.toString(16).padStart(2, '0')).join('');
+  const machine = joinScript.MachineAddress.split('.').map(Number);
+  return `${token}-${hex(machine)}-${Number(joinScript.NetStackPort).toString(16)}.${hex(octets)}.qdmux.roblox.com`;
+}
+
 function rememberUdmuxToken(joinScript) {
   const endpoint = joinScript && joinScript.UdmuxEndpoints && joinScript.UdmuxEndpoints[0];
   const tokenValue = joinScript && joinScript.TokenValue;
@@ -163,43 +177,24 @@ async function handleGameJoin(req, res, targetUrl, headers, body) {
     data = retry.data;
     text = data.toString('utf8');
     console.log('[gamejoin] native-ua response', resp.status, summarizeJoin(text));
+  }
 
-    if (resp.status === 200) {
-      try {
-        const json = JSON.parse(text);
-        if (json.joinScript) {
-          rememberUdmuxToken(json.joinScript);
-
-          // Patch gameFqdn so the WASM engine can connect via WebTransport/QUIC
-          // instead of RakNet/UDP. Non-web joins return gameFqdn=null which makes
-          // the engine try "https://nil:port", failing immediately.
-          const udmux = json.joinScript.UdmuxEndpoints && json.joinScript.UdmuxEndpoints[0];
-          if (udmux && !json.joinScript.gameFqdn) {
-            json.joinScript.gameFqdn = udmux.Address;
-            console.log(`[gamejoin] patched gameFqdn → ${udmux.Address}`);
-          }
-          if (json.joinScript.NetStackConfig) {
-            try {
-              const nsc = JSON.parse(decodeURIComponent(json.joinScript.NetStackConfig));
-              console.log(`[gamejoin] NetStack port=${nsc.port} caps=${nsc.caps} certHashes=${nsc.certHashes?.length}`);
-            } catch {}
-          }
-          console.log(`[gamejoin] NetStackPort=${json.joinScript.NetStackPort} gameFqdn=${json.joinScript.gameFqdn}`);
-          console.log(`[gamejoin] PingUrl=${json.joinScript.PingUrl} PingInterval=${json.joinScript.PingInterval} DirectServerReturn=${json.joinScript.DirectServerReturn}`);
-
-          // Re-serialize
+  if (resp.status === 200) {
+    try {
+      const json = JSON.parse(text);
+      if (json.joinScript) {
+        rememberUdmuxToken(json.joinScript);
+        const fqdn = !json.joinScript.gameFqdn && qdmuxFqdn(json.joinScript);
+        if (fqdn) {
+          json.joinScript.gameFqdn = fqdn;
+          console.log(`[gamejoin] built qdmux fqdn for ${json.joinScript.MachineAddress}:${json.joinScript.NetStackPort}`);
           data = Buffer.from(JSON.stringify(json));
           text = data.toString('utf8');
         }
-      } catch (e) {
-        console.error('[gamejoin] parse error:', e.message);
       }
+    } catch (e) {
+      console.error('[gamejoin] parse error:', e.message);
     }
-  } else if (resp.status === 200) {
-    try {
-      const json = JSON.parse(text);
-      if (json.joinScript) rememberUdmuxToken(json.joinScript);
-    } catch {}
   }
 
   const resHeaders = {};

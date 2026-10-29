@@ -8,7 +8,7 @@ const { blake2b } = require('./blake2b');
 const { encodeForRoblox, COMPILE_FLAGS } = require('./luau-bytecode');
 
 const ROOT = path.join(__dirname, '..');
-const PATCHED_VERSION = 'version-f4a4dba57f874ad0';
+const PATCHED_VERSION = 'version-75f1039cb4964863';
 
 const args = process.argv.slice(2);
 const CHECK = args.includes('--check');
@@ -441,11 +441,11 @@ const WORDING = [
   ['"Roblox is already running in another tab.', '"WebBlox is already running in another tab.', 1],
   ['"Preparing Roblox\\u2026"', '"Preparing WebBlox\\u2026"', 1],
   ['"Failed to load Roblox. Please reload the page."', '"Failed to load WebBlox. Please reload the page."', 1],
-  ['window.close(),window.location.replace("about:blank")', 'window.__webbloxExit()', 4],
-  ['textContent="Close tab"', 'textContent="Leave"', 2],
+  ['window.close(),window.location.replace("about:blank")', 'window.__webbloxExit()', 3],
+  ['textContent="Close tab"', 'textContent="Leave"', 1],
   ['n=t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0', 'n=Number(t.headers.get("X-Decoded-Length"))||(t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0)', 1],
-  ['${r(t)} / ${r(n)} MB (${Math.round(t/n*100)}%)', '${Math.round(t/n*100)}%', 1],
-  ['t.src=r)}async reportPresentationFailure', 't.src=window.__webbloxImageUrl?window.__webbloxImageUrl(r):r)}async reportPresentationFailure', 1],
+  ['${o(t)} / ${o(n)} MB (${Math.round(t/n*100)}%)', '${Math.round(t/n*100)}%', 1],
+  ['t.src=o)}async reportPresentationFailure', 't.src=window.__webbloxImageUrl?window.__webbloxImageUrl(o):o)}async reportPresentationFailure', 1],
   ['parseFloat(new URLSearchParams(window.location.search).get("renderScale")||"")', 'parseFloat(new URLSearchParams(window.location.search).get("renderScale")||window.__webbloxRenderScale||"")', 1],
 ];
 
@@ -471,7 +471,158 @@ function patchWording() {
   report(name, CHECK ? 'needed' : 'applied', `${replaced} string(s) replaced`);
 }
 
+const BACKPORT_DIR = path.join(__dirname, 'backport');
+
+function readLeb(buf, i, signed = false) {
+  let r = 0n, s = 0n, b;
+  do {
+    b = buf[i++];
+    r |= BigInt(b & 0x7f) << s;
+    s += 7n;
+  } while (b & 0x80);
+  if (signed && (b & 0x40)) r -= 1n << s;
+  return [Number(r), i];
+}
+
+function writeLeb(v, signed = false) {
+  const out = [];
+  let x = BigInt(v);
+  for (;;) {
+    const b = Number(x & 0x7fn);
+    x >>= 7n;
+    const done = signed ? ((x === 0n && !(b & 0x40)) || (x === -1n && (b & 0x40))) : x === 0n;
+    out.push(done ? b : b | 0x80);
+    if (done) return Buffer.from(out);
+  }
+}
+
+function wasmSections(buf) {
+  const list = [];
+  let i = 8;
+  while (i < buf.length) {
+    const id = buf[i];
+    const [size, j] = readLeb(buf, i + 1);
+    list.push({ id, body: buf.subarray(j, j + size) });
+    i = j + size;
+  }
+  return list;
+}
+
+function vecEntries(body) {
+  const [count, start] = readLeb(body, 0);
+  return { count, start };
+}
+
+function codeBodies(body) {
+  const { count, start } = vecEntries(body);
+  const out = [];
+  let k = start;
+  for (let n = 0; n < count; n++) {
+    const [size, j] = readLeb(body, k);
+    out.push(body.subarray(k, j + size));
+    k = j + size;
+  }
+  return out;
+}
+
+function spliceBackport(src, bodiesWasm, plan) {
+  const sections = wasmSections(src);
+  const ported = wasmSections(bodiesWasm);
+  const portedBodies = codeBodies(ported.find(s => s.id === 10).body);
+  const fsec = ported.find(s => s.id === 3).body;
+  const portedTypes = [];
+  let { count, start } = vecEntries(fsec);
+  for (let n = 0, k = start; n < count; n++) {
+    const [t, j] = readLeb(fsec, k);
+    portedTypes.push(t);
+    k = j;
+  }
+  const code = sections.find(s => s.id === 10).body;
+  const original = codeBodies(code);
+  const defined = original.length;
+  const replace = new Map();
+  const appendBodies = [];
+  const appendTypes = [];
+  plan.order.forEach((idx, n) => {
+    if (idx < plan.imports + defined) replace.set(idx - plan.imports, portedBodies[n]);
+    else {
+      appendBodies.push(portedBodies[n]);
+      appendTypes.push(portedTypes[n]);
+    }
+  });
+  const mainPattern = Buffer.from(plan.mainPatternHex, 'hex');
+  const mainReplacement = Buffer.from(plan.mainReplacementHex, 'hex');
+  const out = [src.subarray(0, 8)];
+  for (const { id, body } of sections) {
+    let next = body;
+    if (id === 3) {
+      const v = vecEntries(body);
+      next = Buffer.concat([writeLeb(v.count + appendTypes.length), body.subarray(v.start), ...appendTypes.map(t => writeLeb(t))]);
+    } else if (id === 4) {
+      const v = vecEntries(body);
+      const flags = body[v.start + 1];
+      const [min, k] = readLeb(body, v.start + 2);
+      let rest = body.subarray(k);
+      const grown = min + plan.tableAdd.length;
+      if (flags & 1) rest = Buffer.concat([writeLeb(grown), rest.subarray(readLeb(rest, 0)[1])]);
+      next = Buffer.concat([writeLeb(1), Buffer.from([0x70, flags]), writeLeb(grown), rest]);
+    } else if (id === 9) {
+      const v = vecEntries(body);
+      const [, afterConst] = readLeb(body, v.start + 2, true);
+      const expr = body.subarray(v.start, afterConst + 1);
+      const [n, k] = readLeb(body, afterConst + 1);
+      next = Buffer.concat([writeLeb(1), expr, writeLeb(n + plan.tableAdd.length), body.subarray(k), ...plan.tableAdd.map(f => writeLeb(f))]);
+    } else if (id === 10) {
+      const parts = [writeLeb(defined + appendBodies.length)];
+      original.forEach((b, n) => {
+        let entry = replace.get(n) || b;
+        if (n === plan.mainIndex - plan.imports) {
+          const at = entry.indexOf(mainPattern);
+          if (at < 0 || entry.indexOf(mainPattern, at + 1) >= 0) throw new Error('main exit sequence not found exactly once');
+          entry = Buffer.concat([entry.subarray(0, at), mainReplacement, entry.subarray(at + mainPattern.length)]);
+        }
+        parts.push(entry);
+      });
+      next = Buffer.concat([...parts, ...appendBodies]);
+    } else if (id === 11) {
+      const v = vecEntries(body);
+      const segs = Buffer.from(body.subarray(v.start));
+      const sbrk = Buffer.alloc(4);
+      sbrk.writeUInt32LE(plan.dataBase);
+      const at = segs.indexOf(sbrk);
+      if (at < 0 || segs.indexOf(sbrk, at + 1) >= 0) throw new Error('heap start not found exactly once in the data section');
+      segs.writeUInt32LE(plan.dataBase + plan.reserve, at);
+      const blob = Buffer.from(plan.dataHex, 'hex');
+      const seg = Buffer.concat([Buffer.from([0x00, 0x41]), writeLeb(plan.dataBase, true), Buffer.from([0x0b]), writeLeb(blob.length), blob]);
+      next = Buffer.concat([writeLeb(v.count + 1), segs, seg]);
+    } else if (id === 12) {
+      next = writeLeb(vecEntries(body).count + 1);
+    }
+    out.push(Buffer.from([id]), writeLeb(next.length), next);
+  }
+  return Buffer.concat(out);
+}
+
+function patchHomeScreenBackport() {
+  const name = 'Home screen backport in WebClient.wasm';
+  const file = path.join(BUNDLE, 'WebClient.wasm');
+  const planFile = path.join(BACKPORT_DIR, 'luaapp-plan.json');
+  if (!fs.existsSync(file)) return report(name, 'FAILED', 'WebClient.wasm not found');
+  if (!fs.existsSync(planFile)) return report(name, 'FAILED', 'tools/backport/luaapp-plan.json not found');
+  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  const data = fs.readFileSync(file);
+  const sha = buf => require('crypto').createHash('sha256').update(buf).digest('hex');
+  const hash = sha(data);
+  if (hash === plan.patchedSha256) return report(name, 'already applied');
+  if (hash !== plan.sourceSha256) return report(name, 'FAILED', 'WebClient.wasm is not the build the backport was derived from; re-derive it with tools/backport');
+  const out = spliceBackport(data, fs.readFileSync(path.join(BACKPORT_DIR, 'luaapp-bodies.wasm')), plan);
+  if (sha(out) !== plan.patchedSha256) return report(name, 'FAILED', 'spliced binary does not match the recorded result');
+  writeFile(file, out);
+  report(name, CHECK ? 'needed' : 'applied', `${plan.order.length} function(s), ${plan.tableAdd.length} table slot(s)`);
+}
+
 const steps = [
+  patchHomeScreenBackport,
   patchTextEncodedTextures,
   patchAuthLogo,
   patchWordmarkSprites,

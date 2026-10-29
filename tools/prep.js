@@ -6,7 +6,7 @@ const path = require('path');
 
 const BASE = path.join(__dirname, '..', 'public');
 const BUILD_ID = '038e4bd621bee962e64ed84fac16608407267adc';
-const ENGINE_VERSION = 'version-f4a4dba57f874ad0';
+const ENGINE_VERSION = 'version-75f1039cb4964863';
 const PLAY_WEBCLIENT = path.join(BASE, 'play.roblox.com', BUILD_ID, 'assets', 'webclient');
 const ENGINE_DIR = path.join(BASE, 'setup.rbxcdn.com', 'webclient', `${ENGINE_VERSION}-RobloxWebClient`);
 

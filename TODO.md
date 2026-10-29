@@ -6,6 +6,23 @@ issues below are the remaining gap against native.
 
 ---
 
+## Open — engine build `version-75f1039cb4964863`
+
+### 19. Retire the relay path
+This build connects over WebTransport directly, so `server/relay.js`, `server/whip.js`, the UDMUX
+token store and `public/js/relay.js` are unused. Keep them until a few more builds confirm the
+direct path, then delete them and the README's relay section.
+
+### 20. Watch the qdmux hostname rule
+Native joins get a `gameFqdn` built in `server/join.js`, with the edge taken as the UDMUX address
+plus one. If a datacenter breaks that rule, joins there fail with "Opening handshake failed" in
+the console; log the web join's real `gameFqdn` for that place to see the new pattern.
+
+### 21. Re-derive the home screen backport on each engine update
+`tools/backport` only applies to the exact `WebClient.wasm` it was built from. Each new engine
+build needs the scripts re-run (README, "Home screen backport") until Roblox ships the home
+screen in the web client again.
+
 ## Open — rendering
 
 ### 2. Some VFX render with the wrong colour

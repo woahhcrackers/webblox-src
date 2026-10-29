@@ -64,15 +64,10 @@ async function handleProxy(req, res, targetUrl) {
   }
   const isRoblox = /(^|\.)(roblox\.com|rbxcdn\.com|robloxlabs\.com)$/.test(parsedTarget.hostname);
   if (isRoblox) {
-    headers['Origin'] = 'https://www.roblox.com';
-    headers['Referer'] = 'https://www.roblox.com/';
+    headers['Origin'] = 'https://play.roblox.com';
+    headers['Referer'] = 'https://play.roblox.com/';
     const cookies = cookieHeader();
     if (cookies) headers['Cookie'] = cookies;
-    if (headers['rbx-user-agent']) {
-      headers['rbx-user-agent'] = headers['rbx-user-agent']
-        .replace(/Roblox\/Web\s+\w+\s+Desktop/, 'Roblox/WinInet')
-        .replace(/\s*Browser\/\S+/, '');
-    }
     if (headers['user-agent']) {
       headers['user-agent'] = headers['user-agent']
         .replace(/Claude\/[\d.]+\s*/, '');

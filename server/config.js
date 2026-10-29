@@ -5,7 +5,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const BASE = path.join(__dirname, '..');
 const PUBLIC_DIR = path.join(BASE, 'public');
 const BUILD_ID = '038e4bd621bee962e64ed84fac16608407267adc';
-const ENGINE_VERSION = 'version-f4a4dba57f874ad0';
+const ENGINE_VERSION = 'version-75f1039cb4964863';
 
 const PLAY_DIR = path.join(PUBLIC_DIR, 'play.roblox.com');
 const ENGINE_DIR = path.join(PUBLIC_DIR, 'setup.rbxcdn.com', 'webclient', `${ENGINE_VERSION}-RobloxWebClient`);
