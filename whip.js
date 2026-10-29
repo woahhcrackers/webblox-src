@@ -40,8 +40,10 @@ function asBuffer(data) {
   return null;
 }
 
-// Bridges one data channel to the local relay's WebSocket protocol.
-function attachChannel(dc) {
+// Bridges one data channel to the local relay's WebSocket protocol. `relayWs` names the
+// server.js process that served this join — its UDMUX token map is the only one holding the
+// token for this game server, so the relay target cannot be a fixed port.
+function attachChannel(dc, relayWs) {
   const label = dc.label || '';
   const dest = label.replace(/^proxy to\s*/i, '').trim();
   log(`data channel "${label}" (dest=${dest || '?'})`);
@@ -59,7 +61,7 @@ function attachChannel(dc) {
   let tx = 0, rx = 0;
 
   const connect = () => {
-    ws = new WebSocket(RELAY_WS);
+    ws = new WebSocket(relayWs);
     ws.on('open', () => {
       log(`relay ws open for ${dest}`);
       ws.send('hello from browser');
@@ -152,8 +154,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    // server.js rewrites the engine's whipUrl to /whip?relay=<its own port>, so every session
+    // is pinned to the process that served its join. A missing or bad value falls back to the
+    // fixed port this instance was configured with.
+    const requested = Number(new URL(req.url, 'http://localhost').searchParams.get('relay'));
+    const pinned = Number.isInteger(requested) && requested > 0 && requested < 65536;
+    const relayWs = pinned ? `ws://localhost:${requested}/local-relay` : RELAY_WS;
+    if (!pinned) {
+      log(`WARNING: no ?relay= hint on ${req.url}; using ${RELAY_WS}. ` +
+          'The page is running an engine script from before session pinning — reload it.');
+    }
     const pc = new RTCPeerConnection({ iceServers: [] });
-    pc.onDataChannel.subscribe(dc => attachChannel(dc));
+    pc.onDataChannel.subscribe(dc => attachChannel(dc, relayWs));
     pc.connectionStateChange?.subscribe?.(s => log('pc connection state', s));
 
     await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
@@ -162,7 +174,7 @@ const server = http.createServer(async (req, res) => {
     await waitForGathering(pc);
 
     const sdp = pc.localDescription.sdp;
-    log(`answering offer (${sdp.split('\n').length} lines)`);
+    log(`answering offer (${sdp.split('\n').length} lines) relay=${relayWs}`);
     res.writeHead(201, { 'Content-Type': 'application/json', Location: '/whip/session' });
     res.end(JSON.stringify({ type: 'answer', sdp }));
   } catch (err) {

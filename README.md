@@ -37,13 +37,19 @@ The same page reaches Roblox two ways, and exactly one may own the network at a 
 | Who sees the traffic | you | a public wisp relay (`cobalt/public/wisps.js`) |
 
 `server.js` injects `window.WEBLOX_SERVER` into the HTML it serves, so the page selects `node`
-by itself when the server is running. A static host serves the file untouched, and the page
-falls back to `wisp`. To override:
+by itself when the server is running — **node is the default and stays the default** while the
+server is up. A static host serves the file untouched and the page falls back to `wisp`.
+Wisp is opt-in per load:
 
 ```
-?mode=node            ?mode=wisp        # per load; the choice is remembered
-webbloxMode('wisp')                     # console helper, then reloads
+?mode=wisp            # node host, but tunnel through a public wisp relay this load
+?mode=node            # explicit; falls back to wisp (with a console warning) on a static host
+webbloxMode('wisp')   # console helper: writes ?mode= and reloads
 ```
+
+Nothing is persisted. A saved preference used to outrank the running server, which meant one
+old `wisp` click could keep sending a session through a third-party relay long after you went
+back to `server.js`; the choice now lives only in the URL.
 
 The mode also rides in the service-worker URL (`/sw.js?mode=node`), so switching replaces the
 registration rather than leaving two fetch handlers competing over the same requests.
@@ -124,7 +130,7 @@ replaced.
 |---|---|
 | `server.js` | **node mode.** Static server, API/CDN proxy, asset metadata patcher, UDP relay. Injects the mode marker into the HTML it serves. |
 | `index.html` | Loading screen, canvas, native text-input bridge, client config, DPI fix, transport selection. |
-| `perf.js` | Client performance layer: fast WebGL2 context, frame-time sampling, adaptive resolution, `?hud=1`, `window.perfReport()`. Runs in both modes. |
+| `perf.js` | Client performance layer: fast WebGL2 context, frame cap, frame-time sampling, opt-in adaptive resolution, `?hud=1`, `window.perfReport()`. Runs in both modes. |
 | `sw.js` | Service worker for **both** modes, chosen by `?mode=`. `node`: rewrites cross-origin requests to `/__proxy__/<url>`. `wisp`: serves the bundle from `gen/routes.json` with COOP/COEP and hands cross-origin traffic to the page. |
 | `upstream.js` | **wisp mode.** Join, header and cache logic in the page, calling Cobalt's `cb_fetch`. |
 | `relay.js` | **wisp mode.** `/local-relay` WebSocket shim that carries game datagrams over `cb_udp`, including the UDMUX token handling. |
@@ -158,8 +164,25 @@ replaced.
    - patches `joinScript.gameFqdn` from the returned `UdmuxEndpoints` so the engine does not
      try `https://nil:port`,
    - stores the per-join 16-byte UDMUX routing token (never logged, never written to disk).
-5. With `FFlagDebugLocalRccServerConnection=True` in `WebFlags.json`, the engine connects to
-   `ws://localhost:3000/local-relay` instead of WebRTC. Each WebSocket is one channel.
+5. **The join token is per-process, and so is the relay it is used by.** The engine's
+   transport is WHIP: it POSTs an SDP offer to `http://localhost:4308/whip`, `whip.js`
+   terminates it, and each data channel becomes one WebSocket to a `server.js`
+   `/local-relay`, which is the only place UDMUX tokens are handled. Both URLs are
+   hardcoded to 3000/4308 in `WasmPlayer.js`, while `udmuxTokens` lives in the process
+   that served `/v1/join-game` and `/local-relay` is origin-pinned to the same port.
+   A page served from any other port therefore joined on one server but relayed through
+   another: the game server received datagrams with a zeroed routing header, ignored them,
+   and the client reported **error 279** ("no response from server") although the join had
+   succeeded. `server.js` now tags the served `whipUrl` with `?relay=<its port>` and
+   `whip.js` pins that session's channels to it, so the port the page runs on stops
+   mattering. (Setting `FFlagDebugLocalRccServerConnection` would switch the engine to its
+   own WebSocket relay at `ws://localhost:3000/local-relay` instead; that literal is
+   rewritten to the page's own origin for the same reason.)
+   Two safety nets keep that pin from being a single point of failure: the engine script is
+   served with `Cache-Control: no-store` (it is rewritten per process, so a cached copy must
+   never win), and join tokens are mirrored to `.cache/udmux-tokens.json` with a 10-minute TTL.
+   Any local relay can then patch the routing header for a join another process handled, so the
+   port a page happens to run on cannot decide whether a join works.
 6. The relay opens a UDP socket to the game server, rewrites the 32-byte UDMUX routing header
    with the join token, and forwards datagrams both ways. ACK/NAK and retransmits are left to
    the engine.
@@ -317,38 +340,112 @@ surface the engine actually wants:
 | `alpha` | `true` | `false` — `?alpha=1` restores it |
 | `premultipliedAlpha` | `true` | `false` |
 | `desynchronized` | `false` | `false` — `?desync=1` opts into the low-latency path |
+| `stencil` | `true` (WebGL default) | **`true`** — `?stencil=0` opts out, but see below |
 | `powerPreference` | `high-performance` | unchanged (keeps the discrete GPU) |
+
+The stencil buffer is not optional. `WebClient.wasm` imports `glStencilFunc`, `glStencilOp` and
+`glStencilMask`, and its 2D layer clips with them: without a stencil buffer the clipped content
+is tested against nothing and disappears, while the unclipped parent still draws. The symptom
+is specific and confusing — a chat box or inventory frame renders but its text and rows do not,
+which is easy to mistake for a text-rendering bug. Saving ~2 MB is not worth it.
 
 Verified in a browser with `canvas.getContext('webgl2').getContextAttributes()`.
 
-It then samples frame times and adapts resolution live. `WasmPlayer` exposes the ratio as a
-plain property, `Module.getEffectiveDevicePixelRatio`, and re-reads it whenever the canvas'
-`ResizeObserver` fires — so replacing that property changes render resolution without
-touching the engine. The governor targets 60 fps, drops the ratio in 15 % steps down to 0.5,
-climbs back after three comfortable seconds, and remembers the result per machine. It sits
-out the first four seconds (texture upload, shader compile) and only acts when the ratio
-actually changes.
+**The frame cap is the biggest lever.** The engine's main loop is emscripten's in `rAF` timing
+mode, so it renders once per display refresh — with no regard for what the native client
+would do. On the 180 Hz panel this was measured on, that is **three frames drawn for every one
+the native client draws at its 60 fps default**. `perf.js` caps the loop at 60 by default.
+
+The cap prefers an **even divisor** of the measured refresh rate, because that keeps the
+cadence regular: 180 → 60, 144 → 72, 120 → 60, 60 → 60. But only when the divisor is close to
+the target. On a 90 Hz panel the only divisor below 60 is 45, and 45 fps is worse than the
+native client — so the cap falls back to the exact 60 and accepts a repeating 2,2,3-refresh
+cadence, which is still vsync-locked. A divisor more than 10 % below the target is never used.
+
+The same mistake hid in the resolution governor: it judged frame time against a budget that
+was wrong until the display probe finished, stepped the ratio down every 1.2 s while that was
+true, and then climbed back for the next thirty seconds. Every step is an engine re-layout, so
+it read as **the picture zooming in and out every few seconds**, and a low persisted step made
+every later load look soft. Adaptive resolution is therefore **off by default**; `?adaptive=1`
+opts in, `?scale=` pins one value, and nothing about the ratio is stored any more.
+
+Measured in the browser here: display detected as 180 Hz, default cap → **60.0 fps** at
+16.68 ms intervals; `?fps=0` → 180 fps at 5.56 ms; `?fps=100` → **89.9 fps** (the 90 Hz
+divisor), not 100.
+
+Adaptation is available but **off by default**, because the engine re-lays-out its surface on
+every ratio change: a governor that misjudges the budget trades frames for a visibly pulsing
+picture, and any step it persists leaves later loads soft. `?adaptive=1` opts in. `WasmPlayer`
+exposes the ratio as a plain property, `Module.getEffectiveDevicePixelRatio`, and re-reads it
+whenever the canvas' `ResizeObserver` fires — so replacing that property changes render
+resolution without touching the engine. When enabled, the governor compares against the
+*actual* budget (`1000 / capped fps`), prefers the engine's own `get_render_time_ms` over frame
+time, drops the ratio in 15 % steps down to 0.5, and climbs back after three comfortable
+seconds. Frame time alone is a poor signal — it is quantised to the display cadence, so
+16.7 ms means "60 Hz display" on one machine and "a dropped frame" on another; the engine's
+render time is not.
+
+It also counts hitches (frames over 34 ms) and long main-thread tasks, so a stutter can be
+attributed to the renderer or to GC/texture decode rather than guessed at.
 
 | Switch | Effect |
 |---|---|
-| `?hud=1` | Overlay: fps, p95 frame time, engine render time, current ratio. |
+| `?fps=60` | Frame cap; default 60, matches the native client. `?fps=0` unlocks, `?fps=120` etc. |
+| `?hud=1` | Overlay: fps, p95, refresh rate, engine render ms vs budget, ratio, hitches. |
 | `?scale=0.75` | Pin an absolute ratio and disable adaptation. |
-| `?adaptive=0` | Keep the engine's own resolution. |
+| `?adaptive=1` | Let the governor trade resolution for frame rate (opt-in; resizes are visible). |
 | `window.perfReport()` | The same numbers as JSON, plus GPU renderer, context attributes and canvas size. |
 | `window.perfReset()` | Restart the sample window. |
 
-Verified so far: the attributes take effect, the hook is installed and returns our value, and
-a 1 px padding nudge fires the engine's `ResizeObserver` while leaving `clientWidth`
-unchanged. **Frame-time improvement is not yet measured** — this environment cannot run the
-engine (it needs a browser with `exnref`/JSPI, and a session). Measure it with `?hud=1`
-before quoting a number.
+Verified so far: the attributes take effect; with `?adaptive=1` the hook installs and returns
+our value and a 1 px padding nudge fires the engine's `ResizeObserver` while leaving
+`clientWidth` unchanged; the frame cap holds 60, releases to 180 with `?fps=0`, and on a
+display reporting 90 Hz selects **60 fps rather than 45**. By default the engine's own pixel
+ratio is left alone (`renderRatio: null` in `perfReport()`) and nothing is resized at runtime.
+
+**What is still unmeasured is the one number that matters: frame time with the engine
+actually rendering.** This environment cannot start it (it needs a browser with
+`exnref`/JSPI, plus a session), so everything here is mechanism-verified, not
+performance-verified. Open a real session with `?hud=1` and read `perfReport()` before
+quoting a gain. The expected shape is large: two thirds of the per-frame GPU work from the
+cap alone, plus whatever the governor reclaims.
 
 ### Text input
 
-The engine positions `#input-container` over a focused Roblox text box and sets the field's
-own background to white, which used to show as a white rectangle with a resize grip floating
-over the game. The native fields are now permanently transparent, borderless, non-resizable
-and click-through; they remain the real focus/IME target.
+The engine positions `#input-container` over a focused Roblox text box and **renders the text
+through the native field** rather than on the canvas. `WebClient.js` drives it directly:
+
+| Glue call | What it does |
+|---|---|
+| `set_text_input_color` | `field.style.color` from the text box's `TextColor3` + transparency |
+| `set_text_input_font` | registers a `FontFace` from the bundle, then sets `fontFamily`, `fontWeight`, `fontSize`, `fontStyle` |
+| `set_text_input_alignment` | `container.style.alignItems` — which only works if the container is a flex box |
+| `set_text_input_rect` | `container.left/top/width/height`, `field.width/maxHeight` |
+| `set_text_input_text` | `value` plus `selectionStart`/`selectionEnd` |
+| `set_text_input_background` | `background: none` + `z-index: 100` when the field is shown, `background: white` + `z-index: -100` when parked behind the canvas |
+
+Everything else is copied **verbatim from Roblox's own stylesheet** for this client build:
+
+```css
+#input-container { position: absolute; z-index: -100; top: 0; left: -1000px;
+                   display: flex; justify-content: flex-start; border: none; outline: none; }
+#input-input, #input-textarea { display: none; margin: 0; padding: 0;
+                                border: none; outline: none; resize: none; }
+#input-textarea { max-height: 100%; overflow: hidden; field-sizing: content; }
+```
+
+The engine sets the rect, alignment, font, colour and which of the two fields is visible as
+**inline** styles, so nothing else belongs here. Two rules of our own each caused a bug:
+
+| Rule we had invented | What it actually did |
+|---|---|
+| `display: block; width: 100%` on both fields | Two 100%-wide flex items in one row shrink to 50% each, so the active field sat in the **right half** of the box while an empty two-row textarea took the left half. Measured: left edge at 400 px inside a 600 px box. |
+| `overflow: hidden` + forced height on the container | Clipped the field. The container is not a clipping box upstream. |
+
+The only addition kept is `background: transparent !important`, which cannot affect layout and
+guarantees the white rectangle with a resize grip never appears. `z-index: -100` is what parks
+the idle field: the canvas paints an opaque black background, so the white field is drawn
+*behind* the game rather than over it.
 
 ### Open rendering issues
 

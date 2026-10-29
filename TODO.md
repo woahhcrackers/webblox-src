@@ -103,9 +103,10 @@ bundle path or a missing dependency without opening a browser.
 **Status:** still not measured — but the instruments now ship with the harness, so this is one
 run away rather than a build task.
 
-`perf.js` adds `?hud=1` (fps, p95 frame time, engine render ms, live ratio) and
-`window.perfReport()` (the same plus GPU renderer, context attributes, canvas size,
-`crossOriginIsolated`). It also installs the resolution governor, so the A/B for #12 is
+`perf.js` adds `?hud=1` (fps, p95 frame time, refresh rate, engine render ms vs budget, live
+ratio, hitches) and `window.perfReport()` (the same plus GPU renderer, context attributes,
+canvas size, `crossOriginIsolated`). Display refresh and the effective cap are detected, so a
+run on a 144 Hz machine is directly comparable to one on 60. It also installs the resolution governor, so the A/B for #12 is
 `?adaptive=0` vs default at a fixed camera. Run this on hardware that can actually start the
 engine: the environment used for the server work has a Chromium without `exnref`.
 
@@ -140,9 +141,25 @@ Each hypothesis gated on a measurement from #11, ordered by expected payoff:
   bursts) rather than constant; that changes the fix entirely.
 
 ### 13. Adaptive quality and an FPS cap
-Once #12 names the cost: target-FPS cap (stop rendering frames nobody sees), dynamic
-`renderScale` (drop while moving, restore when idle), and a small quality preset. Persist the
-choice per machine.
+**Frame cap done.** Dynamic `renderScale` exists but is opt-in, and the quality preset is
+still open.
+
+- **Frame cap, default 60.** The engine renders once per display refresh. The machine used
+  for this work reports a **180 Hz** panel, so it was drawing three frames for every one the
+  native client draws at its default cap.
+  Measured: 60.0 fps at 16.68 ms capped, 180 fps at 5.56 ms with `?fps=0`, 89.9 fps for
+  `?fps=100`.
+- **Divisor picker had a floor bug.** "Largest divisor under the target" returns 45 on a
+  90 Hz panel — slower than the native client. A divisor is now only used within 10 % below
+  to 20 % above the target; otherwise the exact target is used and the cadence repeats.
+- **Dynamic `renderScale` is off by default (`?adaptive=1`).** It was judged against a budget
+  that was wrong until the display probe finished, so it walked the ratio down every 1.2 s and
+  then climbed back for ~30 s. Each step is an engine re-layout, and it was reported as the
+  picture **zooming in and out every few seconds** while sitting soft. The persisted ratio made
+  every later load soft too, so nothing about the ratio is stored any more and stale values
+  are cleared on load.
+- **Still open:** a quality preset (shadow/VFX flags), and — if adaptation ever comes back on —
+  per-scene profiles so the lobby and a mid-duel firefight do not share one ratio target.
 
 ---
 
@@ -225,6 +242,14 @@ no cache bleed.
 
 ## Done
 
+- [x] **Error 279 on any port but 3000** — the engine's `whipUrl` and `whip.js`'s relay port are
+      hardcoded, but the UDMUX token map lives in the process that served `/v1/join-game` and
+      `/local-relay` is origin-pinned to that same port. A page on another port joined through one
+      process and relayed through another, so the game server got a zeroed routing header and never
+      answered. `server.js` now tags the served `whipUrl` with `?relay=<its port>`, `whip.js` pins
+      the session to it, tokens are mirrored to `.cache/udmux-tokens.json` so any local relay can
+      use a join handled elsewhere, and the engine script is `no-store` so a stale copy cannot
+      quietly undo the pin.
 - [x] Engine bundle served locally; load screen and join flow wired end to end.
 - [x] Session cookie handling, join UA fallback, `gameFqdn` patch, UDMUX token injection.
 - [x] Local relay (WS → UDP) with per-channel bridging and redacted diagnostics.
@@ -234,19 +259,39 @@ no cache bleed.
       fonts, particles, sky, cursors).
 - [x] Metadata reconciliation so files on disk that the table lacks are still served.
 - [x] Native text fields made transparent — no white box over focused chat input.
+- [x] **Typed text was invisible, then misaligned** — the engine renders text box content
+      *through the native field* (`set_text_input_color` writes `field.style.color`; a
+      `FontFace` loader sets the font), and the CSS forced `color: transparent !important`
+      on top of it. Then the replacement rules `display: block; width: 100%` on *both* fields
+      put two 100%-wide flex items in one row: they shrink to 50% each, so the active field
+      occupied the right half of the box (measured at 400 px inside a 600 px box) and an empty
+      two-row textarea took the left half. The page now uses Roblox's own `#input-container` /
+      `#input-input` / `#input-textarea` rules verbatim — both fields `display: none` until the
+      engine activates exactly one, no forced width, height, overflow, font or colour, and
+      `field-sizing: content` on the textarea.
+- [x] `stencil` restored to `true` in the forced context. It had been turned off to save ~2 MB;
+      the engine imports `glStencilFunc`/`glStencilOp`/`glStencilMask` and clips its 2D UI with
+      them. This was a genuine latent clipping bug, though *not* the cause of the invisible
+      text, which was the native field's colour.
 - [x] Device-pixel-ratio double-draw fixed via `renderScale` (verified at 2×).
 - [x] Server-side join path: single-flight dedupe, compression off the event loop and capped
       at 512 KB, wasm `Link: rel=preload`, browser-cacheable CDN GETs, `.cache/enc` sweep,
       configurable `PORT`, `/__stats`. Numbers in the README.
 - [x] `tools/bench.js`: asset latency, wasm transfer, proxy overhead, coalescing, loop stalls.
 - [x] Both transports merged: `node` (server.js) and `wisp` (static + Cobalt) coexist in one
-      checkout, selected by `?mode=` or auto-detected from the marker the server injects. One
+      checkout, selected by `?mode=` or auto-detected from the marker the server injects.
+      Node is the default whenever the server serves the page; wisp is opt-in per URL and the
+      choice is deliberately not persisted, so it can never outlive the load that asked for it. One
       mode-aware service worker (`/sw.js?mode=`), so a mode switch replaces the registration
       instead of leaving two fetch handlers competing. Verified in both directions.
 - [x] Client performance layer (`perf.js`): MSAA and alpha compositing off, discrete-GPU
       context, frame-time sampling, live adaptive resolution through the engine's own
       `getEffectiveDevicePixelRatio` hook, `?hud=1` and `window.perfReport()`.
-      *Context attributes verified in a browser; frame-time gain not yet measured.*
+      *Context attributes, refresh detection and the frame cap verified in a browser;
+      frame-time gain with the engine running not yet measured.*
+- [x] Frame cap at 60 by default, rounded to an even divisor of the detected refresh rate —
+      on the 180 Hz panel used here the engine was drawing 3x the frames the native client
+      draws. This is the largest GPU-work reduction available without touching the engine.
 
 ---
 

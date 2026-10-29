@@ -32,10 +32,31 @@ function injectServerMarker(buf) {
   return Buffer.from(html.slice(0, cut) + SERVER_MARKER + html.slice(cut));
 }
 
+// The engine's transport block hardcodes its relay at ws://localhost:3000/local-relay. That URL
+// can only work for the process that served the join: the UDMUX token map is per-process memory,
+// and /local-relay is pinned to this server's own origin by ALLOWED_HOSTS. A page served from any
+// other port dialled 3000, had the upgrade refused, and the join died with error 279 ("no response
+// from server"). Rewrite the literal so the relay always follows the page's own origin.
+const RELAY_URL_LITERAL = '"ws://localhost:3000/local-relay"';
+const RELAY_URL_EXPR = '((location.protocol==="https:"?"wss://":"ws://")+location.host+"/local-relay")';
+// The WHIP endpoint is hardcoded as well, and whip.js forwards every channel to a server.js
+// relay. That relay must be *this* process, because the UDMUX token map is per-process. Tag the
+// URL with this server's port so whip pins each session to the process that served its join.
+const WHIP_URL_LITERAL = '"http://localhost:4308/whip"';
+
+function rewriteEngineUrls(buf) {
+  let text = buf.toString('utf8');
+  if (!text.includes(RELAY_URL_LITERAL) && !text.includes(WHIP_URL_LITERAL)) return buf;
+  text = text.split(RELAY_URL_LITERAL).join(RELAY_URL_EXPR);
+  text = text.split(WHIP_URL_LITERAL).join(`"http://localhost:4308/whip?relay=${PORT}"`);
+  return Buffer.from(text);
+}
+
 // Bodies this server rewrites get their own validator, so a cached copy of the file as it
 // sits on disk can never be served in place of the rewritten one.
 function bodyVariant(filePath) {
   if (filePath.endsWith('WebClient.js')) return '-x';
+  if (filePath.endsWith('WasmPlayer.js')) return '-r';
   if (filePath === INDEX_FILE) return '-s';
   return '';
 }
@@ -160,6 +181,8 @@ function cacheableAsset(filePath) {
   return filePath.startsWith(ENGINE_DIR) || filePath.startsWith(PLAY_DIR);
 }
 
+let engineServeLogged = false;
+
 function readPayload(filePath) {
   const stat = fs.statSync(filePath);
   const etag = etagFor(stat) + bodyVariant(filePath);
@@ -168,6 +191,13 @@ function readPayload(filePath) {
 
   let buf = fs.readFileSync(filePath);
   if (filePath.endsWith('WebClient.js')) buf = Buffer.concat([Buffer.from(XHR_INTERCEPTOR), buf]);
+  else if (filePath.endsWith('WasmPlayer.js')) {
+    buf = rewriteEngineUrls(buf);
+    if (!engineServeLogged) {
+      engineServeLogged = true;
+      console.log(`[engine] WasmPlayer.js rewritten: whip pinned to ?relay=${PORT}, relay follows page origin`);
+    }
+  }
   else if (filePath === INDEX_FILE) buf = injectServerMarker(buf);
   const entry = { buf, etag, mtimeMs: stat.mtimeMs, gzip: null };
 
@@ -313,7 +343,10 @@ function sendFile(req, res, filePath) {
   const variant = bodyVariant(filePath) + (encoding ? `-${encoding}` : '');
   const headers = {
     'Content-Type': mime,
-    'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    // The engine script is rewritten per process, so it must never be reused from a cache.
+    'Cache-Control': filePath.endsWith('WasmPlayer.js')
+      ? 'no-store'
+      : immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
     'ETag': `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}${variant}"`,
     'Last-Modified': stat.mtime.toUTCString(),
     ...ISOLATION_HEADERS,
@@ -634,7 +667,53 @@ function spoofNativeUa(headers) {
 
 // UDMUX requires the per-join token in the 32-byte routing header the engine emits.
 // The local-relay path leaves those 16 bytes zeroed, so the relay patches them in.
-const udmuxTokens = new Map(); // "host:port" -> { token, pepperId, tokenGenAlgorithm }
+const udmuxTokens = new Map(); // "host:port" -> { token, pepperId, tokenGenAlgorithm, at }
+
+// The token is produced by the join, which can be handled by any local server process, while the
+// relay that needs it may live in another one (whip.js dials a fixed port, and a page can be
+// served from any port). Mirror tokens into .cache so every local relay can patch the routing
+// header for the game server it is dialling, whichever process saw the join.
+const TOKEN_FILE = path.join(BASE, '.cache', 'udmux-tokens.json');
+const TOKEN_TTL_MS = 10 * 60 * 1000;
+
+function persistUdmuxTokens() {
+  try {
+    const now = Date.now();
+    const out = {};
+    for (const [key, info] of udmuxTokens) {
+      if (now - info.at > TOKEN_TTL_MS) continue;
+      out[key] = {
+        token: info.token.toString('base64'),
+        pepperId: info.pepperId,
+        tokenGenAlgorithm: info.tokenGenAlgorithm,
+        at: info.at
+      };
+    }
+    fs.writeFileSync(TOKEN_FILE, JSON.stringify(out));
+  } catch {
+    // A routing token is disposable; never fail a join because the mirror could not be written.
+  }
+}
+
+function lookupUdmuxToken(key) {
+  const local = udmuxTokens.get(key);
+  if (local) return local;
+  try {
+    const row = JSON.parse(fs.readFileSync(TOKEN_FILE, 'utf8'))[key];
+    if (!row || Date.now() - row.at > TOKEN_TTL_MS) return null;
+    const info = {
+      token: Buffer.from(row.token, 'base64'),
+      pepperId: row.pepperId || 0,
+      tokenGenAlgorithm: row.tokenGenAlgorithm || 0,
+      at: row.at
+    };
+    udmuxTokens.set(key, info);
+    console.log('[local-relay] using join token from', path.basename(TOKEN_FILE), 'for', key);
+    return info;
+  } catch {
+    return null;
+  }
+}
 
 function rememberUdmuxToken(joinScript) {
   const endpoint = joinScript && joinScript.UdmuxEndpoints && joinScript.UdmuxEndpoints[0];
@@ -646,8 +725,10 @@ function rememberUdmuxToken(joinScript) {
   udmuxTokens.set(key, {
     token,
     pepperId: joinScript.PepperId || 0,
-    tokenGenAlgorithm: joinScript.TokenGenAlgorithm || 0
+    tokenGenAlgorithm: joinScript.TokenGenAlgorithm || 0,
+    at: Date.now()
   });
+  persistUdmuxTokens();
   console.log('[local-relay] stored join token for', key, 'pepper:', joinScript.PepperId);
 }
 
@@ -1342,7 +1423,7 @@ function handleRelay(ws) {
           tokOther++;
         }
         if (isZero) {
-          const info = udmuxTokens.get(`${targetHost}:${targetPort}`);
+          const info = lookupUdmuxToken(`${targetHost}:${targetPort}`);
           const token = sessionToken || (info && info.token);
           if (token) {
             buf = Buffer.from(buf);
@@ -1365,7 +1446,7 @@ function handleRelay(ws) {
         }
       } else {
         // Engine sent raw RakNet — prepend UDMUX routing header
-        const info = udmuxTokens.get(`${targetHost}:${targetPort}`);
+        const info = lookupUdmuxToken(`${targetHost}:${targetPort}`);
         const token = sessionToken || (info && info.token);
         if (token) {
           const header = buildUdmuxHeader(token, info ? info.pepperId : 0, info ? info.tokenGenAlgorithm : 0, !!sessionToken);
