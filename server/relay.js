@@ -279,10 +279,9 @@ function handleRelay(ws) {
   });
 }
 
-// The engine's RbxTransport needs a WHIP endpoint; start our local one unless a bridge is
-// already listening. Set NO_WHIP=1 to run only the UDP relay.
+// Engine builds that use RbxTransport need a WHIP endpoint; WHIP=1 starts our local one unless
+// a bridge is already listening.
 function startWhipBridge() {
-  if (process.env.NO_WHIP === '1') return;
   const net = require('net');
   const probe = net.createConnection({ port: 4308, host: '127.0.0.1' });
   probe.on('connect', () => {

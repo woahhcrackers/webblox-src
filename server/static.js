@@ -157,10 +157,27 @@ const COMPRESSIBLE = /\.(js|mjs|json|svg|html|css|txt|xml|map)$/i;
 // Files that never change for a given build hash can be cached forever.
 const VOLATILE_ASSETS = /(WasmPlayer\.js|WebFlags\.json|logo_white_1x\.png|img_set_1x_1\.png|img_set_2x_3\.png|img_set_3x_3\.png|UniversalApp\.rbxm|InExperience\.rbxm|favicon\.svg|webblox-wordmark\.png)$/i;
 
-const fileCache = new Map(); // filePath -> { buf, etag, mtimeMs, gzip }
-const FILE_CACHE_LIMIT = 64 * 1024 * 1024;
+const fileCache = new Map();
+const FILE_CACHE_LIMIT = 128 * 1024 * 1024;
+const FILE_BODY_LIMIT = 4 * 1024 * 1024;
 let fileCacheBytes = 0;
+const fileLoads = new Map();
 const assetStats = { served: 0, bytes: 0, notModified: 0, gzipHits: 0 };
+
+const statCache = new Map();
+const resolveCache = new Map();
+let watching = false;
+
+function statOf(filePath) {
+  if (watching && statCache.has(filePath)) return statCache.get(filePath);
+  let stat = null;
+  try {
+    stat = fs.statSync(filePath);
+    if (!stat.isFile()) stat = null;
+  } catch {}
+  if (watching) statCache.set(filePath, stat);
+  return stat;
+}
 
 function etagFor(stat) {
   return `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
@@ -172,51 +189,74 @@ function cacheableAsset(filePath) {
 
 let engineServeLogged = false;
 
-function readPayload(filePath) {
-  const stat = fs.statSync(filePath);
-  const etag = etagFor(stat) + bodyVariant(filePath);
-  const cached = fileCache.get(filePath);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.etag === etag) return cached;
-
-  let buf = fs.readFileSync(filePath);
-  if (filePath.endsWith('WebClient.js')) buf = Buffer.concat([Buffer.from(XHR_INTERCEPTOR), buf]);
-  else if (filePath.endsWith('WasmPlayer.js')) {
-    buf = rewriteEngineUrls(buf);
+function transformBody(filePath, buf) {
+  if (filePath.endsWith('WebClient.js')) return Buffer.concat([Buffer.from(XHR_INTERCEPTOR), buf]);
+  if (filePath.endsWith('WasmPlayer.js')) {
     if (!engineServeLogged) {
       engineServeLogged = true;
       console.log(`[engine] WasmPlayer.js rewritten: whip pinned to ?relay=${PORT}, relay follows page origin`);
     }
+    return rewriteEngineUrls(buf);
   }
-  else if (filePath === INDEX_FILE) buf = injectServerMarker(buf);
-  const entry = { buf, etag, mtimeMs: stat.mtimeMs, gzip: null };
-
-  if (buf.length <= FILE_CACHE_LIMIT) {
-    if (cached) fileCacheBytes -= cached.buf.length;
-    fileCache.set(filePath, entry);
-    fileCacheBytes += buf.length;
-    while (fileCacheBytes > FILE_CACHE_LIMIT && fileCache.size > 1) {
-      const [oldPath, oldEntry] = fileCache.entries().next().value;
-      fileCache.delete(oldPath);
-      fileCacheBytes -= oldEntry.buf.length;
-    }
-  }
-  return entry;
+  if (filePath === INDEX_FILE) return injectServerMarker(buf);
+  return buf;
 }
 
-function gzipFor(filePath, buf) {
-  const cached = fileCache.get(filePath);
-  if (cached && cached.buf === buf && cached.gzip) return cached.gzip;
-  const key = crypto.createHash('sha1').update(filePath).digest('hex');
-  const diskPath = path.join(ENC_DIR, `${key}-${buf.length}.gz`);
-  let out;
-  try {
-    out = fs.readFileSync(diskPath);
-  } catch {
-    out = zlib.gzipSync(buf, { level: 6 });
-    try { fs.writeFileSync(diskPath, out); } catch {}
+function rememberBody(filePath, entry) {
+  const old = fileCache.get(filePath);
+  if (old) {
+    fileCacheBytes -= old.buf.length;
+    fileCache.delete(filePath);
   }
-  if (cached && cached.buf === buf) cached.gzip = out;
-  return out;
+  fileCache.set(filePath, entry);
+  fileCacheBytes += entry.buf.length;
+  while (fileCacheBytes > FILE_CACHE_LIMIT && fileCache.size > 1) {
+    const [oldPath, oldEntry] = fileCache.entries().next().value;
+    fileCache.delete(oldPath);
+    fileCacheBytes -= oldEntry.buf.length;
+  }
+}
+
+async function readPayload(filePath, stat) {
+  const etag = etagFor(stat) + bodyVariant(filePath);
+  const cached = fileCache.get(filePath);
+  if (cached && cached.etag === etag) {
+    fileCache.delete(filePath);
+    fileCache.set(filePath, cached);
+    return cached;
+  }
+  const loadKey = `${filePath}\0${etag}`;
+  let load = fileLoads.get(loadKey);
+  if (!load) {
+    load = fs.promises.readFile(filePath).then(raw => {
+      const entry = { buf: transformBody(filePath, raw), etag, gzip: null, gzipPending: null };
+      rememberBody(filePath, entry);
+      return entry;
+    }).finally(() => fileLoads.delete(loadKey));
+    fileLoads.set(loadKey, load);
+  }
+  return load;
+}
+
+const gzipAsync = buf => new Promise((resolve, reject) => {
+  zlib.gzip(buf, { level: 6 }, (err, out) => (err ? reject(err) : resolve(out)));
+});
+
+async function gzipFor(filePath, entry) {
+  if (entry.gzip) return entry.gzip;
+  if (entry.gzipPending) return entry.gzipPending;
+  const key = crypto.createHash('sha1').update(`${filePath}:${entry.etag}`).digest('hex');
+  const diskPath = path.join(ENC_DIR, `${key}.gz`);
+  entry.gzipPending = fs.promises.readFile(diskPath).catch(async () => {
+    const out = await gzipAsync(entry.buf);
+    fs.promises.writeFile(diskPath, out).catch(() => {});
+    return out;
+  }).then(out => {
+    entry.gzip = out;
+    entry.gzipPending = null;
+    return out;
+  });
+  return entry.gzipPending;
 }
 
 // The engine wasm is 96.6 MB, which is past Chrome's per-cache-entry limit (measured at
@@ -224,23 +264,8 @@ function gzipFor(filePath, buf) {
 // Serving it pre-compressed keeps the cache entry around 31 MB: the browser can then keep
 // the module, reuse its compiled code, and skip the transfer entirely on later loads.
 const BIG_COMPRESSIBLE = /\.wasm$/i;
-const bigEncoded = new Map(); // filePath -> { key, zstd, gzip }
+const bigEncoded = new Map();
 const bigPending = new Set();
-// The wasm is 96 MB. zstd and gzip both need the bytes, and reading the file twice put a
-// ~200 MB spike on the heap for no reason; share one async read between them instead.
-const bigSource = new Map(); // filePath -> { key, promise }
-
-function loadBigSource(filePath, key) {
-  const current = bigSource.get(filePath);
-  if (current && current.key === key) return current.promise;
-  const promise = fs.promises.readFile(filePath).then(buf => {
-    const entry = bigSource.get(filePath);
-    if (entry && entry.key === key) entry.promise = Promise.resolve(buf);
-    return buf;
-  });
-  bigSource.set(filePath, { key, promise });
-  return promise;
-}
 
 function statKey(stat) {
   return `${stat.size}:${Math.floor(stat.mtimeMs)}`;
@@ -255,64 +280,67 @@ function bigEntry(filePath, stat) {
   const key = statKey(stat);
   let entry = bigEncoded.get(filePath);
   if (!entry || entry.key !== key) {
-    entry = { key, zstd: null, gzip: null };
+    entry = { key, zstd: null, zstdLoading: false };
     bigEncoded.set(filePath, entry);
   }
   return entry;
 }
 
-// Returns the encoded buffer if it is already on disk or in memory; otherwise starts the
-// compression in the background (never blocks a request) and returns null.
-function ensureEncoded(filePath, enc, stat) {
-  const entry = bigEntry(filePath, stat);
-  if (entry[enc]) return entry[enc];
-  const diskPath = encodedPath(filePath, enc, entry.key);
-  try {
-    const out = fs.readFileSync(diskPath);
-    entry[enc] = out;
-    return out;
-  } catch {}
-  const marker = `${diskPath}`;
-  if (bigPending.has(marker)) return null;
-  bigPending.add(marker);
+function compressBig(filePath, enc, entry, diskPath) {
+  if (bigPending.has(diskPath)) return;
+  bigPending.add(diskPath);
   const started = Date.now();
-  loadBigSource(filePath, entry.key)
+  fs.promises.readFile(filePath)
     .then(src => new Promise((resolve, reject) => {
       const done = (err, out) => (err ? reject(err) : resolve(out));
-      if (enc === 'zstd' && typeof zlib.zstdCompress === 'function') {
-        zlib.zstdCompress(src, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } }, done);
-      } else {
-        zlib.gzip(src, { level: 6 }, done);
-      }
+      if (enc === 'zstd') zlib.zstdCompress(src, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } }, done);
+      else zlib.gzip(src, { level: 6 }, done);
     }))
-    .then(out => {
-      bigPending.delete(marker);
+    .then(async out => {
+      await fs.promises.writeFile(diskPath, out);
       const current = bigEncoded.get(filePath);
-      if (current && current.key === entry.key) current[enc] = out;
-      try { fs.writeFileSync(diskPath, out); } catch {}
+      if (enc === 'zstd' && current && current.key === entry.key) current.zstd = out;
       console.log(`[encode] ${path.basename(filePath)} ${enc} ${(out.length / 1048576).toFixed(1)}MB in ${Date.now() - started}ms`);
-      // Both variants are on disk now; the 96 MB source is pure overhead from here on.
-      const built = bigEncoded.get(filePath);
-      if (built && built.zstd && built.gzip) bigSource.delete(filePath);
     })
-    .catch(err => {
-      bigPending.delete(marker);
-      console.error(`[encode] ${enc} failed:`, err.message);
-    });
+    .catch(err => console.error(`[encode] ${enc} failed:`, err.message))
+    .finally(() => bigPending.delete(diskPath));
+}
+
+function loadZstd(filePath, entry, diskPath) {
+  if (entry.zstd || entry.zstdLoading) return;
+  entry.zstdLoading = true;
+  fs.promises.readFile(diskPath)
+    .then(out => {
+      const current = bigEncoded.get(filePath);
+      if (current && current.key === entry.key) current.zstd = out;
+    })
+    .catch(() => {})
+    .finally(() => { entry.zstdLoading = false; });
+}
+
+function ensureEncoded(filePath, enc, stat) {
+  const entry = bigEntry(filePath, stat);
+  if (enc === 'zstd' && entry.zstd) return { buf: entry.zstd };
+  const diskPath = encodedPath(filePath, enc, entry.key);
+  let size = 0;
+  try { size = fs.statSync(diskPath).size; } catch {}
+  if (size) {
+    if (enc === 'zstd') loadZstd(filePath, entry, diskPath);
+    return { path: diskPath, size };
+  }
+  compressBig(filePath, enc, entry, diskPath);
   return null;
 }
 
-// Build the compressed wasm in the background at startup so the first join already gets
-// the cacheable 31 MB copy instead of paying the 96 MB transfer.
 function warmEncodedAssets() {
   const wasm = path.join(ENGINE_DIR, 'WebClient.wasm');
-  let stat;
-  try { stat = fs.statSync(wasm); } catch { return; }
-  if (stat.size <= FILE_CACHE_LIMIT) return;
+  const stat = statOf(wasm);
+  if (!stat || stat.size <= FILE_BODY_LIMIT) return;
   setTimeout(() => {
-    for (const enc of ['zstd', 'gzip']) {
+    const zstd = typeof zlib.zstdCompress === 'function';
+    for (const enc of zstd ? ['zstd', 'gzip'] : ['gzip']) {
       const body = ensureEncoded(wasm, enc, stat);
-      if (body) console.log(`[encode] wasm ${enc} already built (${(body.length / 1048576).toFixed(1)}MB)`);
+      if (body) console.log(`[encode] wasm ${enc} already built (${((body.size || body.buf.length) / 1048576).toFixed(1)}MB)`);
     }
   }, 250);
 }
@@ -320,16 +348,30 @@ function warmEncodedAssets() {
 // Diagnostics: SERVE_LOG=1 prints every bundle file served, to see what a start actually pulls.
 const SERVE_LOG = process.env.SERVE_LOG === '1';
 
-function sendFile(req, res, filePath) {
-  const stat = fs.statSync(filePath);
+function sendBody(req, res, status, headers, body) {
+  headers['Content-Length'] = body.length;
+  assetStats.served++;
+  assetStats.bytes += body.length;
+  res.writeHead(status, headers);
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+async function sendFile(req, res, filePath) {
+  const stat = statOf(filePath);
+  if (!stat) {
+    res.writeHead(404, ISOLATION_HEADERS);
+    res.end();
+    return;
+  }
   if (SERVE_LOG) console.log(`[serve] ${(stat.size / 1048576).toFixed(2)}MB ${path.relative(BASE, filePath)}`);
   const mime = getMime(filePath);
   const cacheable = cacheableAsset(filePath);
   const immutable = cacheable && !VOLATILE_ASSETS.test(filePath);
   const acceptsEncoding = req.headers['accept-encoding'] || '';
+  const zstdOk = typeof zlib.zstdCompress === 'function';
   let encoding = null;
-  if (BIG_COMPRESSIBLE.test(filePath) && stat.size > FILE_CACHE_LIMIT) {
-    if (/\bzstd\b/.test(acceptsEncoding)) encoding = 'zstd';
+  if (BIG_COMPRESSIBLE.test(filePath) && stat.size > FILE_BODY_LIMIT) {
+    if (zstdOk && /\bzstd\b/.test(acceptsEncoding)) encoding = 'zstd';
     else if (/\bgzip\b/.test(acceptsEncoding)) encoding = 'gzip';
   }
   // The encoded and identity variants are different bodies, so they need different ETags.
@@ -348,7 +390,7 @@ function sendFile(req, res, filePath) {
   if (filePath === INDEX_FILE) {
     headers.Link = `<${WASM_URL}>; rel=preload; as=fetch; crossorigin`;
     const epoch = currentBundleEpoch();
-    const cookie = (req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${EPOCH_COOKIE}=([^;]+)`));
+    const cookie = (req.headers.cookie || '').match(EPOCH_COOKIE_PATTERN);
     if (!cookie || cookie[1] !== epoch) {
       staleBundle = true;
       headers['Clear-Site-Data'] = '"cache"';
@@ -372,42 +414,39 @@ function sendFile(req, res, filePath) {
       headers['Content-Encoding'] = encoding;
       headers.Vary = 'Accept-Encoding';
       headers['Accept-Ranges'] = 'none';
-      headers['Content-Length'] = body.length;
       headers['X-Decoded-Length'] = stat.size;
-      assetStats.served++;
-      assetStats.bytes += body.length;
       assetStats.gzipHits++;
+      if (body.buf) return sendBody(req, res, 200, headers, body.buf);
+      headers['Content-Length'] = body.size;
+      assetStats.served++;
+      assetStats.bytes += body.size;
       res.writeHead(200, headers);
-      res.end(body);
+      if (req.method === 'HEAD') return res.end();
+      fs.createReadStream(body.path, { highWaterMark: 1024 * 1024 }).pipe(res);
       return;
     }
     // First request after a cold cache: send it uncompressed while the encoded copy is built.
   }
 
-  // Small text assets are cheap to keep in RAM and compress once.
-  if (COMPRESSIBLE.test(filePath) && stat.size <= FILE_CACHE_LIMIT) {
-    const entry = readPayload(filePath);
-    const acceptsGzip = /\bgzip\b/.test(acceptsEncoding);
-    const body = acceptsGzip ? gzipFor(filePath, entry.buf) : entry.buf;
-    if (acceptsGzip) {
+  if (stat.size <= FILE_BODY_LIMIT) {
+    const entry = await readPayload(filePath, stat);
+    if (COMPRESSIBLE.test(filePath) && /\bgzip\b/.test(acceptsEncoding) && entry.buf.length > 1024) {
       headers['Content-Encoding'] = 'gzip';
       headers.Vary = 'Accept-Encoding';
       assetStats.gzipHits++;
+      return sendBody(req, res, 200, headers, await gzipFor(filePath, entry));
     }
-    headers['Content-Length'] = body.length;
-    assetStats.served++;
-    assetStats.bytes += body.length;
-    res.writeHead(200, headers);
-    res.end(body);
-    return;
+    return sendBody(req, res, 200, headers, entry.buf);
   }
 
-  headers['Content-Length'] = stat.size;
+  const extra = filePath.endsWith('WebClient.js') ? XHR_INTERCEPTOR.length : 0;
+  headers['Content-Length'] = stat.size + extra;
   headers['Accept-Ranges'] = 'bytes';
   assetStats.served++;
   assetStats.bytes += stat.size;
   res.writeHead(200, headers);
-  if (filePath.endsWith('WebClient.js')) res.write(XHR_INTERCEPTOR);
+  if (req.method === 'HEAD') return res.end();
+  if (extra) res.write(XHR_INTERCEPTOR);
   fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 }).pipe(res);
 }
 
@@ -457,8 +496,12 @@ function findBySuffix(urlPath) {
   }
   return null;
 }
-indexBundle(ENGINE_DIR);
-indexBundle(path.join(PLAY_DIR, BUILD_ID, 'assets', 'webclient'));
+function indexAll() {
+  indexBundle(ENGINE_DIR);
+  indexBundle(path.join(PLAY_DIR, BUILD_ID, 'assets', 'webclient'));
+}
+indexAll();
+const METADATA_FILE = path.join(ENGINE_DIR, 'WebClient.metadata.json');
 
 const missingAssetLog = new Set();
 
@@ -477,39 +520,56 @@ function currentBundleEpoch() {
   const hash = crypto.createHash('sha1');
   for (const records of basenameIndex.values()) {
     for (const record of records) {
-      try {
-        const st = fs.statSync(record.full);
-        hash.update(`${record.rel}:${st.size}:${Math.floor(st.mtimeMs)}\n`);
-      } catch {}
+      const st = statOf(record.full);
+      if (st) hash.update(`${record.rel}:${st.size}:${Math.floor(st.mtimeMs)}\n`);
     }
   }
   bundleEpoch = hash.digest('base64url').slice(0, 16);
   return bundleEpoch;
 }
 const EPOCH_COOKIE = 'webblox_bundle';
+const EPOCH_COOKIE_PATTERN = new RegExp(`(?:^|;\\s*)${EPOCH_COOKIE}=([^;]+)`);
 
 // The table is derived from the files on disk, so editing an asset has to invalidate it.
 // Without this the server keeps advertising the size the file had at boot, the engine treats
 // the differently sized asset as invalid, and the texture silently renders as nothing.
 let metadataStaleTimer = null;
-function invalidateMetadata() {
+function onPublicChange(event, name) {
+  statCache.clear();
+  resolveCache.clear();
+  const rel = String(name || '');
+  if (rel.startsWith('gen') && !rel.includes('metadata')) return;
   if (metadataStaleTimer) return;
   metadataStaleTimer = setTimeout(() => {
     metadataStaleTimer = null;
     patchedMetadata = null;
     bundleEpoch = null;
+    basenameIndex.clear();
+    indexAll();
+    warmStatic();
   }, 250);
   metadataStaleTimer.unref?.();
 }
-for (const dir of [ENGINE_DIR, path.join(PLAY_DIR, BUILD_ID, 'assets', 'webclient')]) {
-  try { fs.watch(dir, { recursive: true }, invalidateMetadata).unref?.(); } catch {}
+try {
+  fs.watch(PUBLIC_DIR, { recursive: true }, onPublicChange).unref?.();
+  watching = true;
+} catch (err) {
+  console.warn(`[assets] cannot watch ${PUBLIC_DIR} (${err.message}); file lookups will not be cached`);
+}
+
+function warmStatic() {
+  setImmediate(() => {
+    currentBundleEpoch();
+    patchedMetadata ??= buildPatchedMetadata(METADATA_FILE);
+  });
 }
 
 function buildPatchedMetadata(filePath) {
   const sizes = new Map();
   for (const records of basenameIndex.values()) {
     for (const record of records) {
-      try { sizes.set(record.rel, fs.statSync(record.full).size); } catch {}
+      const st = statOf(record.full);
+      if (st) sizes.set(record.rel, st.size);
     }
   }
   const list = JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -531,9 +591,9 @@ function buildPatchedMetadata(filePath) {
     for (const record of records) {
       if (!/^(content|ExtraContent|PlatformContent|shaders)\//i.test(record.rel)) continue;
       if (known.has(record.rel.toLowerCase())) continue;
-      let size = 0;
-      try { size = fs.statSync(record.full).size; } catch { continue; }
-      list.push({ path: `/${record.rel}`, size });
+      const st = statOf(record.full);
+      if (!st) continue;
+      list.push({ path: `/${record.rel}`, size: st.size });
       known.add(record.rel.toLowerCase());
       added++;
     }
@@ -579,13 +639,10 @@ function serveMetadata(req, res, filePath) {
 }
 
 function tryFile(filePath) {
-  try {
-    const stat = fs.statSync(filePath);
-    return stat.isFile();
-  } catch { return false; }
+  return statOf(filePath) !== null;
 }
 
-function resolveFile(urlPath) {
+function locateFile(urlPath) {
   if (urlPath === '/') {
     return INDEX_FILE;
   }
@@ -598,9 +655,7 @@ function resolveFile(urlPath) {
     if (tryFile(engineFile)) return engineFile;
     // Legacy/flattened layouts: content/x.png may live under ExtraContent/ or a different
     // subfolder, so fall back to the best matching filename in the bundle.
-    const bySuffix = findBySuffix(rel);
-    if (bySuffix) return bySuffix;
-    return null;
+    return findBySuffix(rel);
   }
 
   if (urlPath.startsWith(`/${BUILD_ID}/`)) {
@@ -620,6 +675,15 @@ function resolveFile(urlPath) {
   return findBySuffix(urlPath);
 }
 
+function resolveFile(urlPath) {
+  if (!watching) return locateFile(urlPath);
+  if (resolveCache.has(urlPath)) return resolveCache.get(urlPath);
+  const found = locateFile(urlPath);
+  if (resolveCache.size > 20000) resolveCache.clear();
+  resolveCache.set(urlPath, found);
+  return found;
+}
+
 const basenameFallbacks = new Set();
 
 const fileCacheMB = () => +(fileCacheBytes / 1048576).toFixed(1);
@@ -631,6 +695,8 @@ module.exports = {
   missingAssetLog,
   pruneEncodedCache,
   warmEncodedAssets,
+  warmStatic,
+  METADATA_FILE,
   assetStats,
   fileCacheMB,
 };

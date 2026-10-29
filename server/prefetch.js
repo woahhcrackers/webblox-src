@@ -1,6 +1,7 @@
 const { PROXY_LOG } = require('./config');
-const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS } = require('./shared');
+const { SKIP_RESPONSE_HEADERS } = require('./shared');
 const { proxyCache, proxyStats, inflight, CACHEABLE_HOST, proxyCacheTtl, browserCacheControl, proxyCacheSet } = require('./proxy-cache');
+const upstream = require('./upstream');
 
 // The browser opens at most six connections to this origin, so the engine's asset downloads
 // ran six at a time at ~200 ms each upstream: about thirty assets a second, whatever the line
@@ -20,12 +21,9 @@ function prefetchHeaders(headers) {
   return out;
 }
 
-function prefetchLocations(data, headers) {
-  if (!PREFETCH) return;
-  let list;
-  try { list = JSON.parse(data.toString('utf8')); } catch { return; }
-  if (!Array.isArray(list)) return;
-  const base = prefetchHeaders(headers);
+function prefetchLocations(list, headers) {
+  if (!PREFETCH || !Array.isArray(list)) return;
+  let base = null;
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const urls = [];
@@ -33,15 +31,16 @@ function prefetchLocations(data, headers) {
     if (Array.isArray(item.locations)) {
       for (const loc of item.locations) if (loc && typeof loc.location === 'string') urls.push(loc.location);
     }
-    for (const url of urls) {
-      let host;
-      try { host = new URL(url).hostname; } catch { continue; }
-      if (!CACHEABLE_HOST.test(host)) continue;
-      const key = `G ${url}`;
+    for (const href of urls) {
+      let url;
+      try { url = new URL(href); } catch { continue; }
+      if (!CACHEABLE_HOST.test(url.hostname)) continue;
+      const key = `G ${href}`;
       if (proxyCache.has(key) || inflight.has(key)) continue;
+      base ??= prefetchHeaders(headers);
       let done;
       inflight.set(key, new Promise(resolve => { done = resolve; }));
-      const job = { url, host, key, headers: base, done, started: false };
+      const job = { url, key, headers: base, done, started: false };
       prefetchJobs.set(key, job);
       prefetchQueue.push(job);
     }
@@ -49,22 +48,20 @@ function prefetchLocations(data, headers) {
   pumpPrefetch();
 }
 
+async function fetchJob(job) {
+  const up = await upstream.request(job.url, { headers: job.headers });
+  const headers = {};
+  for (const [k, v] of Object.entries(up.headers)) if (!SKIP_RESPONSE_HEADERS.has(k)) headers[k] = v;
+  if (up.status === 200) headers['cache-control'] = browserCacheControl(job.url.hostname);
+  proxyCacheSet(job.key, { status: up.status, headers, body: up.body, encoding: upstream.contentEncoding(up.headers) }, proxyCacheTtl('GET', up.headers));
+  proxyStats.prefetched++;
+  if (PROXY_LOG) console.log(`[prefetch] ${up.status} ${job.url.hostname} ${up.body.length}B @${(performance.now() / 1000).toFixed(2)}s`);
+}
+
 function runPrefetch(job) {
   job.started = true;
   prefetchActive++;
-  (async () => {
-    try {
-      const resp = await fetch(job.url, { headers: job.headers, redirect: 'follow' });
-      const resHeaders = {};
-      for (const [k, v] of resp.headers) if (!SKIP_RESPONSE_HEADERS.has(k)) resHeaders[k] = v;
-      Object.assign(resHeaders, ISOLATION_HEADERS);
-      if (resp.status === 200) resHeaders['Cache-Control'] = browserCacheControl(job.host);
-      const data = Buffer.from(await resp.arrayBuffer());
-      proxyCacheSet(job.key, resp.status, resHeaders, data, proxyCacheTtl('GET', resp.headers));
-      proxyStats.prefetched++;
-      if (PROXY_LOG) console.log(`[prefetch] ${resp.status} ${job.host} ${data.length}B @${(performance.now() / 1000).toFixed(2)}s`);
-    } catch {}
-  })().finally(() => {
+  fetchJob(job).catch(() => {}).finally(() => {
     prefetchActive--;
     prefetchJobs.delete(job.key);
     inflight.delete(job.key);

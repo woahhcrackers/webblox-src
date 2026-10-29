@@ -32,7 +32,10 @@ const SKIP_RESPONSE_HEADERS = new Set([
   'cross-origin-resource-policy', 'strict-transport-security',
 ]);
 
+const ROBLOX_HOST = /(^|\.)(roblox\.com|rbxcdn\.com|robloxlabs\.com)$/i;
+
 module.exports = {
+  ROBLOX_HOST,
   ISOLATION_HEADERS,
   ALLOWED_HOSTS,
   isTrustedRequest,

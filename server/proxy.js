@@ -1,9 +1,10 @@
 const { PROXY_LOG } = require('./config');
-const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS, readBody } = require('./shared');
+const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS, ROBLOX_HOST, readBody } = require('./shared');
 const { cookieHeader, storeCookies } = require('./session');
 const { handleGameJoin } = require('./join');
-const { proxyCache, proxyStats, inflight, CACHEABLE_HOST, proxyCacheKey, proxyCacheTtl, encodeForClient, proxyCacheGet, browserCacheControl, serveProxyHit, proxyCacheSet } = require('./proxy-cache');
+const { proxyStats, inflight, CACHEABLE_HOST, BATCH_PATH, USERS_PATH, proxyCacheKey, proxyCacheTtl, proxyCacheGet, browserCacheControl, sendProxied, proxyCacheSet } = require('./proxy-cache');
 const { prefetchLocations, promotePrefetch } = require('./prefetch');
+const upstream = require('./upstream');
 
 const PROXY_PREFIX = '/__proxy__/';
 
@@ -12,12 +13,7 @@ const PROXY_PREFIX = '/__proxy__/';
 const ASSET_LOG = process.env.ASSET_LOG === '1';
 const refusedAssets = new Map();
 const requestedAssets = [];
-function auditBatch(requestBody, responseBody) {
-  let request, response;
-  try {
-    request = JSON.parse(String(requestBody || '[]'));
-    response = JSON.parse(responseBody.toString('utf8'));
-  } catch { return; }
+function auditBatch(request, response) {
   if (!Array.isArray(request) || !Array.isArray(response)) return;
   const byRequestId = new Map(request.map(item => [String(item.requestId), item]));
   for (const item of response) {
@@ -39,69 +35,84 @@ function auditBatch(requestBody, responseBody) {
   }
 }
 
-function buildProxyHeaders(req) {
+const SKIP_REQUEST_HEADERS = new Set([
+  'host', 'origin', 'referer', 'connection', 'accept-encoding', 'cookie',
+  'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-dest', 'sec-ch-ua',
+  'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'service-worker',
+  'content-length', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer',
+]);
+
+function buildProxyHeaders(req, url, isRoblox) {
   const headers = {};
-  const skip = new Set([
-    'host', 'origin', 'referer', 'connection', 'accept-encoding', 'cookie',
-    'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-dest', 'sec-ch-ua',
-    'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'service-worker',
-    'content-length',
-  ]);
   for (const [key, val] of Object.entries(req.headers)) {
-    if (!skip.has(key.toLowerCase())) headers[key] = val;
+    if (!SKIP_REQUEST_HEADERS.has(key)) headers[key] = val;
+  }
+  if (isRoblox) {
+    headers.origin = 'https://play.roblox.com';
+    headers.referer = 'https://play.roblox.com/';
+    const cookies = cookieHeader();
+    if (cookies) headers.cookie = cookies;
+    if (headers['user-agent']) headers['user-agent'] = headers['user-agent'].replace(/Claude\/[\d.]+\s*/, '');
+  } else {
+    headers.origin = url.origin;
+    headers.referer = url.origin + '/';
   }
   return headers;
 }
 
-async function handleProxy(req, res, targetUrl) {
-  const headers = buildProxyHeaders(req);
+function responseHeaders(headers) {
+  const out = {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (!SKIP_RESPONSE_HEADERS.has(k)) out[k] = v;
+  }
+  return out;
+}
 
-  let parsedTarget;
-  try { parsedTarget = new URL(targetUrl); } catch {
+const elapsed = () => `@${(performance.now() / 1000).toFixed(2)}s`;
+
+async function readText(response) {
+  try {
+    return (await upstream.decode(response.body, response.encoding)).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+async function handleProxy(req, res, targetUrl) {
+  let url;
+  try { url = new URL(targetUrl); } catch {
     res.writeHead(400, ISOLATION_HEADERS);
     res.end('Invalid proxy target URL');
     return;
   }
-  const isRoblox = /(^|\.)(roblox\.com|rbxcdn\.com|robloxlabs\.com)$/.test(parsedTarget.hostname);
-  if (isRoblox) {
-    headers['Origin'] = 'https://play.roblox.com';
-    headers['Referer'] = 'https://play.roblox.com/';
-    const cookies = cookieHeader();
-    if (cookies) headers['Cookie'] = cookies;
-    if (headers['user-agent']) {
-      headers['user-agent'] = headers['user-agent']
-        .replace(/Claude\/[\d.]+\s*/, '');
-    }
-  } else {
-    headers['Origin'] = parsedTarget.origin;
-    headers['Referer'] = parsedTarget.origin + '/';
-  }
+  const isRoblox = ROBLOX_HOST.test(url.hostname);
+  const headers = buildProxyHeaders(req, url, isRoblox);
+  const route = `${req.method} ${url.hostname}${url.pathname}`;
 
-  let body = null;
-  if (!['GET', 'HEAD'].includes(req.method)) {
+  let body;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
     body = await readBody(req);
-    if (body.length === 0) body = undefined;
+    if (!body.length) body = undefined;
   }
 
-  if (PROXY_LOG) console.log(`[proxy] ${req.method} ${parsedTarget.hostname}${parsedTarget.pathname}`);
+  if (PROXY_LOG) console.log(`[proxy] ${route}`);
 
-  const cacheKey = proxyCacheKey(req, targetUrl, body);
+  const cacheKey = proxyCacheKey(req.method, url, targetUrl, body);
   if (cacheKey) {
     const hit = proxyCacheGet(cacheKey);
     if (hit) {
-      await serveProxyHit(req, res, hit, 'hit');
-      if (PROXY_LOG) console.log(`[proxy] ⇒ hit ${req.method} ${parsedTarget.hostname}${parsedTarget.pathname} @${(performance.now() / 1000).toFixed(2)}s`);
+      await sendProxied(req, res, hit, hit, 'hit');
+      if (PROXY_LOG) console.log(`[proxy] ⇒ hit ${route} ${elapsed()}`);
       return;
     }
   }
 
-  // Special handling for game join API — try web UA first, fallback to native
-  if (isRoblox && parsedTarget.hostname === 'gamejoin.roblox.com' && req.method === 'POST') {
+  if (isRoblox && url.hostname === 'gamejoin.roblox.com' && req.method === 'POST') {
     try {
       await handleGameJoin(req, res, targetUrl, headers, body);
     } catch (err) {
       console.error('[gamejoin] error:', err.message);
-      res.writeHead(502, ISOLATION_HEADERS);
+      if (!res.headersSent) res.writeHead(502, ISOLATION_HEADERS);
       res.end('Proxy error');
     }
     return;
@@ -119,11 +130,10 @@ async function handleProxy(req, res, targetUrl) {
       await pending;
       const shared = proxyCacheGet(cacheKey);
       if (shared) {
-        await serveProxyHit(req, res, shared, 'coalesced');
-        if (PROXY_LOG) console.log(`[proxy] ⇒ coalesced ${req.method} ${parsedTarget.hostname}${parsedTarget.pathname} @${(performance.now() / 1000).toFixed(2)}s`);
+        await sendProxied(req, res, shared, shared, 'coalesced');
+        if (PROXY_LOG) console.log(`[proxy] ⇒ coalesced ${route} ${elapsed()}`);
         return;
       }
-      // The leader did not produce a cacheable response; fall through and do our own.
     } else {
       let done;
       inflight.set(cacheKey, new Promise(resolve => { done = resolve; }));
@@ -131,54 +141,51 @@ async function handleProxy(req, res, targetUrl) {
     }
   }
 
-  const upstreamStart = performance.now();
+  const started = performance.now();
   try {
-    const resp = await fetch(targetUrl, {
-      method: req.method,
-      headers,
-      body,
-      redirect: 'follow',
-    });
+    const up = await upstream.request(url, { method: req.method, headers, body });
+    if (up.cookies.length) storeCookies(up.cookies);
 
-    if (isRoblox) storeCookies(resp.headers.getSetCookie());
-
-    const resHeaders = {};
-    for (const [k, v] of resp.headers) {
-      if (!SKIP_RESPONSE_HEADERS.has(k)) resHeaders[k] = v;
-    }
-    Object.assign(resHeaders, ISOLATION_HEADERS);
-    if (isRoblox && req.method === 'GET' && resp.status === 200 &&
-        CACHEABLE_HOST.test(parsedTarget.hostname)) {
-      resHeaders['Cache-Control'] = browserCacheControl(parsedTarget.hostname);
-    }
-    const data = Buffer.from(await resp.arrayBuffer());
-
-    if (PROXY_LOG || resp.status >= 400) {
-      console.log(`[proxy] → ${resp.status} ${req.method} ${parsedTarget.hostname}${parsedTarget.pathname} ${Math.round(performance.now() - upstreamStart)}ms ${data.length}B ${resp.headers.get('content-encoding') || '-'} ${resp.headers.get('content-type') || '-'} @${(performance.now() / 1000).toFixed(2)}s`);
+    const encoding = upstream.contentEncoding(up.headers);
+    const data = up.body;
+    const resHeaders = responseHeaders(up.headers);
+    if (isRoblox && req.method === 'GET' && up.status === 200 && CACHEABLE_HOST.test(url.hostname)) {
+      resHeaders['cache-control'] = browserCacheControl(url.hostname);
     }
 
+    if (PROXY_LOG || up.status >= 400) {
+      console.log(`[proxy] → ${up.status} ${route} ${Math.round(performance.now() - started)}ms ${data.length}B ${encoding || '-'} ${up.headers['content-type'] || '-'} ${elapsed()}`);
+    }
+
+    const response = { status: up.status, headers: resHeaders, body: data, encoding };
+    const isBatch = up.status === 200 && req.method === 'POST' && BATCH_PATH.test(url.pathname);
+    const isUsers = up.status === 200 && USERS_PATH.test(url.pathname);
+    const text = isBatch || (cacheKey && isUsers) ? await readText(response) : null;
+    let entry = null;
     if (cacheKey) {
-      let ttl = proxyCacheTtl(req.method, resp.headers);
+      let ttl = proxyCacheTtl(req.method, up.headers);
       // Batch lookups answer 200 even when individual assets are refused (moderated). Keep
       // those for a minute only: an approval or retry should not stay stale for ten.
-      if (data.includes('"errors"') && /\/v1\/(assets\/batch|users)$/.test(parsedTarget.pathname)) {
-        ttl = Math.min(ttl, 60 * 1000);
-      }
-      proxyCacheSet(cacheKey, resp.status, resHeaders, data, ttl);
+      if (text && text.includes('"errors"')) ttl = Math.min(ttl, 60 * 1000);
+      entry = proxyCacheSet(cacheKey, response, ttl);
     }
-    if (resp.status === 200 && req.method === 'POST' && /\/v1\/assets\/batch$/.test(parsedTarget.pathname)) {
-      if (ASSET_LOG) auditBatch(body, data);
-      prefetchLocations(data, headers);
+    if (isBatch && text) {
+      let json = null;
+      try { json = JSON.parse(text); } catch {}
+      if (json) {
+        if (ASSET_LOG) {
+          let asked = null;
+          try { asked = JSON.parse(String(body || '[]')); } catch {}
+          auditBatch(asked, json);
+        }
+        prefetchLocations(json, headers);
+      }
     }
 
-    const entry = cacheKey ? proxyCache.get(cacheKey) : null;
-    const out = await encodeForClient(req, resHeaders, data, entry);
-    resHeaders['Content-Length'] = out.length;
-    res.writeHead(resp.status, resHeaders);
-    res.end(out);
+    await sendProxied(req, res, response, entry, null);
   } catch (err) {
-    console.error('[proxy]', req.method, targetUrl, '-', err.message);
-    res.writeHead(502, ISOLATION_HEADERS);
+    console.error('[proxy]', route, '-', err.message);
+    if (!res.headersSent) res.writeHead(502, ISOLATION_HEADERS);
     res.end('Proxy error');
   } finally {
     if (release) release();

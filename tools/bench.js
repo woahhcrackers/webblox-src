@@ -11,6 +11,7 @@
 // Writes bench/results-<label>.json and prints a table.
 
 const http = require('http');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -48,7 +49,7 @@ function requestPath(pathname) {
   return '/' + pathname.split('/').slice(1).map(encodeURIComponent).join('/');
 }
 
-function request(pathname, { method = 'GET', headers = {}, body = null, timeout = 120000 } = {}) {
+function request(pathname, { method = 'GET', headers = {}, body = null, timeout = 120000, collect = false } = {}) {
   const target = requestPath(pathname);
   return new Promise((resolve, reject) => {
     const started = process.hrtime.bigint();
@@ -57,12 +58,14 @@ function request(pathname, { method = 'GET', headers = {}, body = null, timeout 
       headers: { 'Accept-Encoding': 'gzip, zstd', ...headers },
     }, res => {
       let bytes = 0;
-      res.on('data', c => { bytes += c.length; });
+      const chunks = [];
+      res.on('data', c => { bytes += c.length; if (collect) chunks.push(c); });
       res.on('end', () => {
         resolve({
           status: res.statusCode,
           headers: res.headers,
           bytes,
+          body: collect ? Buffer.concat(chunks).toString('utf8') : null,
           ms: Number(process.hrtime.bigint() - started) / 1e6,
         });
       });
@@ -164,6 +167,7 @@ async function caseWasm() {
 const upstream = { hits: 0, started: 0 };
 let downstream;
 let bigBody = null;
+let assetBody = null;
 
 function startUpstream() {
   return new Promise(resolve => {
@@ -174,6 +178,12 @@ function startUpstream() {
         await new Promise(r => setTimeout(r, Number(url.searchParams.get('ms') || 120)));
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, n: upstream.hits }));
+        return;
+      }
+      if (url.pathname === '/asset') {
+        assetBody ??= crypto.randomBytes(24 * 1024);
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': assetBody.length, 'Cache-Control': 'public, max-age=86400' });
+        res.end(assetBody);
         return;
       }
       if (url.pathname === '/big') {
@@ -269,13 +279,39 @@ async function caseLoopBlock(assets, upstreamPort) {
   };
 }
 
+async function serverCpuMs() {
+  const r = await request('/__stats', { collect: true });
+  return JSON.parse(r.body).cpuMs;
+}
+
+async function caseProxyAssets(upstreamPort, count, concurrency) {
+  const run = `${Date.now()}-${concurrency}`;
+  const cpu0 = await serverCpuMs();
+  const started = process.hrtime.bigint();
+  const samples = [];
+  await pool(Array.from({ length: count }, (_, i) => i), concurrency, async i => {
+    const r = await request(proxyPath(`http://127.0.0.1:${upstreamPort}/asset?run=${run}&id=${i}`));
+    if (r.status !== 200) throw new Error(`proxy asset -> ${r.status}`);
+    samples.push(r.ms);
+  });
+  const wallMs = Number(process.hrtime.bigint() - started) / 1e6;
+  const cpuMs = (await serverCpuMs()) - cpu0;
+  return { ...stats(samples), wallMs: +wallMs.toFixed(1), cpuMs, cpuPerReq: +(cpuMs / count * 1000).toFixed(0) };
+}
+
+async function caseColdStart() {
+  const page = await request('/', { headers: { 'Accept-Encoding': 'gzip' } });
+  const meta = await request(`/${BUILD_ID}/assets/webclient/WebClient.metadata.json`, { headers: { 'Accept-Encoding': 'gzip' } });
+  return { pageMs: +page.ms.toFixed(1), metadataMs: +meta.ms.toFixed(1) };
+}
+
 async function waitForServer() {
   for (let i = 0; i < 120; i++) {
     try {
-      const r = await request('/', { timeout: 2000 });
+      const r = await request('/__stats', { timeout: 2000 });
       if (r.status === 200) return;
     } catch {}
-    await new Promise(r => setTimeout(r, 250));
+    await new Promise(r => setTimeout(r, 100));
   }
   throw new Error('server did not become ready');
 }
@@ -298,6 +334,7 @@ async function waitForServer() {
 
   try {
     await waitForServer();
+    const coldRes = await caseColdStart();
     const assets = assetList(400);
     if (assets.length < 50) throw new Error(`only ${assets.length} assets found — is the bundle present?`);
     console.log(`\nport ${PORT} · ${assets.length} assets sampled · label "${LABEL}"${Object.keys(ENV).length ? ' · env ' + JSON.stringify(ENV) : ''}\n`);
@@ -308,9 +345,13 @@ async function waitForServer() {
     const coalesceRes = await caseCoalesce(upstreamPort);
     const lagRes = await caseLoopLag(upstreamPort);
     const loopRes = await caseLoopBlock(assets.slice(0, 60), upstreamPort);
+    const proxy6 = await caseProxyAssets(upstreamPort, 600, 6);
+    const proxy48 = await caseProxyAssets(upstreamPort, 1200, 48);
     const mem = process.memoryUsage();
 
     const rows = [
+      { case: 'first page load', n: 1, p50: coldRes.pageMs, p95: '', max: '', note: 'fresh server' },
+      { case: 'first metadata', n: 1, p50: coldRes.metadataMs, p95: '', max: '', note: 'fresh server' },
       { case: 'asset (sequential)', n: assetsRes.seq.n, ...pick(assetsRes.seq), note: 'engine asks one at a time' },
       { case: 'asset (48 concurrent)', n: assetsRes.par.n, ...pick(assetsRes.par), note: 'join burst' },
       { case: 'wasm cold', n: 1, p50: wasmRes.coldMs, p95: wasmRes.coldMs, max: wasmRes.coldMs, note: `${wasmRes.transferMB} MB ${wasmRes.encoding}` },
@@ -318,6 +359,8 @@ async function waitForServer() {
       { case: 'proxy 40x same url', n: 40, p50: '', p95: coalesceRes.p95, max: coalesceRes.wallMs, note: `upstream hits ${coalesceRes.upstreamHitsWave1}` },
       { case: 'proxy repeat', n: 10, p50: '', p95: '', max: '', note: `${coalesceRes.servedFromCache}/10 cache hits, upstream ${coalesceRes.upstreamHitsWave2}` },
       { case: 'loop stall during 2 MB', n: lagRes.n, p50: lagRes.p50, p95: lagRes.p95, max: lagRes.stallMs, note: 'longest silence on a trivial endpoint' },
+      { case: 'proxy assets (6 conc)', n: proxy6.n, ...pick(proxy6), note: `${proxy6.wallMs} ms wall · server cpu ${proxy6.cpuMs} ms (${proxy6.cpuPerReq} us/req)` },
+      { case: 'proxy assets (48 conc)', n: proxy48.n, ...pick(proxy48), note: `${proxy48.wallMs} ms wall · server cpu ${proxy48.cpuMs} ms (${proxy48.cpuPerReq} us/req)` },
       { case: 'asset during 2 MB', n: 60, p50: '', p95: loopRes.busyP95, max: '', note: `idle p95 ${loopRes.idleP95} · big ${loopRes.bigMB} MB ${loopRes.bigEncoding} in ${loopRes.bigMs} ms` },
     ];
     table(rows);
@@ -334,6 +377,8 @@ async function waitForServer() {
       coalesce: coalesceRes,
       loopLag: lagRes,
       loopBlock: loopRes,
+      coldStart: coldRes,
+      proxyAssets: { conc6: proxy6, conc48: proxy48 },
     };
     fs.mkdirSync(path.join(BASE, 'bench'), { recursive: true });
     const file = path.join(BASE, 'bench', `results-${LABEL}.json`);

@@ -1,8 +1,7 @@
 const http = require('http');
-const path = require('path');
-const { PORT, BUILD_ID, ENGINE_VERSION, ENGINE_DIR } = require('./config');
+const { PORT, BUILD_ID, ENGINE_VERSION } = require('./config');
 const { ISOLATION_HEADERS, isTrustedRequest } = require('./shared');
-const { sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, assetStats, fileCacheMB } = require('./static');
+const { sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, warmStatic, METADATA_FILE, assetStats, fileCacheMB } = require('./static');
 const { proxyStats, inflight, residentMB } = require('./proxy-cache');
 const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } = require('./proxy');
 const { handleShaderPost } = require('./shader-list');
@@ -74,6 +73,7 @@ const server = http.createServer((req, res) => {
       proxy: { ...proxyStats, inflight: inflight.size, residentMB: residentMB() },
       assets: { ...assetStats, fileCacheMB: fileCacheMB() },
       rssMB: +(process.memoryUsage().rss / 1048576).toFixed(1),
+      cpuMs: (({ user, system }) => Math.round((user + system) / 1000))(process.cpuUsage()),
       uptimeS: Math.round(process.uptime()),
     }));
     return;
@@ -114,16 +114,19 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  const failed = err => {
+    console.error('Error serving', urlPath, err);
+    if (!res.headersSent) res.writeHead(500, ISOLATION_HEADERS);
+    res.end();
+  };
   try {
-    if (filePath === path.join(ENGINE_DIR, 'WebClient.metadata.json')) {
+    if (filePath === METADATA_FILE) {
       serveMetadata(req, res, filePath);
       return;
     }
-    sendFile(req, res, filePath);
+    sendFile(req, res, filePath).catch(failed);
   } catch (err) {
-    res.writeHead(500);
-    res.end('Internal error');
-    console.error('Error serving', urlPath, err);
+    failed(err);
   }
 });
 
@@ -136,12 +139,13 @@ server.on('connection', (socket) => { try { socket.setNoDelay(true); } catch {} 
 attachRelay(server);
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\nRoblox WASM local server running at:\n`);
+  console.log(`\nWebBlox 26 server running at:\n`);
   console.log(`  http://localhost:${PORT}/`);
   console.log(`  http://localhost:${PORT}/?placeId=YOUR_PLACE_ID\n`);
   console.log(`Engine: ${ENGINE_VERSION}`);
   console.log(`Build:  ${BUILD_ID}\n`);
-  startWhipBridge();
+  warmStatic();
+  if (process.env.WHIP === '1') startWhipBridge();
   pruneEncodedCache();
   warmEncodedAssets();
 

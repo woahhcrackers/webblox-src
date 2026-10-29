@@ -112,7 +112,7 @@ URL options:
 | `NATIVE_JOIN=1` | Try the native identity before the web one when joining. |
 | `PROXY_LOG=1` | Log every proxied request. Failed requests are always logged. |
 | `ASSET_LOG=1` | Log asset ids Roblox refuses. `GET /__assets` lists them. |
-| `NO_WHIP=1` | Don't start the WHIP bridge on port 4308. The current engine build doesn't use it. |
+| `WHIP=1` | Start the WHIP bridge on port 4308. Only older engine builds use it. |
 
 The `RELAY_*` and `WHIP_*` variables belong to the previous build's UDP relay, which is still in
 the repo but unused.
