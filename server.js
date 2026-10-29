@@ -328,8 +328,12 @@ function warmEncodedAssets() {
   }, 250);
 }
 
+// Diagnostics: SERVE_LOG=1 prints every bundle file served, to see what a start actually pulls.
+const SERVE_LOG = process.env.SERVE_LOG === '1';
+
 function sendFile(req, res, filePath) {
   const stat = fs.statSync(filePath);
+  if (SERVE_LOG) console.log(`[serve] ${(stat.size / 1048576).toFixed(2)}MB ${path.relative(BASE, filePath)}`);
   const mime = getMime(filePath);
   const cacheable = cacheableAsset(filePath);
   const immutable = cacheable && !VOLATILE_ASSETS.test(filePath);
@@ -714,23 +718,57 @@ let loadedSession = null;
 function loadSession() {
   let saved = '';
   try { saved = fs.readFileSync(SESSION_FILE, 'utf8').trim().replace(/^\.ROBLOSECURITY=/, ''); } catch {}
-  if (!saved || saved === loadedSession) return false;
+  if (!saved) {
+    if (loadedSession === null) return false;
+    loadedSession = null;
+    cookieJar.clear();
+    return 'cleared';
+  }
+  if (saved === loadedSession) return false;
   loadedSession = saved;
   cookieJar.clear();
   cookieJar.set('.ROBLOSECURITY', saved);
-  return true;
+  return 'loaded';
 }
 if (loadSession()) console.log('Loaded Roblox session from .roblosecurity');
+
+// A sign-in inside the engine (Roblox's own login page) ends with roblox.com setting a new
+// .ROBLOSECURITY on a proxied response. Saving it keeps that sign-in across restarts, and
+// picks up the rotated values Roblox issues during a long session.
+function persistSession(cookie) {
+  if (!cookie || cookie === loadedSession) return;
+  loadedSession = cookie;
+  try {
+    fs.writeFileSync(SESSION_FILE, `.ROBLOSECURITY=${cookie}\n`, { mode: 0o600 });
+    try { fs.chmodSync(SESSION_FILE, 0o600); } catch {}
+    console.log('[session] saved the session Roblox issued to .roblosecurity');
+  } catch (err) {
+    console.error('[session] could not save the session:', err.message);
+  }
+}
+
+// Roblox expires the cookie when the engine logs out; the saved copy goes too, so a restart
+// does not come back with a dead session.
+function forgetSession() {
+  if (loadedSession === null) return;
+  loadedSession = null;
+  try { fs.unlinkSync(SESSION_FILE); } catch {}
+  console.log('[session] signed out; removed .roblosecurity');
+}
 
 // The file is the source of truth for the account. Polling (rather than fs.watch) survives
 // editors that save by replacing the file. Everything tied to the old account goes with it:
 // its other cookies, and cached responses such as users.roblox.com/v1/users/authenticated.
+// Deleting the file signs out.
 fs.watchFile(SESSION_FILE, { interval: 1000 }, (cur, prev) => {
   if (cur.mtimeMs === prev.mtimeMs && cur.size === prev.size) return;
-  if (!loadSession()) return;
+  const change = loadSession();
+  if (!change) return;
   proxyCache.clear();
   proxyCacheBytes = 0;
-  console.log('Reloaded Roblox session from .roblosecurity; reload the page to use it');
+  console.log(change === 'cleared'
+    ? 'Signed out: .roblosecurity was removed; reload the page'
+    : 'Reloaded Roblox session from .roblosecurity; reload the page to use it');
 }).unref?.();
 
 function storeCookies(setCookies) {
@@ -745,13 +783,82 @@ function storeCookies(setCookies) {
       return (k === 'max-age' && Number(v) <= 0) ||
              (k === 'expires' && Date.parse(v) < Date.now());
     });
-    if (expired || value === '') cookieJar.delete(name);
-    else cookieJar.set(name, value);
+    if (expired || value === '') {
+      cookieJar.delete(name);
+      if (name === '.ROBLOSECURITY') forgetSession();
+    } else {
+      cookieJar.set(name, value);
+      if (name === '.ROBLOSECURITY') persistSession(value);
+    }
   }
 }
 
 function cookieHeader() {
   return [...cookieJar].map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
+// The launcher screen signs in here instead of asking for a hand-made .roblosecurity file.
+// A cookie is only saved once Roblox confirms whose it is, and it is never logged.
+async function whoIs(cookie) {
+  try {
+    const resp = await fetch('https://users.roblox.com/v1/users/authenticated', {
+      headers: {
+        Cookie: `.ROBLOSECURITY=${cookie}`,
+        Origin: 'https://www.roblox.com',
+        Referer: 'https://www.roblox.com/',
+      },
+    });
+    if (resp.status === 401 || resp.status === 403) return { ok: false, reason: 'invalid' };
+    if (!resp.ok) return { ok: false, reason: 'unreachable' };
+    const user = await resp.json();
+    return { ok: true, name: user.name, displayName: user.displayName || user.name };
+  } catch {
+    return { ok: false, reason: 'unreachable' };
+  }
+}
+
+function sendJson(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
+  res.end(JSON.stringify(body));
+}
+
+async function handleSessionGet(req, res) {
+  const cookie = cookieJar.get('.ROBLOSECURITY');
+  if (!cookie) return sendJson(res, 200, { signedIn: false });
+  const who = await whoIs(cookie);
+  if (who.ok) return sendJson(res, 200, { signedIn: true, name: who.name, displayName: who.displayName });
+  if (who.reason === 'invalid') return sendJson(res, 200, { signedIn: false, expired: true });
+  return sendJson(res, 200, { signedIn: true, name: null, displayName: null, unverified: true });
+}
+
+async function handleSessionDelete(req, res) {
+  cookieJar.clear();
+  forgetSession();
+  proxyCache.clear();
+  proxyCacheBytes = 0;
+  sendJson(res, 200, { signedIn: false });
+}
+
+async function handleSessionPost(req, res) {
+  const body = await readBody(req);
+  if (body.length > 16 * 1024) return sendJson(res, 413, { error: 'too-long' });
+  let cookie = '';
+  try { cookie = String(JSON.parse(body.toString('utf8')).cookie || ''); } catch {}
+  cookie = cookie.trim().replace(/^\.ROBLOSECURITY=/i, '').replace(/^["']|["']$/g, '').trim();
+  if (!cookie || cookie.length > 8192 || !/^[\x21-\x7e]+$/.test(cookie) || /[;,]/.test(cookie)) {
+    return sendJson(res, 400, { error: 'malformed' });
+  }
+  const who = await whoIs(cookie);
+  if (!who.ok) return sendJson(res, who.reason === 'invalid' ? 401 : 502, { error: who.reason });
+  fs.writeFileSync(SESSION_FILE, `.ROBLOSECURITY=${cookie}\n`, { mode: 0o600 });
+  try { fs.chmodSync(SESSION_FILE, 0o600); } catch {}
+  loadSession();
+  cookieJar.clear();
+  cookieJar.set('.ROBLOSECURITY', cookie);
+  proxyCache.clear();
+  proxyCacheBytes = 0;
+  console.log(`[session] signed in as ${who.name} from the launcher`);
+  sendJson(res, 200, { signedIn: true, name: who.name, displayName: who.displayName });
 }
 
 const SKIP_RESPONSE_HEADERS = new Set([
@@ -1399,6 +1506,16 @@ const server = http.createServer((req, res) => {
       rssMB: +(process.memoryUsage().rss / 1048576).toFixed(1),
       uptimeS: Math.round(process.uptime()),
     }));
+    return;
+  }
+
+  const sessionHandlers = { GET: handleSessionGet, POST: handleSessionPost, DELETE: handleSessionDelete };
+  if (urlPath === '/__session' && sessionHandlers[req.method]) {
+    sessionHandlers[req.method](req, res).catch(err => {
+      console.error('[session] failed:', err.message);
+      if (!res.headersSent) sendJson(res, 500, { error: 'server' });
+      else res.end();
+    });
     return;
   }
 

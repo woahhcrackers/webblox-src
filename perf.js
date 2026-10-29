@@ -69,7 +69,13 @@
   // The cap is rounded to an even divisor of the refresh rate, which is what keeps the
   // cadence regular: 180 -> 60, 144 -> 72, 120 -> 60, 60 -> 60. An off-divisor cap (say 60
   // on 144 Hz) alternates 2- and 3-refresh frames, which reads as judder.
-  const capFps = num('fps', 60);
+  let savedFps = 60;
+  try {
+    const saved = JSON.parse(localStorage.getItem('webblox.settings'));
+    if (saved && typeof saved.fps === 'number' && saved.fps >= 0) savedFps = saved.fps;
+  } catch (e) {}
+  const capFps = num('fps', savedFps);
+  window.__webbloxFps = capFps;
   let capActive = false;
   let capInterval = capFps > 0 ? 1000 / capFps : 0;
   let effectiveCapHz = capFps;

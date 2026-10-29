@@ -85,19 +85,18 @@ webview that disables those features — use a real Chrome window.
 npm install
 ```
 
-Create `.roblosecurity` in the project root with one line (this file is **not** committed and
-must never be shared):
-
-```
-.ROBLOSECURITY=<copy the cookie value from roblox.com>
-```
-
-Grab it from DevTools → Application → Cookies → `https://www.roblox.com` →
-`.ROBLOSECURITY` (the value only, without the name). Then:
-
 ```bash
 node server.js
 ```
+
+The page opens on a launcher. With no session, **Use Roblox sign-in** starts the engine on
+Roblox's own sign-in page; **Quick Sign In** (approve a code on a phone or browser that is
+already signed in) works. When roblox.com issues the session, the server saves it to
+`.roblosecurity` in the project root (not committed, owner-only permissions, never share it).
+Pasting a `.ROBLOSECURITY` value into the launcher also works; the server checks it with Roblox
+before saving it. Next time the launcher shows who is signed in, with Play and Switch account;
+tick "Don't show this again" to go straight to the game while the session is valid, and add
+`?launcher=1` to bring it back. Deleting `.roblosecurity` signs out.
 
 Open:
 
@@ -361,7 +360,12 @@ and sizes the canvas with it, but rasterises glyphs once. On a scaled display (1
 200 %) every label is therefore painted twice with its outline about a pixel off — the
 "glitchy text" look, worst on name tags and small labels.
 
-[index.html](index.html) fixes this by pinning the effective ratio to **one device pixel per
+**Changed:** the launcher's Render resolution now sets `renderScale` directly (100% = 1, every
+physical pixel), because full native resolution looked sharper in use. The one-pixel-per-CSS-pixel
+pin described below is what 50% gives on a 2× display, and what the Performance preset uses.
+If doubled text comes back on a scaled display, lower the resolution.
+
+Originally, [index.html](index.html) fixed this by pinning the effective ratio to **one device pixel per
 CSS pixel** using the engine's own `renderScale` parameter:
 
 ```js
@@ -528,6 +532,25 @@ Environment variables:
 | `PREFETCH=0` | Turn off asset prefetching (the server downloading every asset a batch lookup lists before the engine asks). |
 | `PROXY_BROWSER_CACHE=0` | Diagnostics only: mark proxied assets `no-store`, so a repeated join measures a first visit rather than a reload. |
 
+### Launcher settings
+
+The launcher's **Settings** sets graphics options per browser, with Performance, Balanced and
+Quality presets. They follow what Fishstrap exposes, limited to flags this engine build
+contains:
+
+| Setting | Applied as |
+|---|---|
+| Frame rate cap | the `perf.js` cap (Play reloads once when it changed) |
+| Render resolution | `renderScale` = resolution / 100 (100% renders every physical pixel), set before the engine starts |
+| Graphics quality (Auto, 1–21) | `DFIntDebugFRMQualityLevelOverride` |
+| Mesh detail | `DFIntCSGLevelOfDetailSwitchingDistance` and its `L12`/`L23`/`L34` levels |
+| Anti-aliasing | `FIntDebugForceMSAASamples` |
+| Grass | `FIntFRMMinGrassDistance` / `FIntFRMMaxGrassDistance` = 0 |
+
+The flags are merged into `WebFlags.json` as the engine fetches it, so nothing on disk changes;
+"Auto"/"Default" leaves a flag unset. Settings live in `localStorage` (`webblox.settings`). A
+`?fps=` or hand-written `?renderScale=` in the URL still wins.
+
 Query parameters: `placeId`, `renderScale`, `baseUrl`, and the performance switches
 `msaa`, `alpha`, `desync`, `adaptive`, `scale`, `hud` (see "Frame time and adaptive
 resolution"), and `warm=0` to disable the shader warm-up.
@@ -583,6 +606,22 @@ Ports: `3000` (HTTP + relay WebSocket), `4308` (WHIP bridge, loopback only).
    - `WebFlags.json`: `FFlagDebugLocalRccServerConnection: "True"`,
      `FFlagUseRbxTransportClient3: "False"`.
 4. Re-import the native content files (see Assets).
+5. Re-apply this project's own engine patches:
+
+   ```bash
+   node tools/patch-engine.js --check
+   node tools/patch-engine.js
+   ```
+
+   It repairs text-mangled sky textures, rebuilds the login logo from `extracted/new logo.png`,
+   redraws the home-header wordmark sprites, patches the Lua header (logo rect and aspect, with
+   the script hashes recomputed) in `UniversalApp.rbxm` and `InExperience.rbxm`, sets the
+   `WebFlags.json` overrides, and renames the loader wording in `WasmPlayer.js`. Each patch
+   reports `applied`, `already applied` or `FAILED`; `--check` reports without writing, and
+   `--bundle <dir>` / `--logo <png>` override the defaults. The sprite rects and the Lua
+   bytecode patterns were measured on `version-f4a4dba57f874ad0`, so on a new engine those
+   patches fail loudly instead of guessing; re-derive them and update the tables in the script.
+   Needs Node 22.15+ (zstd).
 
 ---
 

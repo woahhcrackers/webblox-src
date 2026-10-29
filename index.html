@@ -208,9 +208,112 @@
 
     #loading-overlay :focus-visible { outline: 2px solid #335fff; outline-offset: 3px; }
 
+    #launcher {
+      --loader-bg: #18191c;
+      --loader-surface: #232428;
+      --loader-line: #33353a;
+      --loader-text: #f7f7f8;
+      --loader-muted: #b4b6bc;
+      position: fixed; inset: 0; z-index: 200;
+      display: flex; align-items: center; justify-content: center;
+      padding: 24px 16px; overflow-y: auto;
+      background: var(--loader-bg); color: var(--loader-text);
+      font-family: 'Builder Sans', system-ui, sans-serif;
+      transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #launcher[hidden] { display: none; }
+    #launcher.launcher-exiting { opacity: 0; pointer-events: none; }
+    #launcher ::selection { background: #335fff; color: #fff; }
+    #launcher :focus-visible { outline: 2px solid #335fff; outline-offset: 3px; }
+
+    .launcher-panel { width: 100%; max-width: 360px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+    .launcher-mark { width: 56px; height: 56px; margin-bottom: 24px; color: var(--loader-text); }
+    .launcher-mark svg { display: block; width: 100%; height: 100%; }
+    .launcher-title { font-size: 32px; font-weight: 700; line-height: 1.15; letter-spacing: -0.015em; }
+    .launcher-subtitle { margin-top: 8px; font-size: 17px; line-height: 1.5; color: var(--loader-muted); }
+    .launcher-subtitle:empty { display: none; }
+    .launcher-subtitle strong { color: var(--loader-text); font-weight: 500; }
+
+    .launcher-view { width: 100%; margin-top: 32px; display: flex; flex-direction: column; gap: 12px; }
+    .launcher-view[hidden] { display: none; }
+    .launcher-field { display: flex; flex-direction: column; gap: 8px; text-align: left; }
+    .launcher-field label { font-size: 16px; font-weight: 500; }
+    .launcher-field input {
+      width: 100%; height: 48px; padding: 0 14px;
+      background: var(--loader-surface); color: var(--loader-text);
+      border: 1px solid var(--loader-line); border-radius: 8px;
+      font: 400 16px/1 'Builder Sans', system-ui, sans-serif;
+      transition: border-color 150ms ease-out;
+    }
+    .launcher-field input::placeholder { color: #8f929a; }
+    .launcher-field input:hover { border-color: #45484e; }
+    .launcher-field input:focus-visible { border-color: #335fff; outline-offset: 0; }
+    .launcher-field input[aria-invalid="true"],
+    .launcher-field input[aria-invalid="true"]:focus-visible { border-color: #ff6b6b; outline-color: #ff6b6b; }
+    .launcher-error { font-size: 16px; line-height: 1.5; color: #ff8a8a; text-align: left; }
+    .launcher-error:empty { display: none; }
+
+    .launcher-primary, .launcher-secondary {
+      width: 100%; height: 48px; border-radius: 8px; cursor: pointer;
+      font: 600 17px/1 'Builder Sans', system-ui, sans-serif;
+      transition: background-color 150ms ease-out, opacity 150ms ease-out;
+    }
+    .launcher-primary { border: none; background: var(--loader-text); color: var(--loader-bg); margin-top: 4px; }
+    .launcher-primary:hover { background: #dcdde0; }
+    .launcher-primary:disabled { opacity: 0.55; cursor: default; }
+    .launcher-secondary { border: 1px solid var(--loader-line); background: transparent; color: var(--loader-text); }
+    .launcher-secondary:hover { background: var(--loader-surface); }
+    .launcher-secondary[hidden] { display: none; }
+
+    .launcher-remember {
+      margin-top: 20px; display: inline-flex; align-items: center; gap: 10px;
+      font-size: 16px; color: var(--loader-muted); cursor: pointer; user-select: none;
+    }
+    .launcher-remember[hidden] { display: none; }
+
+    #launcher { color-scheme: dark; }
+    .launcher-link {
+      margin-top: 12px; padding: 6px 10px; border: none; border-radius: 6px; background: none; cursor: pointer;
+      color: var(--loader-muted); font: 500 16px/1.25 'Builder Sans', system-ui, sans-serif;
+      transition: color 150ms ease-out;
+    }
+    .launcher-link:hover { color: var(--loader-text); }
+    .launcher-link[hidden] { display: none; }
+
+    .launcher-presets {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px;
+      background: var(--loader-surface); border: 1px solid var(--loader-line); border-radius: 10px;
+    }
+    .launcher-preset {
+      height: 40px; border: none; border-radius: 7px; background: transparent; cursor: pointer;
+      color: var(--loader-muted); font: 600 16px/1 'Builder Sans', system-ui, sans-serif;
+      transition: background-color 150ms ease-out, color 150ms ease-out;
+    }
+    .launcher-preset:hover { color: var(--loader-text); }
+    .launcher-preset[aria-pressed="true"] { background: var(--loader-text); color: var(--loader-bg); }
+
+    .launcher-settings-list { display: flex; flex-direction: column; margin-top: 4px; }
+    .launcher-setting {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      min-height: 56px; border-bottom: 1px solid var(--loader-line); text-align: left; font-size: 16px;
+    }
+    .launcher-setting:last-child { border-bottom: none; }
+    .launcher-setting select {
+      width: 148px; height: 40px; padding: 0 10px;
+      background: var(--loader-surface); color: var(--loader-text);
+      border: 1px solid var(--loader-line); border-radius: 8px;
+      font: 400 16px/1 'Builder Sans', system-ui, sans-serif; cursor: pointer;
+    }
+    .launcher-setting select:hover { border-color: #45484e; }
+    .launcher-range { display: flex; align-items: center; gap: 10px; }
+    .launcher-range output { min-width: 36px; text-align: right; color: var(--loader-muted); font-variant-numeric: tabular-nums; }
+    .launcher-range input { width: 102px; accent-color: #335fff; cursor: pointer; }
+    .launcher-setting input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: #335fff; cursor: pointer; }
+    .launcher-remember input { width: 18px; height: 18px; margin: 0; accent-color: #335fff; cursor: pointer; }
+
     @media (prefers-reduced-motion: reduce) {
       .loading-mark { animation: none; }
-      #loading-overlay { transition: none; }
+      #loading-overlay, #launcher { transition: none; }
     }
 
     @font-face {
@@ -280,6 +383,95 @@
     </div>
   </div>
 
+  <section id="launcher" aria-labelledby="launcher-title" hidden>
+    <div class="launcher-panel">
+      <div class="launcher-mark" aria-hidden="true">
+        <svg viewBox="157 157 710 710" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" fill-rule="evenodd" d="M307.201 157.281L157.281 716.799L716.799 866.719L866.719 307.201L307.201 157.281ZM569.242 611.157L412.893 569.242L454.807 412.893L611.219 454.807L569.242 611.157Z"/></svg>
+      </div>
+      <h1 id="launcher-title" class="launcher-title">WebBlox</h1>
+      <p id="launcher-subtitle" class="launcher-subtitle"></p>
+
+      <div id="launcher-account" class="launcher-view" hidden>
+        <button id="launcher-play" class="launcher-primary" type="button">Play</button>
+        <button id="launcher-switch" class="launcher-secondary" type="button">Switch account</button>
+      </div>
+
+      <form id="launcher-form" class="launcher-view" novalidate hidden>
+        <div class="launcher-field">
+          <label for="launcher-cookie">.ROBLOSECURITY</label>
+          <input id="launcher-cookie" name="cookie" type="password" autocomplete="off" autocapitalize="off"
+                 spellcheck="false" placeholder="Paste the cookie value" aria-describedby="launcher-error" />
+        </div>
+        <p id="launcher-error" class="launcher-error" role="alert"></p>
+        <button id="launcher-submit" class="launcher-primary" type="submit">Sign in and play</button>
+        <button id="launcher-roblox" class="launcher-secondary" type="button">Use Roblox sign-in</button>
+        <button id="launcher-cancel" class="launcher-secondary" type="button" hidden>Cancel</button>
+      </form>
+
+      <div id="launcher-settings" class="launcher-view" hidden>
+        <div class="launcher-presets" role="group" aria-label="Preset">
+          <button class="launcher-preset" type="button" data-preset="performance" aria-pressed="false">Performance</button>
+          <button class="launcher-preset" type="button" data-preset="balanced" aria-pressed="false">Balanced</button>
+          <button class="launcher-preset" type="button" data-preset="quality" aria-pressed="false">Quality</button>
+        </div>
+        <div class="launcher-settings-list">
+          <label class="launcher-setting">Frame rate cap
+            <select id="setting-fps">
+              <option value="30">30 fps</option>
+              <option value="60">60 fps</option>
+              <option value="120">120 fps</option>
+              <option value="144">144 fps</option>
+              <option value="240">240 fps</option>
+              <option value="0">Unlimited</option>
+            </select>
+          </label>
+          <label class="launcher-setting">Render resolution
+            <select id="setting-resolution">
+              <option value="100">100%</option>
+              <option value="85">85%</option>
+              <option value="75">75%</option>
+              <option value="60">60%</option>
+              <option value="50">50%</option>
+            </select>
+          </label>
+          <label class="launcher-setting">Graphics quality
+            <span class="launcher-range">
+              <output id="setting-quality-value" for="setting-quality">Auto</output>
+              <input id="setting-quality" type="range" min="0" max="21" step="1" />
+            </span>
+          </label>
+          <label class="launcher-setting">Mesh detail
+            <select id="setting-mesh">
+              <option value="-1">Default</option>
+              <option value="0">Lowest</option>
+              <option value="1">Low</option>
+              <option value="2">Medium</option>
+              <option value="3">High</option>
+            </select>
+          </label>
+          <label class="launcher-setting">Anti-aliasing
+            <select id="setting-msaa">
+              <option value="">Default</option>
+              <option value="1">Off</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+          </label>
+          <label class="launcher-setting">Grass
+            <input id="setting-grass" type="checkbox" />
+          </label>
+        </div>
+        <button id="launcher-settings-done" class="launcher-primary" type="button">Done</button>
+      </div>
+
+      <label id="launcher-remember-row" class="launcher-remember" hidden>
+        <input id="launcher-remember" type="checkbox" />
+        Don’t show this again
+      </label>
+      <button id="launcher-open-settings" class="launcher-link" type="button" hidden>Settings</button>
+    </div>
+  </section>
+
   <div class="emscripten" hidden>
     <span id="server"></span>
     <span id="proxyenabled"></span>
@@ -291,22 +483,71 @@
   <script src="/shaders.js"></script>
 
   <script>
-    // The engine rasterises glyphs at a 1:1 ratio but stretches the canvas by
-    // devicePixelRatio, so at 2x every label is painted twice with its outline offset by a
-    // pixel (glitchy text). renderScale is the engine's own knob for the effective ratio,
-    // so pin it to one device pixel per CSS pixel unless the page asked for something else.
-    (() => {
+    const SETTINGS_KEY = 'webblox.settings';
+    const PRESETS = {
+      performance: { fps: 60, resolution: 50, quality: 1, mesh: 0, msaa: '1', grass: false },
+      balanced: { fps: 60, resolution: 100, quality: 0, mesh: -1, msaa: '', grass: true },
+      quality: { fps: 60, resolution: 100, quality: 21, mesh: 3, msaa: '4', grass: true },
+    };
+    const loadSettings = () => {
+      let stored = {};
+      try { stored = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) {}
+      const settings = { ...PRESETS.balanced };
+      for (const key of Object.keys(settings)) {
+        if (typeof stored[key] === typeof settings[key]) settings[key] = stored[key];
+      }
+      return settings;
+    };
+    const saveSettings = settings => {
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+    };
+    const matchPreset = settings => Object.keys(PRESETS).find(name =>
+      Object.keys(PRESETS[name]).every(key => PRESETS[name][key] === settings[key])) || null;
+    const settingsFlags = settings => {
+      const flags = {};
+      if (settings.quality > 0) flags.DFIntDebugFRMQualityLevelOverride = String(settings.quality);
+      if (settings.mesh >= 0) {
+        ['', 'L12', 'L23', 'L34'].forEach((level, i) => {
+          flags['DFIntCSGLevelOfDetailSwitchingDistance' + level] = String((Math.min(3, Math.max(0, settings.mesh - i)) + 1) * 250);
+        });
+      }
+      if (settings.msaa) flags.FIntDebugForceMSAASamples = settings.msaa;
+      if (!settings.grass) {
+        flags.FIntFRMMinGrassDistance = '0';
+        flags.FIntFRMMaxGrassDistance = '0';
+      }
+      return flags;
+    };
+
+    const fetchWithoutSettings = window.fetch;
+    window.fetch = function (input, init) {
+      const url = typeof input === 'string' ? input : input && input.url;
+      if (typeof url !== 'string' || !/\/WebFlags\.json(\?|$)/.test(url)) return fetchWithoutSettings.apply(this, arguments);
+      return fetchWithoutSettings.apply(this, arguments).then(async res => {
+        if (!res.ok) return res;
+        const data = await res.json();
+        data.applicationSettings = Object.assign(data.applicationSettings || {}, settingsFlags(loadSettings()));
+        return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      });
+    };
+
+    const RENDER_SCALE_KEY = 'webblox.renderScaleAuto';
+    const applyRenderScale = () => {
       try {
         const url = new URL(location.href);
-        if (url.searchParams.has('renderScale')) return;
-        const dpr = window.devicePixelRatio || 1;
-        if (dpr <= 1) return;
-        url.searchParams.set('renderScale', String(1 / dpr));
+        const current = url.searchParams.get('renderScale');
+        let auto = null;
+        try { auto = localStorage.getItem(RENDER_SCALE_KEY); } catch (e) {}
+        if (current !== null && current !== auto) return;
+        const scale = String(+(loadSettings().resolution / 100).toFixed(4));
+        try { localStorage.setItem(RENDER_SCALE_KEY, scale); } catch (e) {}
+        if (current === scale) return;
+        url.searchParams.set('renderScale', scale);
         history.replaceState(null, '', url);
       } catch (err) {
         console.warn('[local] renderScale adjustment failed:', err);
       }
-    })();
+    };
 
     document.getElementById('canvas').addEventListener('contextmenu', e => e.preventDefault());
 
@@ -319,7 +560,207 @@
       document.head.appendChild(el);
     });
 
+    const runLauncher = async () => {
+      const SKIP_KEY = 'webblox.skipLauncher';
+      const AUTOPLAY_KEY = 'webblox.autoplay';
+      const $ = id => document.getElementById(id);
+      try {
+        if (sessionStorage.getItem(AUTOPLAY_KEY) === '1') {
+          sessionStorage.removeItem(AUTOPLAY_KEY);
+          return;
+        }
+      } catch (e) {}
+      let skip = false;
+      try { skip = localStorage.getItem(SKIP_KEY) === '1'; } catch (e) {}
+      const forced = new URLSearchParams(location.search).has('launcher');
+      if (!skip || forced) $('launcher').hidden = false;
+      let session = { signedIn: false };
+      try {
+        const res = await fetch('/__session', { cache: 'no-store' });
+        if (res.ok) session = await res.json();
+      } catch (e) {}
+      if (skip && session.signedIn && !forced) return;
+
+      return new Promise(resolve => {
+        const root = $('launcher');
+        const subtitle = $('launcher-subtitle');
+        const account = $('launcher-account');
+        const form = $('launcher-form');
+        const input = $('launcher-cookie');
+        const error = $('launcher-error');
+        const submit = $('launcher-submit');
+        const cancel = $('launcher-cancel');
+        const remember = $('launcher-remember');
+        remember.checked = skip;
+
+        const showAccount = () => {
+          subtitle.textContent = '';
+          if (session.displayName) {
+            const strong = document.createElement('strong');
+            strong.textContent = session.displayName;
+            subtitle.append('Signed in as ', strong);
+            if (session.name && session.name !== session.displayName) subtitle.append(' @' + session.name);
+          } else {
+            subtitle.textContent = 'Signed in with your saved session.';
+          }
+          form.hidden = true;
+          account.hidden = false;
+          $('launcher-play').focus();
+        };
+        const showForm = (canCancel, message) => {
+          subtitle.textContent = '';
+          account.hidden = true;
+          form.hidden = false;
+          cancel.hidden = !canCancel;
+          error.textContent = message || '';
+          input.removeAttribute('aria-invalid');
+          input.value = '';
+          input.focus();
+        };
+        const fail = text => {
+          error.textContent = text;
+          input.setAttribute('aria-invalid', 'true');
+          input.focus();
+        };
+        const finish = () => {
+          try {
+            if (remember.checked) localStorage.setItem(SKIP_KEY, '1');
+            else localStorage.removeItem(SKIP_KEY);
+          } catch (e) {}
+          const fpsFromUrl = new URLSearchParams(location.search).has('fps');
+          if (!fpsFromUrl && typeof window.__webbloxFps === 'number' && loadSettings().fps !== window.__webbloxFps) {
+            try { sessionStorage.setItem(AUTOPLAY_KEY, '1'); } catch (e) {}
+            location.reload();
+            return;
+          }
+          root.classList.add('launcher-exiting');
+          const done = () => { root.hidden = true; root.classList.remove('launcher-exiting'); };
+          root.addEventListener('transitionend', done, { once: true });
+          setTimeout(done, 400);
+          resolve();
+        };
+
+        const settingsView = $('launcher-settings');
+        const openSettings = $('launcher-open-settings');
+        const rememberRow = $('launcher-remember-row');
+        const presetButtons = [...root.querySelectorAll('.launcher-preset')];
+        const controls = {
+          fps: $('setting-fps'),
+          resolution: $('setting-resolution'),
+          quality: $('setting-quality'),
+          mesh: $('setting-mesh'),
+          msaa: $('setting-msaa'),
+          grass: $('setting-grass'),
+        };
+        let settings = loadSettings();
+        const renderSettings = () => {
+          controls.fps.value = String(settings.fps);
+          controls.resolution.value = String(settings.resolution);
+          controls.quality.value = String(settings.quality);
+          $('setting-quality-value').textContent = settings.quality ? String(settings.quality) : 'Auto';
+          controls.mesh.value = String(settings.mesh);
+          controls.msaa.value = settings.msaa;
+          controls.grass.checked = settings.grass;
+          const preset = matchPreset(settings);
+          for (const button of presetButtons) button.setAttribute('aria-pressed', String(button.dataset.preset === preset));
+        };
+        const readControls = () => ({
+          fps: Number(controls.fps.value),
+          resolution: Number(controls.resolution.value),
+          quality: Number(controls.quality.value),
+          mesh: Number(controls.mesh.value),
+          msaa: controls.msaa.value,
+          grass: controls.grass.checked,
+        });
+        for (const control of Object.values(controls)) {
+          control.addEventListener(control.type === 'range' ? 'input' : 'change', () => {
+            settings = readControls();
+            saveSettings(settings);
+            renderSettings();
+          });
+        }
+        for (const button of presetButtons) {
+          button.addEventListener('click', () => {
+            settings = { ...PRESETS[button.dataset.preset] };
+            saveSettings(settings);
+            renderSettings();
+          });
+        }
+        openSettings.addEventListener('click', () => {
+          subtitle.textContent = '';
+          account.hidden = true;
+          form.hidden = true;
+          rememberRow.hidden = true;
+          openSettings.hidden = true;
+          settingsView.hidden = false;
+          renderSettings();
+          (presetButtons.find(b => b.getAttribute('aria-pressed') === 'true') || presetButtons[0]).focus();
+        });
+        $('launcher-settings-done').addEventListener('click', () => {
+          settingsView.hidden = true;
+          rememberRow.hidden = false;
+          openSettings.hidden = false;
+          if (session.signedIn) showAccount();
+          else showForm(false);
+        });
+
+        $('launcher-play').addEventListener('click', finish);
+        $('launcher-switch').addEventListener('click', () => showForm(true));
+        cancel.addEventListener('click', showAccount);
+        $('launcher-roblox').addEventListener('click', async () => {
+          if (session.signedIn) {
+            try { await fetch('/__session', { method: 'DELETE' }); } catch (e) {}
+            session = { signedIn: false };
+          }
+          finish();
+        });
+        input.addEventListener('input', () => {
+          error.textContent = '';
+          input.removeAttribute('aria-invalid');
+        });
+        form.addEventListener('submit', async event => {
+          event.preventDefault();
+          const cookie = input.value.trim();
+          if (!cookie) return fail('Paste your .ROBLOSECURITY cookie first.');
+          submit.disabled = true;
+          submit.textContent = 'Signing in…';
+          error.textContent = '';
+          try {
+            const res = await fetch('/__session', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ cookie }),
+            });
+            const body = await res.json().catch(() => ({}));
+            if (res.ok && body.signedIn) {
+              session = body;
+              input.value = '';
+              finish();
+              return;
+            }
+            fail(body.error === 'invalid' ? 'Roblox didn’t accept that cookie. Copy it again from roblox.com.'
+              : body.error === 'malformed' ? 'That isn’t a .ROBLOSECURITY value. Copy only the cookie’s value.'
+              : 'Couldn’t reach Roblox to check the cookie. Check your connection and try again.');
+          } catch (e) {
+            fail('Couldn’t reach the WebBlox server. Make sure node server.js is running.');
+          } finally {
+            submit.disabled = false;
+            submit.textContent = 'Sign in and play';
+          }
+        });
+
+        root.hidden = false;
+        rememberRow.hidden = false;
+        openSettings.hidden = false;
+        if (session.signedIn) showAccount();
+        else showForm(false, session.expired ? 'Your saved session expired.' : '');
+      });
+    };
+
     (async () => {
+      if (mode === 'node') await runLauncher();
+      applyRenderScale();
+
       // One service worker, one transport. The mode rides in the script URL, so switching
       // modes replaces this registration instead of leaving two handlers fighting over
       // the same requests.
