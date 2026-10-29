@@ -294,6 +294,22 @@ no cache bleed.
       draws. This is the largest GPU-work reduction available without touching the engine.
 - [x] Auth logo replaced with the WEBLOX26 wordmark, in the stock asset's own format (8-bit
       palette + tRNS, 476×88, ink 476×65 centred) and at the weight of the original.
+- [x] Home-screen wordmark (the "ROBLOX" beside the SELECT badge) replaced with the same
+      WEBLOX26 logo in the FoundationImages sprite sheets: `img_set_1x_1` (0,456 188×36),
+      `img_set_2x_3` (0,403 376×70) and `img_set_3x_3` (0,883 564×105). The sprite is 188 units
+      wide at every scale; neighbouring sprites start 2 units later, so a wider box clips the
+      logo and erases their edge. WEBLOX26 is 7.4:1 against the slot's 5.2:1, so it fills the
+      width at about 25 of 36 units tall.
+- [x] SELECT badge beside the home logo removed: it is the core content badge driven by the
+      account's age-check app policy (`CoreContentBadgeText`), switched off with
+      `FFlagEnableCoreContentBadge2=False` in `WebFlags.json`.
+- [x] Home logo enlarged by patching the Lua app. `ExtraContent/models/{UniversalApp,
+      InExperience}/*.rbxm` hold the app as Luau bytecode (zstd chunks, opcodes encoded as
+      op*227). `GetImageSetData` crops the wordmark rect to the logo band (188x26 at 1x, 376x52,
+      564x78) and `ROBLOX_LOGO_ASPECT_RATIO` becomes 188/26, all as same-length LOADN/constant
+      edits. The `HASH` chunk is BLAKE2b-128 per script and is recomputed; `SIGN` is left stale.
+- [x] Edited bundle files no longer stick in the browser cache: the page response carries a
+      fingerprint cookie of the bundle and sends `Clear-Site-Data: "cache"` when it changes.
 - [x] **Replaced assets rendered as nothing** — the engine rejects a `rbxasset://` file whose
       size disagrees with `WebClient.metadata.json`, and two caches kept it disagreeing: the
       metadata `ETag` was JSON length + file mtime (2458 → 7052 is the same character count,

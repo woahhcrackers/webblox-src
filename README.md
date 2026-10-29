@@ -492,7 +492,7 @@ Ports: `3000` (HTTP + relay WebSocket), `4308` (WHIP bridge, loopback only).
 | Stuck at "Loading experience…" with no join request | The window is occluded/backgrounded and Chrome throttles `requestAnimationFrame`, which the engine's startup loop needs. Keep the window visible; the audit runs needed `--disable-backgrounding-occluded-windows`. |
 | "Roblox is already running in another tab" | The client takes a cross-tab lock (`navigator.locks`, plus a localStorage lease). Close the other tab and reload. |
 | Blank page, console mentions `WebAssembly.Suspending` | Browser lacks JSPI/exnref. Use current stable Chrome or Edge. |
-| Every join fails with 401/403 | `.roblosecurity` missing or expired. Replace it and restart the server. |
+| Every join fails with 401/403 | `.roblosecurity` missing or expired. Replace it; the server picks up the new session within a second, then reload the page. |
 | `Cannot join place without universe` | The id is a place without a universe (a bare asset, or a place that cannot be joined directly). Use the experience's start place. |
 | `[proxy] ... /whip - fetch failed` | The WHIP bridge is not running. It starts with the server; check port 4308 and `WHIP_LOG=1`. |
 | White box over a text field | Should be fixed by the transparent native inputs; if it reappears, check that the CSS for `#input-textarea`/`#input-input` loaded. |

@@ -3,6 +3,11 @@
         "FFlagRbxTransportWasmUtf8CloseReason": "True",
         "DFFlagRbxTransportWasmReportConnectionLost": "True",
         "FFlagUseRbxTransportClient3": "True",
-        "DFFlagDebugDisableRbxTransportDummyClient": "True"
+        "DFFlagDebugDisableRbxTransportDummyClient": "True",
+        "FFlagEnableCoreContentBadge2": "False",
+        "FFlagDebugSkipPostTtiSignatureVerification": "True",
+        "DFFlagDebugSkipPostTtiSignatureVerification": "True",
+        "FFlagDebugSkipOtaPatchVerification": "True",
+        "DFFlagDebugSkipOtaPatchVerification": "True"
     }
 }

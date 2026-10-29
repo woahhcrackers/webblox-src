@@ -166,7 +166,7 @@ function pruneEncodedCache() {
 
 const COMPRESSIBLE = /\.(js|mjs|json|svg|html|css|txt|xml|map)$/i;
 // Files that never change for a given build hash can be cached forever.
-const VOLATILE_ASSETS = /(WasmPlayer\.js|WebFlags\.json|logo_white_1x\.png)$/i;
+const VOLATILE_ASSETS = /(WasmPlayer\.js|WebFlags\.json|logo_white_1x\.png|img_set_1x_1\.png|img_set_2x_3\.png|img_set_3x_3\.png|UniversalApp\.rbxm|InExperience\.rbxm)$/i;
 
 const fileCache = new Map(); // filePath -> { buf, etag, mtimeMs, gzip }
 const FILE_CACHE_LIMIT = 64 * 1024 * 1024;
@@ -351,9 +351,20 @@ function sendFile(req, res, filePath) {
     'Last-Modified': stat.mtime.toUTCString(),
     ...ISOLATION_HEADERS,
   };
-  if (filePath === INDEX_FILE) headers.Link = `<${WASM_URL}>; rel=preload; as=fetch; crossorigin`;
+  let staleBundle = false;
+  if (filePath === INDEX_FILE) {
+    headers.Link = `<${WASM_URL}>; rel=preload; as=fetch; crossorigin`;
+    const epoch = currentBundleEpoch();
+    const cookie = (req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${EPOCH_COOKIE}=([^;]+)`));
+    if (!cookie || cookie[1] !== epoch) {
+      staleBundle = true;
+      headers['Clear-Site-Data'] = '"cache"';
+      headers['Set-Cookie'] = `${EPOCH_COOKIE}=${epoch}; Path=/; Max-Age=31536000; SameSite=Strict`;
+      console.log(`[assets] bundle changed (${epoch}); telling the browser to drop its cache`);
+    }
+  }
 
-  if (req.headers['if-none-match'] === headers.ETag) {
+  if (!staleBundle && req.headers['if-none-match'] === headers.ETag) {
     assetStats.notModified++;
     delete headers['Content-Type'];
     if (encoding) headers.Vary = 'Accept-Encoding';
@@ -462,6 +473,27 @@ const missingAssetLog = new Set();
 // table on the way out so those assets load.
 let patchedMetadata = null; // { body, gzip, tag }
 
+// Bundle files are served immutable, so a browser keeps an edited asset's old bytes for a
+// year and the engine rejects it on the size check. The page carries a fingerprint of every
+// bundle file; when the browser's cookie disagrees, the page response tells it to drop its
+// HTTP cache for this origin before any asset is requested.
+let bundleEpoch = null;
+function currentBundleEpoch() {
+  if (bundleEpoch) return bundleEpoch;
+  const hash = crypto.createHash('sha1');
+  for (const records of basenameIndex.values()) {
+    for (const record of records) {
+      try {
+        const st = fs.statSync(record.full);
+        hash.update(`${record.rel}:${st.size}:${Math.floor(st.mtimeMs)}\n`);
+      } catch {}
+    }
+  }
+  bundleEpoch = hash.digest('base64url').slice(0, 16);
+  return bundleEpoch;
+}
+const EPOCH_COOKIE = 'webblox_bundle';
+
 // The table is derived from the files on disk, so editing an asset has to invalidate it.
 // Without this the server keeps advertising the size the file had at boot, the engine treats
 // the differently sized asset as invalid, and the texture silently renders as nothing.
@@ -471,6 +503,7 @@ function invalidateMetadata() {
   metadataStaleTimer = setTimeout(() => {
     metadataStaleTimer = null;
     patchedMetadata = null;
+    bundleEpoch = null;
   }, 250);
   metadataStaleTimer.unref?.();
 }
@@ -627,13 +660,28 @@ async function readBody(req) {
 const cookieJar = new Map();
 
 const SESSION_FILE = path.join(BASE, '.roblosecurity');
-try {
-  const saved = fs.readFileSync(SESSION_FILE, 'utf8').trim().replace(/^\.ROBLOSECURITY=/, '');
-  if (saved) {
-    cookieJar.set('.ROBLOSECURITY', saved);
-    console.log('Loaded Roblox session from .roblosecurity');
-  }
-} catch {}
+let loadedSession = null;
+function loadSession() {
+  let saved = '';
+  try { saved = fs.readFileSync(SESSION_FILE, 'utf8').trim().replace(/^\.ROBLOSECURITY=/, ''); } catch {}
+  if (!saved || saved === loadedSession) return false;
+  loadedSession = saved;
+  cookieJar.clear();
+  cookieJar.set('.ROBLOSECURITY', saved);
+  return true;
+}
+if (loadSession()) console.log('Loaded Roblox session from .roblosecurity');
+
+// The file is the source of truth for the account. Polling (rather than fs.watch) survives
+// editors that save by replacing the file. Everything tied to the old account goes with it:
+// its other cookies, and cached responses such as users.roblox.com/v1/users/authenticated.
+fs.watchFile(SESSION_FILE, { interval: 1000 }, (cur, prev) => {
+  if (cur.mtimeMs === prev.mtimeMs && cur.size === prev.size) return;
+  if (!loadSession()) return;
+  proxyCache.clear();
+  proxyCacheBytes = 0;
+  console.log('Reloaded Roblox session from .roblosecurity; reload the page to use it');
+}).unref?.();
 
 function storeCookies(setCookies) {
   for (const sc of setCookies) {
