@@ -526,7 +526,12 @@
       return fetchWithoutSettings.apply(this, arguments).then(async res => {
         if (!res.ok) return res;
         const data = await res.json();
-        data.applicationSettings = Object.assign(data.applicationSettings || {}, settingsFlags(loadSettings()));
+        const urlFlags = {};
+        for (const pair of new URL(location.href).searchParams.getAll('flag')) {
+          const at = pair.indexOf('=');
+          if (at > 0) urlFlags[pair.slice(0, at)] = pair.slice(at + 1);
+        }
+        data.applicationSettings = Object.assign(data.applicationSettings || {}, settingsFlags(loadSettings()), urlFlags);
         return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
       });
     };

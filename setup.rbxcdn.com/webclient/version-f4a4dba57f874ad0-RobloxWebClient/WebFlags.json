@@ -9,6 +9,8 @@
         "DFFlagDebugSkipPostTtiSignatureVerification": "True",
         "FFlagDebugSkipOtaPatchVerification": "True",
         "DFFlagDebugSkipOtaPatchVerification": "True",
-        "DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance": "16"
+        "DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance": "16",
+        "FFlagUIGpuGradient12": "False",
+        "FFlagNetworkPerfTestClientAnalysis5": "False"
     }
 }

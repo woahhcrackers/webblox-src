@@ -8,23 +8,6 @@ issues below are the remaining gap against native.
 
 ## Open — rendering
 
-### 1. Map-tile previews and the lobby Play button have no artwork
-**Status:** reproduced in a clean profile, **not isolated**.
-
-Both are missing while the engine logs **no** asset load failure for them, and the proxy log
-shows no 4xx for any image. Asset resolution and HTTP are therefore not the cause; something
-draws them wrong or drops them silently.
-
-Next steps, in order:
-1. Log the `errors` array of every `/v1/assets/batch` response. Roblox answers `200` with
-   per-id errors for refused assets, and the engine drops those without logging — this is the
-   one blind spot left. If a tile's id appears there, it is an asset problem after all.
-2. Capture the map screen (click "Play" while in the lobby) and diff its frames against the
-   native client at the same camera. Anything that differs consistently is the shape of the
-   bug (image missing vs. image black vs. image present but not drawn).
-3. Check whether the elements are `ImageLabel`s at all. If they are `ViewportFrame`s or
-   `EditableImage`s, the cause is a renderer/feature gap rather than a texture.
-
 ### 2. Some VFX render with the wrong colour
 **Status:** reported, not reproduced deterministically.
 
@@ -38,25 +21,17 @@ Reproduce by finding a scene with a known native appearance (the lobby fire/port
 comparing pixel values, not by eye alone.
 
 ### 3. Premium/rank name-tag badges render as black pills
-**Status:** observed in screenshots, cause unknown.
+**Status:** re-check. Observed before the gradient fix; not seen in the lobby since. If the pills
+were gradient-filled frames, `FFlagUIGpuGradient12 = False` fixed them too.
 
 Small dark rectangles sit where badges should be, on name tags and scoreboard rows. Consistent
 with a blocked thumbnail placeholder **or** a texture uploaded as all-black. Verify by
 checking whether any `thumbnails`/`assetdelivery` call backs those elements at all; if not,
-they are drawn from an image asset and the batch-errors log above will name it.
+they are drawn from an image asset and `ASSET_LOG=1` will name it.
 
 ---
 
 ## Open — tooling
-
-### 4. Opt-in asset audit
-Add `ASSET_LOG=1` to the server that records, per join:
-- every asset id the engine requests (from `/v1/assets/batch` bodies),
-- every id Roblox refuses (from the response `errors` array),
-- the instance path when the engine logs a failure.
-
-This turns "some images are missing" into a list of ids that can be checked with one `curl`.
-Keep it off by default; ids only, never tokens or tickets.
 
 ### 5. Confirm the DPI fix on real hardware
 The `renderScale` fix is verified at emulated 2×. Confirm on an actual 125 %, 150 % and 200 %
@@ -76,24 +51,6 @@ The published numbers predate the 2,730-file content import. Re-run the cold/war
 
 `tools/bench.js` now covers the server side of this (asset latency, wasm transfer, proxy
 overhead). Engine-ready time still needs a real session.
-
----
-
-## Open — code health
-
-### 8. Split `server.js`
-It is ~1,290 lines covering static serving, metadata patching, the API/CDN proxy with its LRU,
-the join flow, and the UDP relay. Split into
-`serve-static.js`, `proxy.js`, `join.js`, `relay.js` once the rendering work stops churning it.
-No behaviour change intended.
-
-### 9. Make the port configurable
-**Done.** `PORT` from the environment, default `3000`.
-
-### 10. Smoke test
-A script that boots the server, requests `/games/start`, a handful of engine assets, the
-metadata table and a proxy URL, and asserts status + content type. Enough to catch a broken
-bundle path or a missing dependency without opening a browser.
 
 ---
 
@@ -252,6 +209,19 @@ no cache bleed.
 
 ## Done
 
+- [x] **Every join stuck on "Loading experience…".** Roblox enabled
+      `FFlagNetworkPerfTestClientAnalysis5` in its live flags; this client stalls after
+      connecting while it is on. Forced to `False` in `WebFlags.json` and `tools/patch-engine.js`.
+- [x] **`server.js` split** into `server/` modules (config, static, proxy, proxy-cache,
+      prefetch, join, relay, session, shader-list, shared). `server.js` is the entry point and
+      router. No behaviour change. `PORT` was already configurable.
+- [x] **Map tiles, the lobby Play button and other gradient UI had no fill.** The engine's GPU
+      gradient path draws nothing under WebGL, silently. `FFlagUIGpuGradient12 = False` in
+      `WebFlags.json` (and in `tools/patch-engine.js`) switches back to the CPU path. Found by
+      A/B-ing the flag with the new `?flag=Name=Value` page parameter.
+- [x] `ASSET_LOG=1` asset audit: logs each id refused inside a `200` batch response and serves
+      the list at `/__assets`. A RIVALS join refuses only `17092950809` and `13975429306`, both
+      refused for every requester (see README, "Assets Roblox refuses").
 - [x] **Error 279 on any port but 3000** — the engine's `whipUrl` and `whip.js`'s relay port are
       hardcoded, but the UDMUX token map lives in the process that served `/v1/join-game` and
       `/local-relay` is origin-pinned to that same port. A page on another port joined through one

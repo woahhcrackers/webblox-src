@@ -371,6 +371,8 @@ const REQUIRED_FLAGS = {
   FFlagDebugSkipOtaPatchVerification: 'True',
   DFFlagDebugSkipOtaPatchVerification: 'True',
   DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance: '16',
+  FFlagUIGpuGradient12: 'False',
+  FFlagNetworkPerfTestClientAnalysis5: 'False',
 };
 
 function patchFlags() {

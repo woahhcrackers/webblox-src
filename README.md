@@ -127,7 +127,17 @@ replaced.
 
 | Path | Role |
 |---|---|
-| `server.js` | **node mode.** Static server, API/CDN proxy, asset metadata patcher, UDP relay. Injects the mode marker into the HTML it serves. |
+| `server.js` | **node mode.** Entry point: request routing, the debug endpoints (`/__stats`, `/__assets`), startup. The work lives in `server/`. |
+| `server/config.js` | Port, paths, engine `BUILD_ID` and `ENGINE_VERSION`. |
+| `server/static.js` | Bundle serving: validators, immutable caching, pre-compressed wasm, the HTML mode marker, `WasmPlayer.js` rewrites, flattened-path lookup, the metadata patcher and the bundle fingerprint. |
+| `server/proxy.js` | `/__proxy__/<url>`: Roblox headers and cookies, request coalescing, the `ASSET_LOG` audit. |
+| `server/proxy-cache.js` | The proxy's in-memory LRU, TTLs, browser cache headers and response compression. |
+| `server/prefetch.js` | Downloads every asset a batch lookup lists before the engine asks for it. |
+| `server/join.js` | `gamejoin.roblox.com`: web UA first, native UA fallback, `gameFqdn` patch, UDMUX join tokens. |
+| `server/relay.js` | `/local-relay` WebSocket-to-UDP relay and the WHIP bridge launcher. |
+| `server/session.js` | `.roblosecurity`, the cookie jar and `/__session` (launcher sign-in and sign-out). |
+| `server/shader-list.js` | `POST /__shaders`, which merges reported programs into `gen/shader-warmup.json`. |
+| `server/shared.js` | Isolation headers, the trusted-host check and small HTTP helpers. |
 | `index.html` | Loading screen, canvas, native text-input bridge, client config, DPI fix, transport selection. |
 | `perf.js` | Client performance layer: fast WebGL2 context, frame cap, frame-time sampling, opt-in adaptive resolution, `?hud=1`, `window.perfReport()`. Runs in both modes. |
 | `shaders.js` | Shader warm-up: records the programs the engine links and pre-links them in parallel on the next start, which removes the freeze while a game loads. |
@@ -503,12 +513,31 @@ guarantees the white rectangle with a resize grip never appears. `z-index: -100`
 the idle field: the canvas paints an opaque black background, so the white field is drawn
 *behind* the game rather than over it.
 
+### UI gradients (`FFlagUIGpuGradient12`)
+
+Roblox's GPU gradient path draws nothing in this WebGL build: every `Frame` or `ImageLabel`
+filled through a `UIGradient` disappeared while its text and icons stayed. In RIVALS that was
+the lobby Play button, "To Shooting Range", the Join buttons, the bottom bar's backing and the
+map tiles. No shader fails to compile or link and no asset fails, so nothing is logged.
+`WebFlags.json` sets `FFlagUIGpuGradient12` to `False`, which sends gradients through the CPU
+path the engine used before; they render as on native.
+
+### Joins stuck on "Loading experience…" (`FFlagNetworkPerfTestClientAnalysis5`)
+
+The engine takes most of its flags live from `clientsettingscdn.roblox.com` on every page load,
+so Roblox can change its behaviour without a new build. On 2026-10-29 Roblox turned
+`FFlagNetworkPerfTestClientAnalysis5` on. With it on, this client connects, receives the
+server's stream (about 10 MB for RIVALS, all of it reaching the page), then never finishes
+loading and asks for almost no assets. A server already running kept working, because it
+served the flags it had cached before the flip. `WebFlags.json` sets the flag back to `False`.
+
+If every join hangs again with no code change, diff the live flags against an older copy and
+test the changed ones with `?flag=Name=Value`; one bad flip is the most likely cause.
+
 ### Open rendering issues
 
-Tracked in [TODO.md](TODO.md): map-tile previews and the lobby Play button background are
-missing even though no asset request fails, and some VFX render with the wrong colour. These
-are **not** HTTP or asset-resolution failures; they are drawn from something the engine
-mis-renders and are not yet isolated.
+Tracked in [TODO.md](TODO.md): some VFX render with the wrong colour, and name-tag badges that
+showed as black pills need a re-check now that gradients render.
 
 ---
 
@@ -531,6 +560,7 @@ Environment variables:
 | `PROXY_CACHE_ALL=1` | Diagnostics only: treat every proxied origin as cacheable, so coalescing can be measured against a local upstream. |
 | `PREFETCH=0` | Turn off asset prefetching (the server downloading every asset a batch lookup lists before the engine asks). |
 | `PROXY_BROWSER_CACHE=0` | Diagnostics only: mark proxied assets `no-store`, so a repeated join measures a first visit rather than a reload. |
+| `ASSET_LOG=1` | Log every asset id Roblox refuses inside a `200` batch response, once per id and error code. `GET /__assets` returns the list. Ids only. |
 
 ### Launcher settings
 
@@ -553,7 +583,9 @@ The flags are merged into `WebFlags.json` as the engine fetches it, so nothing o
 
 Query parameters: `placeId`, `renderScale`, `baseUrl`, and the performance switches
 `msaa`, `alpha`, `desync`, `adaptive`, `scale`, `hud` (see "Frame time and adaptive
-resolution"), and `warm=0` to disable the shader warm-up.
+resolution"), `warm=0` to disable the shader warm-up, and `flag=Name=Value` (repeatable) to
+override any engine flag for that page load, e.g. `?flag=FFlagUIGpuGradient12=True` to compare
+against the broken gradient path.
 
 Ports: `3000` (HTTP + relay WebSocket), `4308` (WHIP bridge, loopback only).
 
@@ -600,7 +632,7 @@ Ports: `3000` (HTTP + relay WebSocket), `4308` (WHIP bridge, loopback only).
 
 1. Download the new bundle and put it under
    `setup.rbxcdn.com/webclient/version-<hash>-RobloxWebClient/`.
-2. Update `BUILD_ID` and `ENGINE_VERSION` at the top of `server.js`.
+2. Update `BUILD_ID` and `ENGINE_VERSION` in `server/config.js`.
 3. Re-apply the two client patches the bundle needs:
    - `WasmPlayer.js`: the `whipUrl` passed to the transport,
    - `WebFlags.json`: `FFlagDebugLocalRccServerConnection: "True"`,
