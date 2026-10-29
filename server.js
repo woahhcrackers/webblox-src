@@ -44,6 +44,12 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (urlPath === '/games/start' || urlPath === '/games/start/') {
+    res.writeHead(302, { Location: '/' + url.search, 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
+    res.end();
+    return;
+  }
+
   // Stub endpoints that the engine expects but we don't need
   if (urlPath === '/perf-collect/ingest' || urlPath.startsWith('/perf-collect/')) {
     res.writeHead(200, { 'Content-Type': 'application/json', ...ISOLATION_HEADERS });
@@ -128,8 +134,8 @@ attachRelay(server);
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`\nRoblox WASM local server running at:\n`);
-  console.log(`  http://localhost:${PORT}/games/start`);
-  console.log(`  http://localhost:${PORT}/games/start?placeId=YOUR_PLACE_ID\n`);
+  console.log(`  http://localhost:${PORT}/`);
+  console.log(`  http://localhost:${PORT}/?placeId=YOUR_PLACE_ID\n`);
   console.log(`Engine: ${ENGINE_VERSION}`);
   console.log(`Build:  ${BUILD_ID}\n`);
   startWhipBridge();

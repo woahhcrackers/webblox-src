@@ -101,10 +101,10 @@ tick "Don't show this again" to go straight to the game while the session is val
 Open:
 
 ```
-http://localhost:3000/games/start?placeId=<place id>
+http://localhost:3000/?placeId=<place id>
 ```
 
-`http://localhost:3000/games/start` with no `placeId` opens the default place id configured in
+`http://localhost:3000/` with no `placeId` opens the default place id configured in
 the client. The console prints both URLs on boot along with the engine version.
 
 The server starts the WHIP bridge on port 4308 automatically if it is not already listening.
@@ -147,7 +147,7 @@ replaced.
 | `cobalt/public/` | **wisp mode.** Cobalt (epoxy/libcurl) plus the public wisp relay list. 3.7 MB, only fetched in wisp mode. |
 | `gen/` | **wisp mode.** Pregenerated route table and reconciled metadata, written by `tools/prep.js`. |
 | `whip.js` | WebRTC/WHIP bridge: terminates the engine's data channels and hands them to the relay over a WebSocket. Started by `server.js`; also usable standalone. |
-| `play.roblox.com/` | Page assets for `/games/start`: `WasmLoader.js`, `stub.js`, fonts, favicon, Next chunks. |
+| `play.roblox.com/` | Page assets for the page at `/`: `WasmLoader.js`, `stub.js`, fonts, favicon, Next chunks. |
 | `setup.rbxcdn.com/webclient/version-f4a4dba57f874ad0-RobloxWebClient/` | The engine: `WebClient.wasm`, `WebClient.js`, `WasmPlayer.js`, `WebFlags.json`, shaders, fonts, `content/`, `ExtraContent/`, `PlatformContent/`. |
 | `.cache/enc/` | Pre-compressed copies (zstd/gzip) of engine assets, keyed by file path plus size/mtime. Regenerated on demand; safe to delete, costs one recompression. |
 | `.roblosecurity` | Your session cookie. **Not in this folder by default** — create it yourself. |
@@ -299,7 +299,7 @@ The three changes behind that:
 - **Compression moved off the event loop, capped at 512 KB.** A large body crosses loopback in
   about a millisecond; gzipping it costs ~15 ms of CPU competing with the join's own file
   reads. Small JSON/JS is still compressed, once per cache entry.
-- **The wasm is preloaded** with a `Link: rel=preload` header on `/games/start`, so the 30 MB
+- **The wasm is preloaded** with a `Link: rel=preload` header on the page at `/`, so the 30 MB
   transfer overlaps the settings/locale/join round trips instead of following them. Verified
   in the browser: one request only, so the engine's own fetch reuses it rather than
   downloading it twice.

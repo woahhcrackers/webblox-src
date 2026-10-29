@@ -586,7 +586,7 @@ function tryFile(filePath) {
 }
 
 function resolveFile(urlPath) {
-  if (urlPath === '/' || urlPath === '/games/start') {
+  if (urlPath === '/') {
     return path.join(BASE, 'index.html');
   }
 

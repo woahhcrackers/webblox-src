@@ -272,7 +272,7 @@ async function caseLoopBlock(assets, upstreamPort) {
 async function waitForServer() {
   for (let i = 0; i < 120; i++) {
     try {
-      const r = await request('/games/start', { timeout: 2000 });
+      const r = await request('/', { timeout: 2000 });
       if (r.status === 200) return;
     } catch {}
     await new Promise(r => setTimeout(r, 250));
