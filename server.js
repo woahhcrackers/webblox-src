@@ -166,7 +166,7 @@ function pruneEncodedCache() {
 
 const COMPRESSIBLE = /\.(js|mjs|json|svg|html|css|txt|xml|map)$/i;
 // Files that never change for a given build hash can be cached forever.
-const VOLATILE_ASSETS = /(WasmPlayer\.js|WebFlags\.json)$/i;
+const VOLATILE_ASSETS = /(WasmPlayer\.js|WebFlags\.json|logo_white_1x\.png)$/i;
 
 const fileCache = new Map(); // filePath -> { buf, etag, mtimeMs, gzip }
 const FILE_CACHE_LIMIT = 64 * 1024 * 1024;
@@ -460,48 +460,73 @@ const missingAssetLog = new Set();
 // The bundle's metadata table was generated for a different file set: a few files on disk
 // differ in size, and the engine refuses to use any asset whose size disagrees. Patch the
 // table on the way out so those assets load.
-let patchedMetadata = null;
-function serveMetadata(req, res, filePath) {
-  if (!patchedMetadata) {
-    const sizes = new Map();
-    for (const records of basenameIndex.values()) {
-      for (const record of records) {
-        try { sizes.set(record.rel, fs.statSync(record.full).size); } catch {}
-      }
-    }
-    const list = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    let corrected = 0;
-    for (const entry of list) {
-      const actual = sizes.get(String(entry.path || '').replace(/^\//, ''));
-      if (actual !== undefined && actual !== entry.size) {
-        entry.size = actual;
-        corrected++;
-      }
-    }
+let patchedMetadata = null; // { body, gzip, tag }
 
-    // Files present on disk but absent from the table are invisible to the engine's
-    // rbxasset:// lookup (it reports "stream == nullptr" and never fetches them), so
-    // register anything the bundle has that the table does not.
-    const known = new Set(list.map(e => String(e.path || '').replace(/^\//, '').toLowerCase()));
-    let added = 0;
-    for (const records of basenameIndex.values()) {
-      for (const record of records) {
-        if (!/^(content|ExtraContent|PlatformContent|shaders)\//i.test(record.rel)) continue;
-        if (known.has(record.rel.toLowerCase())) continue;
-        let size = 0;
-        try { size = fs.statSync(record.full).size; } catch { continue; }
-        list.push({ path: `/${record.rel}`, size });
-        known.add(record.rel.toLowerCase());
-        added++;
-      }
-    }
+// The table is derived from the files on disk, so editing an asset has to invalidate it.
+// Without this the server keeps advertising the size the file had at boot, the engine treats
+// the differently sized asset as invalid, and the texture silently renders as nothing.
+let metadataStaleTimer = null;
+function invalidateMetadata() {
+  if (metadataStaleTimer) return;
+  metadataStaleTimer = setTimeout(() => {
+    metadataStaleTimer = null;
+    patchedMetadata = null;
+  }, 250);
+  metadataStaleTimer.unref?.();
+}
+for (const dir of [ENGINE_DIR, path.join(PLAY_DIR, BUILD_ID, 'assets', 'webclient')]) {
+  try { fs.watch(dir, { recursive: true }, invalidateMetadata).unref?.(); } catch {}
+}
 
-    patchedMetadata = Buffer.from(JSON.stringify(list));
-    console.log(`[assets] metadata reconciled: ${corrected} size(s) corrected, ${added} file(s) added, ${list.length} entries`);
+function buildPatchedMetadata(filePath) {
+  const sizes = new Map();
+  for (const records of basenameIndex.values()) {
+    for (const record of records) {
+      try { sizes.set(record.rel, fs.statSync(record.full).size); } catch {}
+    }
+  }
+  const list = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  let corrected = 0;
+  for (const entry of list) {
+    const actual = sizes.get(String(entry.path || '').replace(/^\//, ''));
+    if (actual !== undefined && actual !== entry.size) {
+      entry.size = actual;
+      corrected++;
+    }
   }
 
-  const stat = fs.statSync(filePath);
-  const etag = `"meta-${patchedMetadata.length.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+  // Files present on disk but absent from the table are invisible to the engine's
+  // rbxasset:// lookup (it reports "stream == nullptr" and never fetches them), so
+  // register anything the bundle has that the table does not.
+  const known = new Set(list.map(e => String(e.path || '').replace(/^\//, '').toLowerCase()));
+  let added = 0;
+  for (const records of basenameIndex.values()) {
+    for (const record of records) {
+      if (!/^(content|ExtraContent|PlatformContent|shaders)\//i.test(record.rel)) continue;
+      if (known.has(record.rel.toLowerCase())) continue;
+      let size = 0;
+      try { size = fs.statSync(record.full).size; } catch { continue; }
+      list.push({ path: `/${record.rel}`, size });
+      known.add(record.rel.toLowerCase());
+      added++;
+    }
+  }
+
+  const body = Buffer.from(JSON.stringify(list));
+  // The validator has to follow the content. JSON length barely moves when a size changes
+  // (2458 -> 7052 is the same number of characters), so length + mtime kept browsers on a
+  // table that disagreed with the files, and the engine refused the texture.
+  const tag = crypto.createHash('sha1').update(body).digest('base64url').slice(0, 22);
+  console.log(`[assets] metadata reconciled: ${corrected} size(s) corrected, ${added} file(s) added, ${list.length} entries`);
+  // Compressed once per rebuild instead of through a disk cache keyed by path + body length:
+  // that key did not change when an asset size did, so gzip clients got the pre-edit table.
+  return { body, gzip: zlib.gzipSync(body, { level: 6 }), tag };
+}
+
+function serveMetadata(req, res, filePath) {
+  patchedMetadata ??= buildPatchedMetadata(filePath);
+  const { body: metaBody, gzip: metaGzip, tag } = patchedMetadata;
+  const etag = `"meta-${tag}"`;
   const headers = {
     'Content-Type': 'application/json',
     // Derived from the files on disk, so it must revalidate: the bundle can gain or lose
@@ -516,14 +541,14 @@ function serveMetadata(req, res, filePath) {
     return;
   }
   const acceptsGzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
-  const body = acceptsGzip ? gzipFor(filePath, patchedMetadata) : patchedMetadata;
+  const payload = acceptsGzip ? metaGzip : metaBody;
   if (acceptsGzip) {
     headers['Content-Encoding'] = 'gzip';
     headers.Vary = 'Accept-Encoding';
   }
-  headers['Content-Length'] = body.length;
+  headers['Content-Length'] = payload.length;
   res.writeHead(200, headers);
-  res.end(body);
+  res.end(payload);
 }
 
 function tryFile(filePath) {

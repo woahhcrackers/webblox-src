@@ -205,9 +205,12 @@ Diagnostics: `RELAY_LOG=1`, `RELAY_LOG_ALL=1`, `RELAY_PROBE=1`.
 Two different paths, and they fail differently:
 
 - **`rbxasset://`** (engine content: fonts, sounds, sky, cursors, particles) is served from the
-  engine bundle. `WebClient.metadata.json` is reconciled on every request: file sizes are
-  corrected from disk and files that exist but are absent from the table are registered, then
-  the table is served `no-cache`. Without that, the engine silently skips files on disk.
+  engine bundle. `WebClient.metadata.json` is reconciled from disk — file sizes corrected and
+  files that exist but are absent from the table registered — then cached and served `no-cache`.
+  The cached copy is invalidated when a bundle file changes, and its `ETag` is a hash of the
+  patched table, not of the file's length and mtime: a size edit changes a few characters, so
+  the old validator let browsers keep a table that disagreed with the files, and the engine
+  then rejected those assets (a texture that silently renders as nothing).
 - **`rbxassetid://`** (game content) is resolved by the engine itself: it asks
   `assetdelivery.roblox.com/v1/assets/batch` for hashes, then fetches the bytes from
   `fts.rbxcdn.com`. Those are proxied and cached like any other response.

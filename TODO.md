@@ -292,6 +292,15 @@ no cache bleed.
 - [x] Frame cap at 60 by default, rounded to an even divisor of the detected refresh rate —
       on the 180 Hz panel used here the engine was drawing 3x the frames the native client
       draws. This is the largest GPU-work reduction available without touching the engine.
+- [x] Auth logo replaced with the WEBLOX26 wordmark, in the stock asset's own format (8-bit
+      palette + tRNS, 476×88, ink 476×65 centred) and at the weight of the original.
+- [x] **Replaced assets rendered as nothing** — the engine rejects a `rbxasset://` file whose
+      size disagrees with `WebClient.metadata.json`, and two caches kept it disagreeing: the
+      metadata `ETag` was JSON length + file mtime (2458 → 7052 is the same character count,
+      so browsers revalidated into a 304 and kept the old table) and the gzip disk cache was
+      keyed by path + body length (same key, pre-edit body). The validator is now a hash of the
+      patched table, gzip is built once per rebuild, and the table is invalidated when a bundle
+      file changes, so swapping an asset no longer needs a server restart.
 
 ---
 
