@@ -150,6 +150,19 @@
     return r;
   }
 
+  const APP_POLICY_URL = /^https:\/\/apis\.roblox\.com\/guac-v2\/v1\/bundles\/app-policy(?:[?#]|$)/;
+  const APP_POLICY_OVERRIDES = { EnableWebViewSupport: true };
+  function patchAppPolicy(r) {
+    try {
+      const policy = JSON.parse(new TextDecoder().decode(r.body));
+      if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return r;
+      Object.assign(policy, APP_POLICY_OVERRIDES);
+      return { ...r, body: new TextEncoder().encode(JSON.stringify(policy)).buffer };
+    } catch {
+      return r;
+    }
+  }
+
   // --- request --------------------------------------------------------------------
   async function upstream({ url, method, headers, body }) {
     await sessionReady;
@@ -177,9 +190,10 @@
     }
 
     // Prefer the web join; the native-UA retry is inside handleGameJoin.
-    const r = (isRoblox && target.hostname === 'gamejoin.roblox.com' && method === 'POST')
+    let r = (isRoblox && target.hostname === 'gamejoin.roblox.com' && method === 'POST')
       ? await handleGameJoin(url, method, headers, body)
       : await wisp(url, { method, headers, body });
+    if (r.status === 200 && APP_POLICY_URL.test(url)) r = patchAppPolicy(r);
 
     const resHeaders = [];
     for (const [k, v] of r.headers) if (!SKIP_RESPONSE_HEADERS.has(k)) resHeaders.push([k, v]);
