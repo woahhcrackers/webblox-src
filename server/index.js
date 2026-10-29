@@ -1,13 +1,13 @@
 const http = require('http');
 const path = require('path');
-const { PORT, BUILD_ID, ENGINE_VERSION, ENGINE_DIR } = require('./server/config');
-const { ISOLATION_HEADERS, isTrustedRequest, sendJson } = require('./server/shared');
-const { sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, assetStats, fileCacheMB } = require('./server/static');
-const { proxyStats, inflight, residentMB } = require('./server/proxy-cache');
-const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets } = require('./server/proxy');
-const { handleSessionGet, handleSessionPost, handleSessionDelete } = require('./server/session');
-const { handleShaderPost } = require('./server/shader-list');
-const { attachRelay, startWhipBridge } = require('./server/relay');
+const { PORT, BUILD_ID, ENGINE_VERSION, ENGINE_DIR } = require('./config');
+const { ISOLATION_HEADERS, isTrustedRequest, sendJson } = require('./shared');
+const { sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, assetStats, fileCacheMB } = require('./static');
+const { proxyStats, inflight, residentMB } = require('./proxy-cache');
+const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } = require('./proxy');
+const { handleSessionGet, handleSessionPost, handleSessionDelete } = require('./session');
+const { handleShaderPost } = require('./shader-list');
+const { attachRelay, startWhipBridge } = require('./relay');
 
 const server = http.createServer((req, res) => {
   if (!isTrustedRequest(req)) {
@@ -59,7 +59,7 @@ const server = http.createServer((req, res) => {
 
   if (urlPath === '/__assets') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
-    res.end(JSON.stringify({ enabled: ASSET_LOG, refused: [...refusedAssets.values()] }, null, 2));
+    res.end(JSON.stringify({ enabled: ASSET_LOG, refused: [...refusedAssets.values()], requested: requestedAssets }, null, 2));
     return;
   }
 

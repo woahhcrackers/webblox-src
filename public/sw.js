@@ -2,7 +2,7 @@
 // modes replaces the registration rather than leaving two fetch handlers fighting over the
 // same requests.
 //
-//   ?mode=node — server.js serves this origin. Only cross-origin requests need rewriting, to
+//   ?mode=node — the Node server serves this origin. Only cross-origin requests need rewriting, to
 //                /__proxy__/ on the local server. Same-origin traffic is left to the network.
 //   ?mode=wisp — no server. Same-origin files come from the static host via gen/routes.json,
 //                and cross-origin requests are handed to the page, which tunnels them over
@@ -106,7 +106,7 @@ if (!NODE_MODE) {
   }
 
   // Cobalt's wisp client only works on a page, so every cross-origin request is handed to
-  // the open window (upstream.js).
+  // the open window (js/upstream.js).
   async function relay(request) {
     try {
       let page = null;

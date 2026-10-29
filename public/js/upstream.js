@@ -1,6 +1,6 @@
 // Page side of the service worker's cross-origin relay: every request the engine makes to
 // Roblox goes out through Cobalt's wisp client (cb_fetch). Holds the join, header and cache
-// logic that used to live in server.js.
+// logic the Node server handles in node mode.
 (() => {
   const udmux = new Map(); // "host:port" -> { token, pepperId, tokenGenAlgorithm }
   window.webblox = { udmux };

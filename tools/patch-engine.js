@@ -15,12 +15,12 @@ const argValue = name => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : null;
 };
-const LOGO = path.resolve(argValue('--logo') || path.join(ROOT, 'extracted', 'new logo.png'));
+const LOGO = path.resolve(argValue('--logo') || path.join(ROOT, 'art', 'new logo.png'));
 
 function findBundle() {
   const given = argValue('--bundle');
   if (given) return path.resolve(given);
-  const base = path.join(ROOT, 'setup.rbxcdn.com', 'webclient');
+  const base = path.join(ROOT, 'public', 'setup.rbxcdn.com', 'webclient');
   const dirs = fs.readdirSync(base).filter(d => d.endsWith('-RobloxWebClient'));
   if (dirs.length !== 1) throw new Error(`expected one engine bundle in ${base}, found ${dirs.length}; pass --bundle <dir>`);
   return path.join(base, dirs[0]);
@@ -373,6 +373,7 @@ const REQUIRED_FLAGS = {
   DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance: '16',
   FFlagUIGpuGradient12: 'False',
   FFlagNetworkPerfTestClientAnalysis5: 'False',
+  FIntTM2NotSupportedUserMask: '1049238',
 };
 
 function patchFlags() {
@@ -400,6 +401,7 @@ const WORDING = [
   ['n=t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0', 'n=Number(t.headers.get("X-Decoded-Length"))||(t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0)', 1],
   ['${r(t)} / ${r(n)} MB (${Math.round(t/n*100)}%)', '${Math.round(t/n*100)}%', 1],
   ['t.src=r)}async reportPresentationFailure', 't.src=window.__webbloxImageUrl?window.__webbloxImageUrl(r):r)}async reportPresentationFailure', 1],
+  ['parseFloat(new URLSearchParams(window.location.search).get("renderScale")||"")', 'parseFloat(new URLSearchParams(window.location.search).get("renderScale")||window.__webbloxRenderScale||"")', 1],
 ];
 
 function patchWording() {

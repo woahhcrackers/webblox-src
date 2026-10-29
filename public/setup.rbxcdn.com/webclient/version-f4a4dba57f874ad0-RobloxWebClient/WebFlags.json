@@ -11,6 +11,7 @@
         "DFFlagDebugSkipOtaPatchVerification": "True",
         "DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance": "16",
         "FFlagUIGpuGradient12": "False",
-        "FFlagNetworkPerfTestClientAnalysis5": "False"
+        "FFlagNetworkPerfTestClientAnalysis5": "False",
+        "FIntTM2NotSupportedUserMask": "1049238"
     }
 }

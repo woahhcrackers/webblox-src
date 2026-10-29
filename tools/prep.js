@@ -1,10 +1,10 @@
 // One-off: indexes the engine bundle so the static service worker can resolve files the way
-// the old server did. Writes gen/routes.json (rel -> served path) and the reconciled
-// gen/WebClient.metadata.json. Re-run after changing the engine bundle.
+// the old server did. Writes public/gen/routes.json (rel -> served path) and the reconciled
+// public/gen/WebClient.metadata.json. Re-run after changing the engine bundle.
 const fs = require('fs');
 const path = require('path');
 
-const BASE = path.join(__dirname, '..');
+const BASE = path.join(__dirname, '..', 'public');
 const BUILD_ID = '038e4bd621bee962e64ed84fac16608407267adc';
 const ENGINE_VERSION = 'version-f4a4dba57f874ad0';
 const PLAY_WEBCLIENT = path.join(BASE, 'play.roblox.com', BUILD_ID, 'assets', 'webclient');

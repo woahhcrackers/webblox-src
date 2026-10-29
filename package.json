@@ -1,4 +1,12 @@
 {
+  "name": "webblox",
+  "private": true,
+  "scripts": {
+    "start": "node server",
+    "patch": "node tools/patch-engine.js",
+    "prep": "node tools/prep.js",
+    "bench": "node tools/bench.js"
+  },
   "dependencies": {
     "werift": "^0.25.2",
     "ws": "^8.22.0"

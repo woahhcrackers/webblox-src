@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const { PORT, BASE, BUILD_ID, PLAY_DIR, ENGINE_DIR, WEBCLIENT_PREFIX, INDEX_FILE } = require('./config');
+const { PORT, BASE, PUBLIC_DIR, BUILD_ID, PLAY_DIR, ENGINE_DIR, WEBCLIENT_PREFIX, INDEX_FILE } = require('./config');
 const { ISOLATION_HEADERS } = require('./shared');
 
 // Dropped in as a preload so the 30 MB compressed engine download starts during HTML parse
@@ -28,8 +28,8 @@ function injectServerMarker(buf) {
 // from server"). Rewrite the literal so the relay always follows the page's own origin.
 const RELAY_URL_LITERAL = '"ws://localhost:3000/local-relay"';
 const RELAY_URL_EXPR = '((location.protocol==="https:"?"wss://":"ws://")+location.host+"/local-relay")';
-// The WHIP endpoint is hardcoded as well, and whip.js forwards every channel to a server.js
-// relay. That relay must be *this* process, because the UDMUX token map is per-process. Tag the
+// The WHIP endpoint is hardcoded as well, and whip.js forwards every channel to a relay in
+// this server. That relay must be *this* process, because the UDMUX token map is per-process. Tag the
 // URL with this server's port so whip pins each session to the process that served its join.
 const WHIP_URL_LITERAL = '"http://localhost:4308/whip"';
 
@@ -587,7 +587,7 @@ function tryFile(filePath) {
 
 function resolveFile(urlPath) {
   if (urlPath === '/') {
-    return path.join(BASE, 'index.html');
+    return INDEX_FILE;
   }
 
   if (urlPath.startsWith(WEBCLIENT_PREFIX)) {
@@ -613,7 +613,7 @@ function resolveFile(urlPath) {
   }
 
   if (urlPath.split('/').some(seg => seg.startsWith('.'))) return null;
-  const localFile = path.join(BASE, urlPath.slice(1));
+  const localFile = path.join(PUBLIC_DIR, urlPath.slice(1));
   if (tryFile(localFile)) return localFile;
 
   // Fall back to the same filename elsewhere in the bundle (flattened legacy layout).

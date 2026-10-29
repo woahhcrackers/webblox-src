@@ -3,7 +3,7 @@
 // The engine's RbxTransport sends one WebRTC data channel per destination and speaks a
 // tiny text protocol on each ("hello from browser", "forward host:port" -> "forwarding"),
 // then raw binary packets. We terminate that here and hand each channel to the existing
-// local relay in server.js over a WebSocket, so all UDMUX token handling stays in one
+// local relay in the Node server over a WebSocket, so all UDMUX token handling stays in one
 // place.
 const http = require('http');
 const { RTCPeerConnection } = require('werift');
@@ -41,7 +41,7 @@ function asBuffer(data) {
 }
 
 // Bridges one data channel to the local relay's WebSocket protocol. `relayWs` names the
-// server.js process that served this join — its UDMUX token map is the only one holding the
+// server process that served this join — its UDMUX token map is the only one holding the
 // token for this game server, so the relay target cannot be a fixed port.
 function attachChannel(dc, relayWs) {
   const label = dc.label || '';
@@ -154,7 +154,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    // server.js rewrites the engine's whipUrl to /whip?relay=<its own port>, so every session
+    // The server rewrites the engine's whipUrl to /whip?relay=<its own port>, so every session
     // is pinned to the process that served its join. A missing or bad value falls back to the
     // fixed port this instance was configured with.
     const requested = Number(new URL(req.url, 'http://localhost').searchParams.get('relay'));

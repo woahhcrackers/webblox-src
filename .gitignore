@@ -13,3 +13,4 @@ node_modules/
 
 # App metadata
 .freebuff/
+.DS_Store

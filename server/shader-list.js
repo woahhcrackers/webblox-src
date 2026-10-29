@@ -1,12 +1,12 @@
 const fs = require('fs');
 const path = require('path');
-const { BASE } = require('./config');
+const { PUBLIC_DIR } = require('./config');
 const { ISOLATION_HEADERS, readBody } = require('./shared');
 
 // Shared shader warm-up list. Pages report the programs the engine links; the list is served
 // as a static file, so every browser (and every fresh clone, once it is committed) pre-links
 // them on its first join instead of only after it has played once.
-const SHADER_FILE = path.join(BASE, 'gen', 'shader-warmup.json');
+const SHADER_FILE = path.join(PUBLIC_DIR, 'gen', 'shader-warmup.json');
 const SHADER_LIMIT = 4000;
 const SHADER_SOURCE_MAX = 256 * 1024;
 let shaderWrite = Promise.resolve();

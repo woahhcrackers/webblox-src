@@ -209,6 +209,12 @@ no cache bleed.
 
 ## Done
 
+- [x] **Blurry studs and plastic.** The texture manager kept the built-in surface textures at
+      their 1/16 mip tail and never streamed the top levels. `FIntTM2NotSupportedUserMask` =
+      1049238 (Roblox's mask plus bit 9) loads them whole. In `WebFlags.json` and the patch tool.
+- [x] **Repository reorganised.** Everything the browser loads lives in `public/` (the site root
+      for the Node server and for static hosting); the server is `server/` (`npm start`), source
+      art is `art/`. Files outside `public/` are no longer reachable over HTTP.
 - [x] **Every join stuck on "Loading experience…".** Roblox enabled
       `FFlagNetworkPerfTestClientAnalysis5` in its live flags; this client stalls after
       connecting while it is on. Forced to `False` in `WebFlags.json` and `tools/patch-engine.js`.

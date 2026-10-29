@@ -5,7 +5,7 @@
 // The wordmark is white on transparency, so only its alpha channel is resampled; the palette
 // is a single white whose per-index transparency carries the antialiasing.
 //
-//   node tools/make-logo.js "extracted/new logo.png" <asset path>
+//   node tools/make-logo.js "art/new logo.png" <asset path>
 const fs = require('fs');
 const zlib = require('zlib');
 

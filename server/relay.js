@@ -291,7 +291,7 @@ function startWhipBridge() {
   });
   probe.on('error', () => {
     const { spawn } = require('child_process');
-    const child = spawn(process.execPath, [path.join(BASE, 'whip.js')], {
+    const child = spawn(process.execPath, [path.join(__dirname, 'whip.js')], {
       cwd: BASE,
       stdio: ['ignore', 'inherit', 'inherit'],
     });

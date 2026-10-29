@@ -8,14 +8,14 @@ game server over a WebSocket.
 This is an unofficial, experimental harness. It is not affiliated with Roblox.
 
 ```
-browser (index.html, Chrome)
+browser (public/index.html, Chrome)
   └─ WebClient.js  ── worker ──►  WebClient.wasm
         │                              │
         │ service worker (sw.js)       │ transport (WebFlags.json)
         ▼                              ▼
   /__proxy__/<absolute url>      ws://localhost:3000/local-relay
         │                              │
-        └────────► server.js ◄─────────┘
+        └────────► server/   ◄─────────┘
                       │
                       ├─ gamejoin.roblox.com   (join script + UDMUX token)
                       ├─ assetdelivery / fts.rbxcdn.com / thumbnails
@@ -30,13 +30,13 @@ The same page reaches Roblox two ways, and exactly one may own the network at a 
 
 | | `node` | `wisp` |
 |---|---|---|
-| Serves the files | `server.js` on localhost | any static host — no build step |
+| Serves the files | `server/` on localhost | any static host serving `public/` — no build step |
 | Roblox HTTP | server-side proxy, session held in the server's memory | Cobalt's wisp client in the page, session in `localStorage` |
 | Game UDP | `ws://localhost:3000/local-relay` → a real UDP socket | `cb_udp` over the wisp relay |
 | Needs Node | yes | no |
-| Who sees the traffic | you | a public wisp relay (`cobalt/public/wisps.js`) |
+| Who sees the traffic | you | a public wisp relay (`public/cobalt/wisps.js`) |
 
-`server.js` injects `window.WEBLOX_SERVER` into the HTML it serves, so the page selects `node`
+The Node server injects `window.WEBLOX_SERVER` into the HTML it serves, so the page selects `node`
 by itself when the server is running — **node is the default and stays the default** while the
 server is up. A static host serves the file untouched and the page falls back to `wisp`.
 Wisp is opt-in per load:
@@ -49,14 +49,14 @@ webbloxMode('wisp')   # console helper: writes ?mode= and reloads
 
 Nothing is persisted. A saved preference used to outrank the running server, which meant one
 old `wisp` click could keep sending a session through a third-party relay long after you went
-back to `server.js`; the choice now lives only in the URL.
+back to the Node server; the choice now lives only in the URL.
 
 The mode also rides in the service-worker URL (`/sw.js?mode=node`), so switching replaces the
 registration rather than leaving two fetch handlers competing over the same requests.
 
-For the static side, serve the repository root and open `/` — the wisp worker maps both `/`
+For the static side, serve the `public/` folder and open `/` — the wisp worker maps both `/`
 and `/games/start` to `index.html`. Run `node tools/prep.js` only when the engine bundle
-changes; it regenerates `gen/routes.json` and `gen/WebClient.metadata.json`, which is the
+changes; it regenerates `public/gen/routes.json` and `public/gen/WebClient.metadata.json`, which is the
 worker's replacement for the server's file resolution.
 
 > Wisp mode is not a drop-in equivalent. See the trust note in
@@ -86,7 +86,7 @@ npm install
 ```
 
 ```bash
-node server.js
+npm start
 ```
 
 The page opens on a launcher. With no session, **Use Roblox sign-in** starts the engine on
@@ -125,39 +125,51 @@ replaced.
 
 ## What each file does
 
-| Path | Role |
-|---|---|
-| `server.js` | **node mode.** Entry point: request routing, the debug endpoints (`/__stats`, `/__assets`), startup. The work lives in `server/`. |
-| `server/config.js` | Port, paths, engine `BUILD_ID` and `ENGINE_VERSION`. |
-| `server/static.js` | Bundle serving: validators, immutable caching, pre-compressed wasm, the HTML mode marker, `WasmPlayer.js` rewrites, flattened-path lookup, the metadata patcher and the bundle fingerprint. |
-| `server/proxy.js` | `/__proxy__/<url>`: Roblox headers and cookies, request coalescing, the `ASSET_LOG` audit. |
-| `server/proxy-cache.js` | The proxy's in-memory LRU, TTLs, browser cache headers and response compression. |
-| `server/prefetch.js` | Downloads every asset a batch lookup lists before the engine asks for it. |
-| `server/join.js` | `gamejoin.roblox.com`: web UA first, native UA fallback, `gameFqdn` patch, UDMUX join tokens. |
-| `server/relay.js` | `/local-relay` WebSocket-to-UDP relay and the WHIP bridge launcher. |
-| `server/session.js` | `.roblosecurity`, the cookie jar and `/__session` (launcher sign-in and sign-out). |
-| `server/shader-list.js` | `POST /__shaders`, which merges reported programs into `gen/shader-warmup.json`. |
-| `server/shared.js` | Isolation headers, the trusted-host check and small HTTP helpers. |
-| `index.html` | Loading screen, canvas, native text-input bridge, client config, DPI fix, transport selection. |
-| `perf.js` | Client performance layer: fast WebGL2 context, frame cap, frame-time sampling, opt-in adaptive resolution, `?hud=1`, `window.perfReport()`. Runs in both modes. |
-| `shaders.js` | Shader warm-up: records the programs the engine links and pre-links them in parallel on the next start, which removes the freeze while a game loads. |
-| `sw.js` | Service worker for **both** modes, chosen by `?mode=`. `node`: rewrites cross-origin requests to `/__proxy__/<url>`. `wisp`: serves the bundle from `gen/routes.json` with COOP/COEP and hands cross-origin traffic to the page. |
-| `upstream.js` | **wisp mode.** Join, header and cache logic in the page, calling Cobalt's `cb_fetch`. |
-| `relay.js` | **wisp mode.** `/local-relay` WebSocket shim that carries game datagrams over `cb_udp`, including the UDMUX token handling. |
-| `cobalt/public/` | **wisp mode.** Cobalt (epoxy/libcurl) plus the public wisp relay list. 3.7 MB, only fetched in wisp mode. |
-| `gen/` | **wisp mode.** Pregenerated route table and reconciled metadata, written by `tools/prep.js`. |
-| `whip.js` | WebRTC/WHIP bridge: terminates the engine's data channels and hands them to the relay over a WebSocket. Started by `server.js`; also usable standalone. |
-| `play.roblox.com/` | Page assets for the page at `/`: `WasmLoader.js`, `stub.js`, fonts, favicon, Next chunks. |
-| `setup.rbxcdn.com/webclient/version-f4a4dba57f874ad0-RobloxWebClient/` | The engine: `WebClient.wasm`, `WebClient.js`, `WasmPlayer.js`, `WebFlags.json`, shaders, fonts, `content/`, `ExtraContent/`, `PlatformContent/`. |
-| `.cache/enc/` | Pre-compressed copies (zstd/gzip) of engine assets, keyed by file path plus size/mtime. Regenerated on demand; safe to delete, costs one recompression. |
-| `.roblosecurity` | Your session cookie. **Not in this folder by default** — create it yourself. |
-| `node_modules/` | `ws` (relay + WHIP sockets) and `werift` (WHIP peer connection). |
+```
+WebBlox 2.0/
+├── public/                  everything the browser loads; the site root (also the static-host root)
+│   ├── index.html           launcher, loader, canvas, text-input bridge, client config, transport selection
+│   ├── sw.js                service worker for both modes (must sit at the root for its scope)
+│   ├── js/
+│   │   ├── perf.js          fast WebGL2 context, frame cap, frame-time sampling, ?hud=1, perfReport()
+│   │   ├── shaders.js       shader warm-up (records programs, pre-links them on the next start)
+│   │   ├── upstream.js      wisp mode: join, header and cache logic through Cobalt's cb_fetch
+│   │   └── relay.js         wisp mode: /local-relay shim over cb_udp with UDMUX token handling
+│   ├── cobalt/              wisp mode: Cobalt (epoxy/libcurl) and the public wisp relay list
+│   ├── gen/                 shader-warmup.json (shared list), routes.json + metadata for static hosting
+│   ├── play.roblox.com/     Roblox's page assets: WasmLoader.js, stub.js, fonts, favicon, loader art
+│   └── setup.rbxcdn.com/    the engine bundle: WebClient.wasm, WasmPlayer.js, WebFlags.json, content
+├── server/                  node mode; start with `npm start` (runs server/index.js)
+│   ├── index.js             request routing, debug endpoints (/__stats, /__assets), startup
+│   ├── config.js            port, paths, engine BUILD_ID and ENGINE_VERSION
+│   ├── static.js            serving public/: caching, pre-compressed wasm, engine rewrites, metadata patcher
+│   ├── proxy.js             /__proxy__/<url>: Roblox headers and cookies, coalescing, ASSET_LOG audit
+│   ├── proxy-cache.js       the proxy's in-memory LRU, TTLs, browser cache headers, compression
+│   ├── prefetch.js          downloads every asset a batch lookup lists before the engine asks
+│   ├── join.js              gamejoin: web UA first, native UA fallback, gameFqdn patch, join tokens
+│   ├── relay.js             /local-relay WebSocket-to-UDP relay and the WHIP bridge launcher
+│   ├── whip.js              WebRTC/WHIP bridge on 4308; started by the server, also usable standalone
+│   ├── session.js           .roblosecurity, the cookie jar, /__session (launcher sign-in and sign-out)
+│   ├── shader-list.js       POST /__shaders, merging reported programs into public/gen/shader-warmup.json
+│   └── shared.js            isolation headers, trusted-host check, small HTTP helpers
+├── tools/                   patch-engine.js, prep.js, bench.js, make-logo.js and helpers
+├── art/                     source images: logos used by the patch tool, the loader GIF
+├── bench/                   benchmark results written by tools/bench.js
+├── README.md, TODO.md
+└── package.json             npm start / npm run patch / npm run prep / npm run bench
+```
+
+Not in the repository: `.roblosecurity` (your session cookie, created on sign-in),
+`.cache/` (pre-compressed wasm and join tokens; safe to delete) and `node_modules/` (`ws` and
+`werift`).
+
+Only `public/` is reachable over HTTP; the server answers 404 for anything outside it.
 
 ---
 
 ## How a join works
 
-1. `index.html` registers `sw.js`, waits until it controls the page, and loads
+1. `public/index.html` registers `sw.js`, waits until it controls the page, and loads
    `WasmPlayer.js` from the engine bundle.
 2. `WasmPlayer.js` fetches `WebFlags.json` (transport flags), `WebClient.metadata.json` (the
    VFS asset table) and your account locales, then compiles `WebClient.wasm`.
@@ -167,7 +179,7 @@ replaced.
    `upstream.js`, which calls it through Cobalt. Steps 4–6 below describe node mode; wisp
    mode performs the same join work in `upstream.js` and sends datagrams over `cb_udp`
    instead of a local UDP socket.
-4. `server.js` answers the join:
+4. The Node server answers the join:
    - tries the **web** UA first,
    - retries with a **native** UA (`Roblox/WinInet`) when the place refuses the web client
      (`status 6/12`, permission errors, HTTP 403),
@@ -176,14 +188,14 @@ replaced.
    - stores the per-join 16-byte UDMUX routing token (never logged, never written to disk).
 5. **The join token is per-process, and so is the relay it is used by.** The engine's
    transport is WHIP: it POSTs an SDP offer to `http://localhost:4308/whip`, `whip.js`
-   terminates it, and each data channel becomes one WebSocket to a `server.js`
+   terminates it, and each data channel becomes one WebSocket to a Node server
    `/local-relay`, which is the only place UDMUX tokens are handled. Both URLs are
    hardcoded to 3000/4308 in `WasmPlayer.js`, while `udmuxTokens` lives in the process
    that served `/v1/join-game` and `/local-relay` is origin-pinned to the same port.
    A page served from any other port therefore joined on one server but relayed through
    another: the game server received datagrams with a zeroed routing header, ignored them,
    and the client reported **error 279** ("no response from server") although the join had
-   succeeded. `server.js` now tags the served `whipUrl` with `?relay=<its port>` and
+   succeeded. The server now tags the served `whipUrl` with `?relay=<its port>` and
    `whip.js` pins that session's channels to it, so the port the page runs on stops
    mattering. (Setting `FFlagDebugLocalRccServerConnection` would switch the engine to its
    own WebSocket relay at `ws://localhost:3000/local-relay` instead; that literal is
@@ -323,10 +335,10 @@ finishes, one program after another. Measured on a join of 150–190 programs:
 | Slowest single call | 260 ms | 166 ms | **4 ms** |
 | Longest main-thread task | 3,157 ms | 1,046 ms | **none over 100 ms** |
 
-[shaders.js](shaders.js) records every program the engine links (sources plus attribute
+[shaders.js](public/js/shaders.js) records every program the engine links (sources plus attribute
 bindings), and on start links them all ahead of time with `KHR_parallel_shader_compile`, 12
 at a time, polling the non-blocking completion status. The browser keeps the linked binaries,
-so the engine's own blocking links hit the cache. The list is shared: `gen/shader-warmup.json`
+so the engine's own blocking links hit the cache. The list is shared: `public/gen/shader-warmup.json`
 ships with the repo and is warmed on every start, so a fresh browser profile is fast on its
 first join too. In node mode the page reports programs the file lacks to `POST /__shaders`,
 which merges them in; a browser's own extras are also kept in IndexedDB. Without the
@@ -371,11 +383,11 @@ and sizes the canvas with it, but rasterises glyphs once. On a scaled display (1
 "glitchy text" look, worst on name tags and small labels.
 
 **Changed:** the launcher's Render resolution now sets `renderScale` directly (100% = 1, every
-physical pixel), because full native resolution looked sharper in use. The one-pixel-per-CSS-pixel
+physical pixel), handed to the engine through `window.__webbloxRenderScale` instead of the URL, because full native resolution looked sharper in use. The one-pixel-per-CSS-pixel
 pin described below is what 50% gives on a 2× display, and what the Performance preset uses.
 If doubled text comes back on a scaled display, lower the resolution.
 
-Originally, [index.html](index.html) fixed this by pinning the effective ratio to **one device pixel per
+Originally, [index.html](public/index.html) fixed this by pinning the effective ratio to **one device pixel per
 CSS pixel** using the engine's own `renderScale` parameter:
 
 ```js
@@ -397,7 +409,7 @@ wasm then requests are silently discarded. Those defaults are expensive for a fu
 game: **MSAA on** (a multisampled backbuffer resolved every frame) and **alpha on** (the
 compositor blends an opaque full-screen canvas with the page every frame).
 
-[perf.js](perf.js) patches `getContext` for `#canvas` before the engine runs and creates the
+[perf.js](public/js/perf.js) patches `getContext` for `#canvas` before the engine runs and creates the
 surface the engine actually wants:
 
 | Attribute | Default | Now |
@@ -534,6 +546,22 @@ served the flags it had cached before the flip. `WebFlags.json` sets the flag ba
 If every join hangs again with no code change, diff the live flags against an older copy and
 test the changed ones with `?flag=Name=Value`; one bad flip is the most likely cause.
 
+### Blurry studs and plastic (`FIntTM2NotSupportedUserMask`)
+
+The built-in surface textures (`studs.dds`, `plastic/diffuse.dds`, `plastic/normal.dds`) were
+drawn at 1/16 resolution: 8x128 instead of 128x2048, so studs showed as soft blobs. The texture
+manager (TM2) streams these local files like downloaded ones: it uploads the mip tail first (the
+largest level that fits in 128 px) and should stream the top levels in when they are needed. For
+this class of texture it never does, in this build, whatever the quality settings. The texture's
+user bit 9 marks it; adding that bit to `FIntTM2NotSupportedUserMask` (Roblox's live value
+1048726 plus `0x200` = 1049238) makes TM2 load those textures whole, the way it did before
+streaming. Downloaded game textures keep streaming. If Roblox changes the live mask, update the
+value in `tools/patch-engine.js` to their new value with bit 9 set.
+
+Found by hooking `texStorage2D` (the allocated size), a JS stack trace into the wasm, and a
+flag table rebuilt from the wasm data section: every integer flag is a `{value, name, length}`
+record, so its live value can be read from `Module.HEAPU8` and checked against overrides.
+
 ### Open rendering issues
 
 Tracked in [TODO.md](TODO.md): some VFX render with the wrong colour, and name-tag badges that
@@ -560,7 +588,7 @@ Environment variables:
 | `PROXY_CACHE_ALL=1` | Diagnostics only: treat every proxied origin as cacheable, so coalescing can be measured against a local upstream. |
 | `PREFETCH=0` | Turn off asset prefetching (the server downloading every asset a batch lookup lists before the engine asks). |
 | `PROXY_BROWSER_CACHE=0` | Diagnostics only: mark proxied assets `no-store`, so a repeated join measures a first visit rather than a reload. |
-| `ASSET_LOG=1` | Log every asset id Roblox refuses inside a `200` batch response, once per id and error code. `GET /__assets` returns the list. Ids only. |
+| `ASSET_LOG=1` | Log every asset id Roblox refuses inside a `200` batch response, once per id and error code. `GET /__assets` returns the refusals and every asset the engine requested (type, id, content representation). Ids only. |
 
 ### Launcher settings
 
@@ -571,7 +599,7 @@ contains:
 | Setting | Applied as |
 |---|---|
 | Frame rate cap | the `perf.js` cap (Play reloads once when it changed) |
-| Render resolution | `renderScale` = resolution / 100 (100% renders every physical pixel), set before the engine starts |
+| Render resolution | `renderScale` = resolution / 100 (100% renders every physical pixel), passed to the engine without touching the URL |
 | Graphics quality (Auto, 1–21) | `DFIntDebugFRMQualityLevelOverride` |
 | Mesh detail | `DFIntCSGLevelOfDetailSwitchingDistance` and its `L12`/`L23`/`L34` levels |
 | Anti-aliasing | `FIntDebugForceMSAASamples` |
@@ -630,7 +658,7 @@ closes the tab.
   appearance URLs are filtered out — and routing headers are redacted.
 - **Wisp mode moves the trust boundary.** The session lives in this browser's `localStorage`
   and every Roblox request — cookie attached — transits whichever public relay
-  `cobalt/public/wisps.js` picks. A wisp relay terminates TLS upstream, so that host sees the
+  `public/cobalt/wisps.js` picks. A wisp relay terminates TLS upstream, so that host sees the
   requests and the cookie in the clear. Node mode keeps the cookie in this machine's memory
   and sends it from your own IP. Choose deliberately; the relays are community-run.
 - Nothing is uploaded anywhere. All traffic goes to Roblox endpoints with your session, so
@@ -642,7 +670,7 @@ closes the tab.
 ## Changing the engine build
 
 1. Download the new bundle and put it under
-   `setup.rbxcdn.com/webclient/version-<hash>-RobloxWebClient/`.
+   `public/setup.rbxcdn.com/webclient/version-<hash>-RobloxWebClient/`.
 2. Update `BUILD_ID` and `ENGINE_VERSION` in `server/config.js`.
 3. Re-apply the two client patches the bundle needs:
    - `WasmPlayer.js`: the `whipUrl` passed to the transport,
@@ -656,7 +684,7 @@ closes the tab.
    node tools/patch-engine.js
    ```
 
-   It repairs text-mangled sky textures, rebuilds the login logo from `extracted/new logo.png`,
+   It repairs text-mangled sky textures, rebuilds the login logo from `art/new logo.png`,
    redraws the home-header wordmark sprites, patches the Lua header (logo rect and aspect, with
    the script hashes recomputed) in `UniversalApp.rbxm` and `InExperience.rbxm`, sets the
    `WebFlags.json` overrides, and patches the loader in `WasmPlayer.js` (wording, exits back

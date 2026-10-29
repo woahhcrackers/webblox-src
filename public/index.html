@@ -3,9 +3,9 @@
 <head>
   <script>
     // This repo ships two transports and exactly one may own the network:
-    //   node  — server.js serves the bundle and proxies Roblox from this machine
+    //   node  — the Node server serves the bundle and proxies Roblox from this machine
     //   wisp  — no server at all; Cobalt's wisp client tunnels everything from the page
-    // Node is the default whenever server.js is serving this page. Wisp is opt-in per URL,
+    // Node is the default whenever the Node server is serving this page. Wisp is opt-in per URL,
     // because it moves the session out of this machine and onto a public relay — that should
     // never be a default that a stale saved preference can silently put you into.
     (function () {
@@ -15,7 +15,7 @@
       if (q === 'wisp') mode = 'wisp';
       else if (q === 'node') {
         if (server) mode = 'node';
-        else console.warn('[local] ?mode=node needs server.js; serving from a static host, so wisp it is');
+        else console.warn('[local] ?mode=node needs the Node server; serving from a static host, so wisp it is');
       }
       window.WEBLOX_MODE = mode;
       document.documentElement.setAttribute('data-mode', mode);
@@ -546,9 +546,9 @@
   </div>
 
   <!-- Must run before WasmPlayer.js: the game's WebGL context is created there and its
-       attributes cannot be changed afterwards. See perf.js for the switches. -->
-  <script src="/perf.js"></script>
-  <script src="/shaders.js"></script>
+       attributes cannot be changed afterwards. See js/perf.js for the switches. -->
+  <script src="/js/perf.js"></script>
+  <script src="/js/shaders.js"></script>
 
   <script>
     const SETTINGS_KEY = 'webblox.settings';
@@ -608,15 +608,16 @@
     const applyRenderScale = () => {
       try {
         const url = new URL(location.href);
-        const current = url.searchParams.get('renderScale');
         let auto = null;
-        try { auto = localStorage.getItem(RENDER_SCALE_KEY); } catch (e) {}
-        if (current !== null && current !== auto) return;
-        const scale = String(+(loadSettings().resolution / 100).toFixed(4));
-        try { localStorage.setItem(RENDER_SCALE_KEY, scale); } catch (e) {}
-        if (current === scale) return;
-        url.searchParams.set('renderScale', scale);
-        history.replaceState(null, '', url);
+        try {
+          auto = localStorage.getItem(RENDER_SCALE_KEY);
+          localStorage.removeItem(RENDER_SCALE_KEY);
+        } catch (e) {}
+        if (auto !== null && url.searchParams.get('renderScale') === auto) {
+          url.searchParams.delete('renderScale');
+          history.replaceState(null, '', url);
+        }
+        window.__webbloxRenderScale = String(+(loadSettings().resolution / 100).toFixed(4));
       } catch (err) {
         console.warn('[local] renderScale adjustment failed:', err);
       }
@@ -821,7 +822,7 @@
               : body.error === 'malformed' ? 'That isn’t a .ROBLOSECURITY value. Copy only the cookie’s value.'
               : 'Couldn’t reach Roblox to check the cookie. Check your connection and try again.');
           } catch (e) {
-            fail('Couldn’t reach the WebBlox server. Make sure node server.js is running.');
+            fail('Couldn’t reach the WebBlox server. Make sure the server is running (npm start).');
           } finally {
             submit.disabled = false;
             submit.textContent = 'Sign in and play';
@@ -868,7 +869,7 @@
       }
 
       // A static host gets COOP/COEP from the worker, and the first load predates it.
-      // server.js sends those headers itself, so node mode never needs the reload.
+      // The Node server sends those headers itself, so node mode never needs the reload.
       if (mode === 'wisp' && !crossOriginIsolated && !sessionStorage.getItem('coi-reloaded')) {
         sessionStorage.setItem('coi-reloaded', '1');
         location.reload();
@@ -877,11 +878,11 @@
 
       if (mode === 'wisp') {
         try {
-          await loadScript('/cobalt/public/wisps.js');
-          await loadScript('/cobalt/public/cobalt.js');
+          await loadScript('/cobalt/wisps.js');
+          await loadScript('/cobalt/cobalt.js');
           if (window.CobaltIframe) window.CobaltIframe.wispUrl = (window.COBALT_WISP_URLS || [])[0];
-          await loadScript('/upstream.js');
-          await loadScript('/relay.js');
+          await loadScript('/js/upstream.js');
+          await loadScript('/js/relay.js');
         } catch (err) {
           console.error('[local] wisp transport failed to load:', err);
           return;

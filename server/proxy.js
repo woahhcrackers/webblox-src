@@ -11,6 +11,7 @@ const PROXY_PREFIX = '/__proxy__/';
 // those silently, so a missing image otherwise leaves no trace. Ids only, never tokens.
 const ASSET_LOG = process.env.ASSET_LOG === '1';
 const refusedAssets = new Map();
+const requestedAssets = [];
 function auditBatch(requestBody, responseBody) {
   let request, response;
   try {
@@ -20,6 +21,12 @@ function auditBatch(requestBody, responseBody) {
   if (!Array.isArray(request) || !Array.isArray(response)) return;
   const byRequestId = new Map(request.map(item => [String(item.requestId), item]));
   for (const item of response) {
+    if (item && !item.errors && requestedAssets.length < 20000) {
+      const asked = byRequestId.get(String(item.requestId)) || {};
+      const { requestId, ...fields } = asked;
+      const location = item.locations?.[0] || {};
+      requestedAssets.push({ ...fields, assetTypeId: item.assetTypeId, assetFormat: location.assetFormat, metadata: location.assetMetadatas || item.assetMetadatas, contentRepresentation: item.contentRepresentationSpecifier });
+    }
     if (!item || !Array.isArray(item.errors) || !item.errors.length) continue;
     const asked = byRequestId.get(String(item.requestId)) || {};
     const id = asked.assetId ?? asked.assetVersionId ?? asked.contentRepresentation ?? '?';
@@ -187,5 +194,6 @@ module.exports = {
   PROXY_PREFIX,
   handleProxy,
   ASSET_LOG,
+  requestedAssets,
   refusedAssets,
 };

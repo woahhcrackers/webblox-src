@@ -2,7 +2,7 @@
 'use strict';
 // Measures the costs this harness actually controls: how fast the 162 MB bundle is served,
 // how long the proxy blocks the event loop while compressing, and whether repeated asset
-// requests are collapsed. Frame time is measured in the browser (see perf.js), not here.
+// requests are collapsed. Frame time is measured in the browser (see public/js/perf.js), not here.
 //
 //   node tools/bench.js                     # against an already-running server
 //   node tools/bench.js --spawn             # boots its own server and shuts it down
@@ -18,7 +18,7 @@ const { spawn } = require('child_process');
 const BASE = path.join(__dirname, '..');
 const BUILD_ID = '038e4bd621bee962e64ed84fac16608407267adc';
 const ENGINE_VERSION = 'version-f4a4dba57f874ad0';
-const ENGINE_DIR = path.join(BASE, 'setup.rbxcdn.com', 'webclient', `${ENGINE_VERSION}-RobloxWebClient`);
+const ENGINE_DIR = path.join(BASE, 'public', 'setup.rbxcdn.com', 'webclient', `${ENGINE_VERSION}-RobloxWebClient`);
 const WASM_URL = `/${BUILD_ID}/assets/webclient/WebClient.wasm`;
 
 const args = process.argv.slice(2);
@@ -30,7 +30,7 @@ const has = name => args.includes(`--${name}`);
 const PORT = Number(flag('port', 3000));
 const LABEL = flag('label', 'baseline');
 const SPAWN = has('spawn');
-const SERVER = flag('server', 'server.js');
+const SERVER = flag('server', 'server');
 const ENV = {};
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--env' && args[i + 1]) {
