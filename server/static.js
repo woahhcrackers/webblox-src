@@ -373,6 +373,7 @@ function sendFile(req, res, filePath) {
       headers.Vary = 'Accept-Encoding';
       headers['Accept-Ranges'] = 'none';
       headers['Content-Length'] = body.length;
+      headers['X-Decoded-Length'] = stat.size;
       assetStats.served++;
       assetStats.bytes += body.length;
       assetStats.gzipHits++;

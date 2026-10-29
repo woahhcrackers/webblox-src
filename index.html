@@ -149,14 +149,60 @@
     #loading-overlay.tab-lock-contended { background: rgba(24, 25, 28, 0.9); }
     #loading-overlay ::selection { background: #335fff; color: #fff; }
 
-    .loading-background, .loading-dark-gradient, #loading-icon-shell { display: none; }
+    .loading-background {
+      position: absolute; inset: -12%; z-index: -2; overflow: hidden;
+      opacity: 0; transition: opacity 900ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .loading-background img {
+      width: 100%; height: 100%; object-fit: cover;
+      filter: blur(56px) saturate(1.6) brightness(1.1);
+    }
+    .loading-background.loading-image-ready { opacity: 0.8; }
+    .loading-dark-gradient {
+      position: absolute; inset: 0; z-index: -1; pointer-events: none;
+      background: radial-gradient(ellipse 58% 62% at 50% 50%, rgba(24, 25, 28, 0.94) 0%, rgba(24, 25, 28, 0.7) 68%, rgba(24, 25, 28, 0.42) 100%);
+      opacity: 0; transition: opacity 900ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .loading-background.loading-image-ready + .loading-dark-gradient { opacity: 1; }
+    #loading-overlay { isolation: isolate; overflow: hidden; }
 
+    .loading-emblem {
+      position: relative; width: 104px; height: 104px; margin: 0 auto 28px;
+      display: grid; place-items: center;
+    }
     .loading-mark {
-      width: 72px; height: 72px; margin-bottom: 32px; color: var(--loader-text);
+      width: 72px; height: 72px; color: var(--loader-text);
       animation: loading-turn 3s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+      transition: opacity 240ms ease-out, transform 240ms ease-out;
     }
     .loading-mark svg { display: block; width: 100%; height: 100%; }
     .loading-failed .loading-mark { animation: none; color: var(--loader-muted); }
+    #loading-icon-shell {
+      position: absolute; inset: 0; overflow: hidden; border-radius: 14px;
+      background: var(--loader-surface);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08) inset, 0 14px 36px -8px rgba(0, 0, 0, 0.6);
+      opacity: 0; transform: scale(0.92);
+      transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1), transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #loading-icon-shell img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    #loading-icon-shell.loading-image-ready { opacity: 1; transform: none; }
+    .loading-emblem:has(#loading-icon-shell.loading-image-ready) .loading-mark { opacity: 0; transform: scale(0.8); }
+
+    .loading-progress {
+      position: relative; width: 200px; height: 4px; margin: 24px auto 0;
+      border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.12);
+    }
+    .loading-progress span {
+      position: absolute; inset: 0 auto 0 0; width: 34%; border-radius: inherit;
+      background: var(--loader-text);
+      animation: loading-sweep 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+    }
+    .loading-progress.is-determinate span { animation: none; transition: width 180ms linear; }
+    .loading-failed .loading-progress { display: none; }
+    @keyframes loading-sweep {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(300%); }
+    }
     @keyframes loading-turn {
       0%, 15% { transform: rotate(0deg); }
       35%, 50% { transform: rotate(90deg); }
@@ -173,7 +219,7 @@
     .loading-creator-line:has(#loading-experience-creator[hidden]) { display: none; }
 
     #status {
-      margin-top: 20px; min-height: 1.5em;
+      margin-top: 12px; min-height: 1.5em; font-variant-numeric: tabular-nums;
       font-size: 16px; line-height: 1.5; color: var(--loader-muted);
     }
     .loading-failed #status { display: none; }
@@ -196,15 +242,6 @@
       transition: background-color 150ms ease-out;
     }
     #loading-error-leave:hover { background: #dcdde0; }
-
-    #loading-cancel {
-      position: absolute; top: 16px; right: 16px;
-      width: 36px; height: 36px; border: none; border-radius: 50%; cursor: pointer;
-      background: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/cancelButton.png') center / 20px no-repeat,
-                  var(--loader-surface);
-      transition: background-color 150ms ease-out;
-    }
-    #loading-cancel:hover { background-color: var(--loader-line); }
 
     #loading-overlay :focus-visible { outline: 2px solid #335fff; outline-offset: 3px; }
 
@@ -313,6 +350,8 @@
 
     @media (prefers-reduced-motion: reduce) {
       .loading-mark { animation: none; }
+      .loading-progress span { animation: none; transform: none; width: 100%; opacity: 0.35; }
+      .loading-progress.is-determinate span { opacity: 1; }
       #loading-overlay, #launcher { transition: none; }
     }
 
@@ -348,13 +387,14 @@
       </div>
       <div class="loading-dark-gradient" aria-hidden="true"></div>
 
-      <div class="loading-mark" aria-hidden="true">
-        <svg viewBox="157 157 710 710" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" fill-rule="evenodd" d="M307.201 157.281L157.281 716.799L716.799 866.719L866.719 307.201L307.201 157.281ZM569.242 611.157L412.893 569.242L454.807 412.893L611.219 454.807L569.242 611.157Z"/></svg>
-      </div>
-
       <section class="loading-info-card" aria-labelledby="loading-experience-title">
-        <div id="loading-icon-shell" aria-hidden="true">
-          <img id="loading-experience-icon" alt="" crossorigin="anonymous" />
+        <div class="loading-emblem" aria-hidden="true">
+          <div class="loading-mark">
+            <svg viewBox="157 157 710 710" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" fill-rule="evenodd" d="M307.201 157.281L157.281 716.799L716.799 866.719L866.719 307.201L307.201 157.281ZM569.242 611.157L412.893 569.242L454.807 412.893L611.219 454.807L569.242 611.157Z"/></svg>
+          </div>
+          <div id="loading-icon-shell">
+            <img id="loading-experience-icon" alt="" crossorigin="anonymous" />
+          </div>
         </div>
         <h1 id="loading-experience-title">Joining experience</h1>
         <div class="loading-creator-line">
@@ -378,9 +418,37 @@
         </div>
       </section>
 
+      <div class="loading-progress" aria-hidden="true"><span id="loading-progress-fill"></span></div>
       <div id="status" role="status" aria-live="polite">Preparing WebBlox…</div>
-      <button id="loading-cancel" type="button" aria-label="Cancel loading" title="Cancel"></button>
     </div>
+    <script>
+      (() => {
+        const status = document.getElementById('status');
+        const bar = document.querySelector('.loading-progress');
+        const fill = document.getElementById('loading-progress-fill');
+        const sync = () => {
+          const value = Number(status.getAttribute('aria-valuenow'));
+          const known = status.hasAttribute('aria-valuenow') && Number.isFinite(value);
+          bar.classList.toggle('is-determinate', known);
+          fill.style.width = known ? Math.max(2, Math.min(100, value)) + '%' : '';
+        };
+        new MutationObserver(sync).observe(status, { attributes: true, attributeFilter: ['aria-valuenow'] });
+
+        window.__webbloxImageUrl = url => window.WEBLOX_MODE === 'node' && /^https?:\/\//.test(url)
+          ? location.origin + '/__proxy__/' + url
+          : url;
+
+        window.__webbloxExit = () => {
+          if (window.WEBLOX_MODE === 'node') {
+            try { sessionStorage.setItem('webblox.showLauncher', '1'); } catch (e) {}
+            location.reload();
+            return;
+          }
+          window.close();
+          location.replace('about:blank');
+        };
+      })();
+    </script>
   </div>
 
   <section id="launcher" aria-labelledby="launcher-title" hidden>
@@ -577,7 +645,13 @@
       } catch (e) {}
       let skip = false;
       try { skip = localStorage.getItem(SKIP_KEY) === '1'; } catch (e) {}
-      const forced = new URLSearchParams(location.search).has('launcher');
+      let forced = new URLSearchParams(location.search).has('launcher');
+      try {
+        if (sessionStorage.getItem('webblox.showLauncher') === '1') {
+          sessionStorage.removeItem('webblox.showLauncher');
+          forced = true;
+        }
+      } catch (e) {}
       if (!skip || forced) $('launcher').hidden = false;
       let session = { signedIn: false };
       try {

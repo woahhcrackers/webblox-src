@@ -395,10 +395,15 @@ const WORDING = [
   ['"Roblox is already running in another tab.', '"WebBlox is already running in another tab.', 1],
   ['"Preparing Roblox\\u2026"', '"Preparing WebBlox\\u2026"', 1],
   ['"Failed to load Roblox. Please reload the page."', '"Failed to load WebBlox. Please reload the page."', 1],
+  ['window.close(),window.location.replace("about:blank")', 'window.__webbloxExit()', 4],
+  ['textContent="Close tab"', 'textContent="Leave"', 2],
+  ['n=t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0', 'n=Number(t.headers.get("X-Decoded-Length"))||(t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0)', 1],
+  ['${r(t)} / ${r(n)} MB (${Math.round(t/n*100)}%)', '${Math.round(t/n*100)}%', 1],
+  ['t.src=r)}async reportPresentationFailure', 't.src=window.__webbloxImageUrl?window.__webbloxImageUrl(r):r)}async reportPresentationFailure', 1],
 ];
 
 function patchWording() {
-  const name = 'Loader wording in WasmPlayer.js';
+  const name = 'Loader patches in WasmPlayer.js';
   const file = path.join(BUNDLE, 'WasmPlayer.js');
   if (!fs.existsSync(file)) return report(name, 'FAILED', 'WasmPlayer.js not found');
   let text = fs.readFileSync(file, 'utf8');

@@ -591,6 +591,17 @@ Ports: `3000` (HTTP + relay WebSocket), `4308` (WHIP bridge, loopback only).
 
 ---
 
+### Loader
+
+While a game loads, the loader shows its icon in place of the spinning mark and its thumbnail,
+blurred, behind a dark centre that keeps the text readable. WasmPlayer fetches both; the
+artwork is loaded through `/__proxy__/` because the page's cross-origin isolation blocks the
+CDN images otherwise. The bar under the title fills with the engine download and sweeps for
+the steps that report no percentage. The server sends `X-Decoded-Length` with the compressed
+wasm so WasmPlayer can compute that percentage. Leave (on the error panel or in game) reloads
+into the launcher, even when "Don't show this again" is ticked; on a static host it still
+closes the tab.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
@@ -648,7 +659,8 @@ Ports: `3000` (HTTP + relay WebSocket), `4308` (WHIP bridge, loopback only).
    It repairs text-mangled sky textures, rebuilds the login logo from `extracted/new logo.png`,
    redraws the home-header wordmark sprites, patches the Lua header (logo rect and aspect, with
    the script hashes recomputed) in `UniversalApp.rbxm` and `InExperience.rbxm`, sets the
-   `WebFlags.json` overrides, and renames the loader wording in `WasmPlayer.js`. Each patch
+   `WebFlags.json` overrides, and patches the loader in `WasmPlayer.js` (wording, exits back
+   to the launcher, download percentage, artwork through the proxy). Each patch
    reports `applied`, `already applied` or `FAILED`; `--check` reports without writing, and
    `--bundle <dir>` / `--logo <png>` override the defaults. The sprite rects and the Lua
    bytecode patterns were measured on `version-f4a4dba57f874ad0`, so on a new engine those
