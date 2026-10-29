@@ -1,7 +1,6 @@
 const fs = require('fs');
 const path = require('path');
 const { BASE } = require('./config');
-const { readBody, sendJson } = require('./shared');
 const { clearProxyCache } = require('./proxy-cache');
 
 // In-memory cookie jar so the auth cookie set by roblox.com survives across proxied requests.
@@ -90,67 +89,7 @@ function cookieHeader() {
   return [...cookieJar].map(([k, v]) => `${k}=${v}`).join('; ');
 }
 
-// The launcher screen signs in here instead of asking for a hand-made .roblosecurity file.
-// A cookie is only saved once Roblox confirms whose it is, and it is never logged.
-async function whoIs(cookie) {
-  try {
-    const resp = await fetch('https://users.roblox.com/v1/users/authenticated', {
-      headers: {
-        Cookie: `.ROBLOSECURITY=${cookie}`,
-        Origin: 'https://www.roblox.com',
-        Referer: 'https://www.roblox.com/',
-      },
-    });
-    if (resp.status === 401 || resp.status === 403) return { ok: false, reason: 'invalid' };
-    if (!resp.ok) return { ok: false, reason: 'unreachable' };
-    const user = await resp.json();
-    return { ok: true, name: user.name, displayName: user.displayName || user.name };
-  } catch {
-    return { ok: false, reason: 'unreachable' };
-  }
-}
-
-async function handleSessionGet(req, res) {
-  const cookie = cookieJar.get('.ROBLOSECURITY');
-  if (!cookie) return sendJson(res, 200, { signedIn: false });
-  const who = await whoIs(cookie);
-  if (who.ok) return sendJson(res, 200, { signedIn: true, name: who.name, displayName: who.displayName });
-  if (who.reason === 'invalid') return sendJson(res, 200, { signedIn: false, expired: true });
-  return sendJson(res, 200, { signedIn: true, name: null, displayName: null, unverified: true });
-}
-
-async function handleSessionDelete(req, res) {
-  cookieJar.clear();
-  forgetSession();
-  clearProxyCache();
-  sendJson(res, 200, { signedIn: false });
-}
-
-async function handleSessionPost(req, res) {
-  const body = await readBody(req);
-  if (body.length > 16 * 1024) return sendJson(res, 413, { error: 'too-long' });
-  let cookie = '';
-  try { cookie = String(JSON.parse(body.toString('utf8')).cookie || ''); } catch {}
-  cookie = cookie.trim().replace(/^\.ROBLOSECURITY=/i, '').replace(/^["']|["']$/g, '').trim();
-  if (!cookie || cookie.length > 8192 || !/^[\x21-\x7e]+$/.test(cookie) || /[;,]/.test(cookie)) {
-    return sendJson(res, 400, { error: 'malformed' });
-  }
-  const who = await whoIs(cookie);
-  if (!who.ok) return sendJson(res, who.reason === 'invalid' ? 401 : 502, { error: who.reason });
-  fs.writeFileSync(SESSION_FILE, `.ROBLOSECURITY=${cookie}\n`, { mode: 0o600 });
-  try { fs.chmodSync(SESSION_FILE, 0o600); } catch {}
-  loadSession();
-  cookieJar.clear();
-  cookieJar.set('.ROBLOSECURITY', cookie);
-  clearProxyCache();
-  console.log(`[session] signed in as ${who.name} from the launcher`);
-  sendJson(res, 200, { signedIn: true, name: who.name, displayName: who.displayName });
-}
-
 module.exports = {
   storeCookies,
   cookieHeader,
-  handleSessionGet,
-  handleSessionPost,
-  handleSessionDelete,
 };

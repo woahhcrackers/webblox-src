@@ -115,8 +115,8 @@ still open.
   picture **zooming in and out every few seconds** while sitting soft. The persisted ratio made
   every later load soft too, so nothing about the ratio is stored any more and stale values
   are cleared on load.
-- **Quality presets done** in the launcher's Settings (frame cap, resolution, FRM quality level,
-  mesh LOD, MSAA, grass). The shadow and post-processing flags older tools used
+- **Quality presets done** in the in-game Settings page (frame cap, resolution, Roblox's
+  graphics quality, mesh LOD, MSAA, grass). The shadow and post-processing flags older tools used
   (`FIntRenderShadowIntensity`, `FFlagDisablePostFx`) are not in this engine build.
 - **Still open:** if adaptation ever comes back on —
   per-scene profiles so the lobby and a mid-duel firefight do not share one ratio target.
@@ -175,15 +175,14 @@ version) and lists what is still missing. Required to survive an engine update.
 ## Open — Roblox sign-in
 
 ### 18. Replace the manual cookie with a real sign-in flow
-**Status:** working. The launcher's **Use Roblox sign-in** starts the engine signed out, and
-the engine's own sign-in page works through the proxy: Quick Sign In was confirmed end to end.
+**Status:** working. With no saved session the engine starts signed out, and its own sign-in
+page works through the proxy: Quick Sign In was confirmed end to end.
 `auth.roblox.com/v2/login` sets `.ROBLOSECURITY` on a proxied response, `storeCookies` hands it
 to `persistSession`, which writes `.roblosecurity` (0600), so it survives restarts; rotated
 values Roblox issues later are saved the same way. Deleting the file signs the server out.
 Password sign-in is untested (it may need a captcha the web build cannot show).
 
-What is left of the original plan below: a sign-out button in the launcher, and the expiry
-path end to end (the launcher already reports an expired saved session).
+What is left of the original plan below: a sign-out control, and the expiry path end to end.
 
 Roblox does not publish an OAuth flow that hands a client session cookie to third-party apps,
 so the workable design is to let the user sign in through a real browser and capture the

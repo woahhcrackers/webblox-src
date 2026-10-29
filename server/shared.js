@@ -23,11 +23,6 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
-function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
-  res.end(JSON.stringify(body));
-}
-
 const SKIP_RESPONSE_HEADERS = new Set([
   'content-encoding', 'content-length', 'transfer-encoding', 'connection',
   'keep-alive', 'set-cookie', 'access-control-allow-origin',
@@ -42,6 +37,5 @@ module.exports = {
   ALLOWED_HOSTS,
   isTrustedRequest,
   readBody,
-  sendJson,
   SKIP_RESPONSE_HEADERS,
 };

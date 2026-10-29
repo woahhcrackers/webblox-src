@@ -1,13 +1,13 @@
 const http = require('http');
 const path = require('path');
 const { PORT, BUILD_ID, ENGINE_VERSION, ENGINE_DIR } = require('./config');
-const { ISOLATION_HEADERS, isTrustedRequest, sendJson } = require('./shared');
+const { ISOLATION_HEADERS, isTrustedRequest } = require('./shared');
 const { sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, assetStats, fileCacheMB } = require('./static');
 const { proxyStats, inflight, residentMB } = require('./proxy-cache');
 const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } = require('./proxy');
-const { handleSessionGet, handleSessionPost, handleSessionDelete } = require('./session');
 const { handleShaderPost } = require('./shader-list');
 const { attachRelay, startWhipBridge } = require('./relay');
+const { isEngineSettingsUrl, handleEngineSettings, handlePageSettings } = require('./settings');
 
 const server = http.createServer((req, res) => {
   if (!isTrustedRequest(req)) {
@@ -25,6 +25,10 @@ const server = http.createServer((req, res) => {
   // Proxy route: /__proxy__/https://...
   if (req.url.startsWith(PROXY_PREFIX)) {
     const targetUrl = req.url.slice(PROXY_PREFIX.length);
+    if (isEngineSettingsUrl(targetUrl)) {
+      handleEngineSettings(res, targetUrl);
+      return;
+    }
     // handleProxy awaits now, so a rejection must not become an unhandled one and take the
     // process down mid-join.
     handleProxy(req, res, targetUrl).catch(err => {
@@ -75,12 +79,11 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const sessionHandlers = { GET: handleSessionGet, POST: handleSessionPost, DELETE: handleSessionDelete };
-  if (urlPath === '/__session' && sessionHandlers[req.method]) {
-    sessionHandlers[req.method](req, res).catch(err => {
-      console.error('[session] failed:', err.message);
-      if (!res.headersSent) sendJson(res, 500, { error: 'server' });
-      else res.end();
+  if (urlPath === '/__settings' && (req.method === 'GET' || req.method === 'POST')) {
+    handlePageSettings(req, res, url).catch(err => {
+      console.error('[settings] failed:', err.message);
+      if (!res.headersSent) res.writeHead(500, ISOLATION_HEADERS);
+      res.end();
     });
     return;
   }

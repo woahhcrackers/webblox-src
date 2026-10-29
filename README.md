@@ -89,14 +89,11 @@ npm install
 npm start
 ```
 
-The page opens on a launcher. With no session, **Use Roblox sign-in** starts the engine on
+The page goes straight to the loader and the engine. With no session, the engine opens on
 Roblox's own sign-in page; **Quick Sign In** (approve a code on a phone or browser that is
 already signed in) works. When roblox.com issues the session, the server saves it to
 `.roblosecurity` in the project root (not committed, owner-only permissions, never share it).
-Pasting a `.ROBLOSECURITY` value into the launcher also works; the server checks it with Roblox
-before saving it. Next time the launcher shows who is signed in, with Play and Switch account;
-tick "Don't show this again" to go straight to the game while the session is valid, and add
-`?launcher=1` to bring it back. Deleting `.roblosecurity` signs out.
+You can also write a `.ROBLOSECURITY` value into that file yourself. Deleting it signs out.
 
 Open:
 
@@ -128,7 +125,7 @@ replaced.
 ```
 WebBlox 2.0/
 ├── public/                  everything the browser loads; the site root (also the static-host root)
-│   ├── index.html           launcher, loader, canvas, text-input bridge, client config, transport selection
+│   ├── index.html           loader, canvas, text-input bridge, client config, graphics settings, transport selection
 │   ├── sw.js                service worker for both modes (must sit at the root for its scope)
 │   ├── js/
 │   │   ├── perf.js          fast WebGL2 context, frame cap, frame-time sampling, ?hud=1, perfReport()
@@ -149,10 +146,12 @@ WebBlox 2.0/
 │   ├── join.js              gamejoin: web UA first, native UA fallback, gameFqdn patch, join tokens
 │   ├── relay.js             /local-relay WebSocket-to-UDP relay and the WHIP bridge launcher
 │   ├── whip.js              WebRTC/WHIP bridge on 4308; started by the server, also usable standalone
-│   ├── session.js           .roblosecurity, the cookie jar, /__session (launcher sign-in and sign-out)
+│   ├── session.js           .roblosecurity and the cookie jar
+│   ├── settings.js          relays the Esc menu's graphics settings between the engine and the page
 │   ├── shader-list.js       POST /__shaders, merging reported programs into public/gen/shader-warmup.json
 │   └── shared.js            isolation headers, trusted-host check, small HTTP helpers
 ├── tools/                   patch-engine.js, prep.js, bench.js, make-logo.js and helpers
+│   └── lua/                 Luau sources the patch tool compiles into the engine's CoreScripts
 ├── art/                     source images: logos used by the patch tool, the loader GIF
 ├── bench/                   benchmark results written by tools/bench.js
 ├── README.md, TODO.md
@@ -382,7 +381,7 @@ and sizes the canvas with it, but rasterises glyphs once. On a scaled display (1
 200 %) every label is therefore painted twice with its outline about a pixel off — the
 "glitchy text" look, worst on name tags and small labels.
 
-**Changed:** the launcher's Render resolution now sets `renderScale` directly (100% = 1, every
+**Changed:** the Render Resolution setting now sets `renderScale` directly (100% = 1, every
 physical pixel), handed to the engine through `window.__webbloxRenderScale` instead of the URL, because full native resolution looked sharper in use. The one-pixel-per-CSS-pixel
 pin described below is what 50% gives on a 2× display, and what the Performance preset uses.
 If doubled text comes back on a scaled display, lower the resolution.
@@ -590,24 +589,50 @@ Environment variables:
 | `PROXY_BROWSER_CACHE=0` | Diagnostics only: mark proxied assets `no-store`, so a repeated join measures a first visit rather than a reload. |
 | `ASSET_LOG=1` | Log every asset id Roblox refuses inside a `200` batch response, once per id and error code. `GET /__assets` returns the refusals and every asset the engine requested (type, id, content representation). Ids only. |
 
-### Launcher settings
+### Graphics settings
 
-The launcher's **Settings** sets graphics options per browser, with Performance, Balanced and
-Quality presets. They follow what Fishstrap exposes, limited to flags this engine build
-contains:
+The in-game menu (Esc → Settings) has WebBlox's graphics rows next to Roblox's own Graphics
+Mode and Graphics Quality. **Graphics Preset** sets everything at once:
 
-| Setting | Applied as |
-|---|---|
-| Frame rate cap | the `perf.js` cap (Play reloads once when it changed) |
-| Render resolution | `renderScale` = resolution / 100 (100% renders every physical pixel), passed to the engine without touching the URL |
-| Graphics quality (Auto, 1–21) | `DFIntDebugFRMQualityLevelOverride` |
-| Mesh detail | `DFIntCSGLevelOfDetailSwitchingDistance` and its `L12`/`L23`/`L34` levels |
-| Anti-aliasing | `FIntDebugForceMSAASamples` |
-| Grass | `FIntFRMMinGrassDistance` / `FIntFRMMaxGrassDistance` = 0 |
+| Preset | Graphics quality | Resolution | Frame cap | Mesh detail | Anti-aliasing | Grass |
+|---|---|---|---|---|---|---|
+| Performance | Manual, level 1 | 50% | 60 | Lowest | Off | Off |
+| Balanced | Automatic | 100% | 60 | Default | Default | On |
+| Quality | Manual, level 10 | 100% | 60 | High | 4x | On |
 
-The flags are merged into `WebFlags.json` as the engine fetches it, so nothing on disk changes;
-"Auto"/"Default" leaves a flag unset. Settings live in `localStorage` (`webblox.settings`). A
-`?fps=` or hand-written `?renderScale=` in the URL still wins.
+Changing any row afterwards shows **Custom**. The rows are applied as:
+
+| Setting | Applied as | When |
+|---|---|---|
+| Frame Rate Cap | the `perf.js` cap | immediately |
+| Render Resolution | `renderScale` = resolution / 100 (100% renders every physical pixel) | next join |
+| Mesh Detail | `DFIntCSGLevelOfDetailSwitchingDistance` and its `L12`/`L23`/`L34` levels | next join |
+| Anti-Aliasing | `FIntDebugForceMSAASamples` | next join |
+| Grass | `FIntFRMMinGrassDistance` / `FIntFRMMaxGrassDistance` = 0 | next join |
+
+Roblox's Maximum Framerate row is hidden, because the `perf.js` cap is the one that works here.
+Resolution waits for a join because the engine keeps its UI scale from startup; changing it
+live zooms the menu.
+
+How it works: the patch tool compiles [GraphicsSettings.luau](tools/lua/GraphicsSettings.luau)
+and puts it in place of the `PlayerChoiceTranslationSettingInitializer` ModuleScript in
+`InExperience.rbxm`. The module still builds that translation row, and it wraps
+`Utility.AddNewRow` so it can add its rows once the Settings page has created Graphics Quality.
+It reads and saves settings with `HttpRbxApiService` requests to
+`https://apis.roblox.com/webblox/settings` (`?set=<json>` to save). Those requests never reach
+Roblox: in node mode the server answers them ([server/settings.js](server/settings.js)) and
+mirrors the values to the page through a long poll on `/__settings`; in wisp mode the service
+worker hands them to the page. The page keeps the values in `localStorage`
+(`webblox.settings`), merges the flags into `WebFlags.json` as the engine fetches it, and
+"Default" leaves a flag unset. A `?fps=` or hand-written `?renderScale=` in the URL still wins.
+
+Roblox CoreScript bytecode differs from stock Luau in three ways, all handled in
+[luau-bytecode.js](tools/luau-bytecode.js): an 8-byte prefix, opcodes stored multiplied by 227,
+and a 24-byte trailer the engine requires (without it the script fails with "bytecode
+corrupted"). The engine scripts are version 9, so the compiler runs with call feedback and
+fastpcall turned off and the output is rewritten to the version 9 layout. With `luau-compile`
+on the PATH (`brew install luau`) the patch tool rebuilds
+`tools/lua/GraphicsSettings.bytecode`; without it, the committed build is used.
 
 Query parameters: `placeId`, `renderScale`, `baseUrl`, and the performance switches
 `msaa`, `alpha`, `desync`, `adaptive`, `scale`, `hud` (see "Frame time and adaptive
@@ -626,9 +651,8 @@ blurred, behind a dark centre that keeps the text readable. WasmPlayer fetches b
 artwork is loaded through `/__proxy__/` because the page's cross-origin isolation blocks the
 CDN images otherwise. The bar under the title fills with the engine download and sweeps for
 the steps that report no percentage. The server sends `X-Decoded-Length` with the compressed
-wasm so WasmPlayer can compute that percentage. Leave (on the error panel or in game) reloads
-into the launcher, even when "Don't show this again" is ticked; on a static host it still
-closes the tab.
+wasm so WasmPlayer can compute that percentage. Leave (on the error panel or in game) goes to
+`/`, the Roblox home screen.
 
 ## Troubleshooting
 
@@ -686,9 +710,10 @@ closes the tab.
 
    It repairs text-mangled sky textures, rebuilds the login logo from `art/new logo.png`,
    redraws the home-header wordmark sprites, patches the Lua header (logo rect and aspect, with
-   the script hashes recomputed) in `UniversalApp.rbxm` and `InExperience.rbxm`, sets the
-   `WebFlags.json` overrides, and patches the loader in `WasmPlayer.js` (wording, exits back
-   to the launcher, download percentage, artwork through the proxy). Each patch
+   the script hashes recomputed) in `UniversalApp.rbxm` and `InExperience.rbxm`, compiles the
+   graphics settings module into `InExperience.rbxm`, sets the `WebFlags.json` overrides, and
+   patches the loader in `WasmPlayer.js` (wording, Leave goes home, download percentage,
+   artwork through the proxy). Each patch
    reports `applied`, `already applied` or `FAILED`; `--check` reports without writing, and
    `--bundle <dir>` / `--logo <png>` override the defaults. The sprite rects and the Lua
    bytecode patterns were measured on `version-f4a4dba57f874ad0`, so on a new engine those

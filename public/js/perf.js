@@ -74,13 +74,13 @@
     const saved = JSON.parse(localStorage.getItem('webblox.settings'));
     if (saved && typeof saved.fps === 'number' && saved.fps >= 0) savedFps = saved.fps;
   } catch (e) {}
-  const capFps = num('fps', savedFps);
+  let capFps = num('fps', savedFps);
   window.__webbloxFps = capFps;
   let capActive = false;
   let capInterval = capFps > 0 ? 1000 / capFps : 0;
   let effectiveCapHz = capFps;
 
-  if (capFps > 0) {
+  {
     const nativeRaf = nativeRafGlobal;
     const nativeCancel = window.cancelAnimationFrame.bind(window);
     let seq = 0;
@@ -90,7 +90,7 @@
 
     const tick = ts => {
       scheduled = false;
-      if (ts - lastRun >= capInterval - 0.75) {
+      if (!capActive || ts - lastRun >= capInterval - 0.75) {
         lastRun = ts;
         const run = queue;
         queue = [];
@@ -117,8 +117,20 @@
       queue = queue.filter(item => item.id !== id);
     };
     window.__webbloxCap = { fps: capFps, cancel: nativeCancel };
-    capActive = true;
+    capActive = capFps > 0;
   }
+
+  // The in-game settings page changes the cap while the engine runs.
+  window.__webbloxSetFps = fps => {
+    if (!(fps >= 0)) return;
+    capFps = fps;
+    window.__webbloxFps = fps;
+    window.__webbloxCap.fps = fps;
+    capActive = fps > 0;
+    capInterval = capActive ? 1000 / fps : 0;
+    effectiveCapHz = fps;
+    if (displayKnown) retuneCap(1000 / displayMs);
+  };
 
   // --- 3. sampling -----------------------------------------------------------
   const SAMPLE_LIMIT = 480;          // ~8 s at 60 fps

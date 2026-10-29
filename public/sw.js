@@ -12,6 +12,35 @@ const NODE_MODE = new URL(self.location.href).searchParams.get('mode') === 'node
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
+const SETTINGS_URL = /^https:\/\/apis\.roblox\.com\/webblox\/settings(?:\?|$)/;
+
+if (!NODE_MODE) {
+  self.addEventListener('fetch', event => {
+    if (!SETTINGS_URL.test(event.request.url)) return;
+    event.stopImmediatePropagation();
+    event.respondWith(settingsReply(event.request.url));
+  });
+}
+
+async function settingsReply(url) {
+  const pages = await self.clients.matchAll({ type: 'window' });
+  const replies = await Promise.all(pages.map(page => new Promise(resolve => {
+    const ch = new MessageChannel();
+    const timer = setTimeout(() => resolve(null), 2000);
+    ch.port1.onmessage = e => { clearTimeout(timer); resolve(e.data); };
+    page.postMessage({ type: 'webblox-settings', url }, [ch.port2]);
+  })));
+  const body = replies.find(Boolean);
+  return new Response(body || '{"error":"no page"}', {
+    status: body ? 200 : 503,
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+    },
+  });
+}
+
 // ---------------------------------------------------------------------------
 // node
 // ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@ const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 const { decodePng, encodePng } = require('./png');
 const { blake2b } = require('./blake2b');
+const { encodeForRoblox, COMPILE_FLAGS } = require('./luau-bytecode');
 
 const ROOT = path.join(__dirname, '..');
 const PATCHED_VERSION = 'version-f4a4dba57f874ad0';
@@ -269,8 +270,8 @@ function readChunks(data) {
 }
 
 function chunkBody(chunk) {
-  if (!chunk.body) chunk.body = chunk.compressed ? zlib.zstdDecompressSync(chunk.payload) : chunk.payload;
-  return chunk.body;
+  if (!chunk.decoded) chunk.decoded = chunk.compressed ? zlib.zstdDecompressSync(chunk.payload) : chunk.payload;
+  return chunk.decoded;
 }
 
 function encodeChunk(chunk) {
@@ -278,7 +279,7 @@ function encodeChunk(chunk) {
   const header = Buffer.alloc(16);
   header.write(chunk.name, 0, 'latin1');
   if (chunk.compressed) {
-    const packed = zlib.zstdCompressSync(chunk.body, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 9 } });
+    const packed = zlib.zstdCompressSync(chunk.body, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 19 } });
     header.writeUInt32LE(packed.length, 4);
     header.writeUInt32LE(chunk.body.length, 8);
     header.writeUInt32LE(chunk.reserved, 12);
@@ -301,7 +302,27 @@ function splitStrings(blob, count) {
   return { list, tail: blob.subarray(j) };
 }
 
-function patchModelFile(rel) {
+const LUA_DIR = path.join(__dirname, 'lua');
+
+function luauModule(name) {
+  const source = path.join(LUA_DIR, `${name}.luau`);
+  const built = path.join(LUA_DIR, `${name}.bytecode`);
+  try {
+    const compiled = execFileSync('luau-compile', ['--binary', '-O2', '-g1', `--fflags=${COMPILE_FLAGS.join(',')}`, source], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const encoded = encodeForRoblox(compiled);
+    if (!fs.existsSync(built) || !fs.readFileSync(built).equals(encoded)) writeFile(built, encoded);
+    return encoded;
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw new Error(`luau-compile failed on ${name}.luau: ${String(err.stderr || err.message).trim()}`);
+    return fs.readFileSync(built);
+  }
+}
+
+const SCRIPT_REPLACEMENTS = {
+  PlayerChoiceTranslationSettingInitializer: 'GraphicsSettings',
+};
+
+function patchModelFile(rel, replacements = {}) {
   const name = `Lua header patch: ${path.basename(rel)}`;
   const file = path.join(BUNDLE, rel);
   if (!fs.existsSync(file)) return report(name, 'FAILED', 'file not found');
@@ -330,9 +351,31 @@ function patchModelFile(rel) {
   const body = chunkBody(sourceChunk);
   const prefixLen = 9 + body.readUInt32LE(4);
   const { list, tail } = splitStrings(body.subarray(prefixLen), moduleCount);
+  const nameChunk = chunks.find(c => {
+    if (c.name !== 'PROP') return false;
+    const nb = chunkBody(c);
+    const nameLen = nb.readUInt32LE(4);
+    return nb.readUInt32LE(0) === moduleClass && nb.toString('latin1', 8, 8 + nameLen) === 'Name';
+  });
+  const names = nameChunk
+    ? splitStrings(chunkBody(nameChunk).subarray(9 + chunkBody(nameChunk).readUInt32LE(4)), moduleCount).list.map(n => n.toString('utf8'))
+    : [];
+  const builds = new Map(Object.entries(replacements).map(([script, module]) => [script, luauModule(module)]));
+  const replaced = new Set();
   const changedIndexes = [];
   let edits = 0, applied = 0;
   const sources = list.map((src, k) => {
+    const build = builds.get(names[k]);
+    if (build) {
+      replaced.add(names[k]);
+      if (src.equals(build)) {
+        applied++;
+        return src;
+      }
+      edits++;
+      changedIndexes.push(k);
+      return build;
+    }
     const result = patchScriptSource(src);
     applied += result.applied;
     if (!result.edits) return src;
@@ -340,6 +383,8 @@ function patchModelFile(rel) {
     changedIndexes.push(k);
     return result.out;
   });
+  const missing = Object.keys(replacements).filter(script => !replaced.has(script));
+  if (missing.length) return report(name, 'FAILED', `script(s) not found: ${missing.join(', ')}`);
   if (!edits) {
     return applied ? report(name, 'already applied') : report(name, 'FAILED', 'neither the original nor the patched bytecode was found; re-derive the rect and aspect constants');
   }
@@ -431,7 +476,7 @@ const steps = [
   patchAuthLogo,
   patchWordmarkSprites,
   () => patchModelFile(path.join('ExtraContent', 'models', 'UniversalApp', 'UniversalApp.rbxm')),
-  () => patchModelFile(path.join('ExtraContent', 'models', 'InExperience', 'InExperience.rbxm')),
+  () => patchModelFile(path.join('ExtraContent', 'models', 'InExperience', 'InExperience.rbxm'), SCRIPT_REPLACEMENTS),
   patchFlags,
   patchWording,
 ];
