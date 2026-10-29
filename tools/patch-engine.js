@@ -435,7 +435,7 @@ function patchFlags() {
 
 const WORDING = [
   ['"aria-label","Loading Roblox"', '"aria-label","Loading WebBlox 26"', 1],
-  ['t?"Joining experience":"Roblox"', 't?"Joining experience":"WebBlox 26"', 1],
+  ['t?"Joining experience":"Roblox"', 't?"Joining experience":""', 1],
   ['`Downloading Roblox\\u2026', '`Downloading WebBlox 26\\u2026', 2],
   ['"aria-label","Unable to join Roblox"', '"aria-label","Unable to join WebBlox 26"', 1],
   ['"Roblox is already running in another tab.', '"WebBlox 26 is already running in another tab.', 1],

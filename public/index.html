@@ -167,18 +167,28 @@
     #loading-overlay { isolation: isolate; overflow: hidden; }
 
     .loading-emblem {
-      position: relative; width: 104px; height: 104px; margin: 0 auto 28px;
+      position: relative; width: min(280px, calc(100vw - 32px)); height: 104px; margin: 0 auto 28px;
       display: grid; place-items: center;
     }
-    .loading-mark {
-      width: 72px; height: 72px; color: var(--loader-text);
-      animation: loading-turn 3s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+    .loading-wordmark {
+      position: relative; width: 100%; aspect-ratio: 848 / 107; align-self: end; margin-bottom: 4px;
+      color: var(--loader-text);
       transition: opacity 240ms ease-out, transform 240ms ease-out;
     }
+    .loading-wordmark::before {
+      content: ""; position: absolute; inset: 0; background: currentColor;
+      -webkit-mask: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/webblox-wordmark.png') center / 100% 100% no-repeat;
+      mask: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/webblox-wordmark.png') center / 100% 100% no-repeat;
+    }
+    .loading-mark {
+      position: absolute; left: 54.289%; top: 0.814%; width: 12.412%; height: 98.372%;
+      animation: loading-turn 3s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+    }
     .loading-mark svg { display: block; width: 100%; height: 100%; }
-    .loading-failed .loading-mark { animation: none; color: var(--loader-muted); }
+    .loading-failed .loading-mark { animation: none; }
+    .loading-failed .loading-wordmark { color: var(--loader-muted); }
     #loading-icon-shell {
-      position: absolute; inset: 0; overflow: hidden; border-radius: 14px;
+      position: absolute; inset: 0; margin: auto; width: 104px; height: 104px; overflow: hidden; border-radius: 14px;
       background: var(--loader-surface);
       box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08) inset, 0 14px 36px -8px rgba(0, 0, 0, 0.6);
       opacity: 0; transform: scale(0.92);
@@ -186,7 +196,7 @@
     }
     #loading-icon-shell img { display: block; width: 100%; height: 100%; object-fit: cover; }
     #loading-icon-shell.loading-image-ready { opacity: 1; transform: none; }
-    .loading-emblem:has(#loading-icon-shell.loading-image-ready) .loading-mark { opacity: 0; transform: scale(0.8); }
+    .loading-emblem:has(#loading-icon-shell.loading-image-ready) .loading-wordmark { opacity: 0; transform: scale(0.92); }
 
     .loading-progress {
       position: relative; width: 200px; height: 4px; margin: 24px auto 0;
@@ -195,7 +205,7 @@
     .loading-progress span {
       position: absolute; inset: 0 auto 0 0; width: 34%; border-radius: inherit;
       background: var(--loader-text);
-      animation: loading-sweep 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+      animation: loading-sweep 1.5s cubic-bezier(0.65, 0, 0.35, 1) infinite;
     }
     .loading-progress.is-determinate span { animation: none; transition: width 180ms linear; }
     .loading-failed .loading-progress { display: none; }
@@ -215,6 +225,9 @@
       font-size: 24px; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em;
       text-wrap: balance;
     }
+    #loading-experience-title:empty { display: none; }
+    .loading-info-card:has(#loading-experience-title:empty) .loading-emblem { height: auto; margin-bottom: 0; }
+    .loading-info-card:has(#loading-experience-title:empty) .loading-wordmark { margin-bottom: 0; }
     .loading-creator-line { margin-top: 6px; font-size: 16px; color: var(--loader-muted); }
     .loading-creator-line:has(#loading-experience-creator[hidden]) { display: none; }
 
@@ -286,8 +299,10 @@
 
       <section class="loading-info-card" aria-labelledby="loading-experience-title">
         <div class="loading-emblem" aria-hidden="true">
-          <div class="loading-mark">
-            <svg viewBox="157 157 710 710" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" fill-rule="evenodd" d="M307.201 157.281L157.281 716.799L716.799 866.719L866.719 307.201L307.201 157.281ZM569.242 611.157L412.893 569.242L454.807 412.893L611.219 454.807L569.242 611.157Z"/></svg>
+          <div class="loading-wordmark">
+            <div class="loading-mark">
+              <svg viewBox="157 157 710 710" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" fill-rule="evenodd" d="M307.201 157.281L157.281 716.799L716.799 866.719L866.719 307.201L307.201 157.281ZM569.242 611.157L412.893 569.242L454.807 412.893L611.219 454.807L569.242 611.157Z"/></svg>
+            </div>
           </div>
           <div id="loading-icon-shell">
             <img id="loading-experience-icon" alt="" crossorigin="anonymous" />

@@ -155,7 +155,7 @@ function pruneEncodedCache() {
 
 const COMPRESSIBLE = /\.(js|mjs|json|svg|html|css|txt|xml|map)$/i;
 // Files that never change for a given build hash can be cached forever.
-const VOLATILE_ASSETS = /(WasmPlayer\.js|WebFlags\.json|logo_white_1x\.png|img_set_1x_1\.png|img_set_2x_3\.png|img_set_3x_3\.png|UniversalApp\.rbxm|InExperience\.rbxm|favicon\.svg)$/i;
+const VOLATILE_ASSETS = /(WasmPlayer\.js|WebFlags\.json|logo_white_1x\.png|img_set_1x_1\.png|img_set_2x_3\.png|img_set_3x_3\.png|UniversalApp\.rbxm|InExperience\.rbxm|favicon\.svg|webblox-wordmark\.png)$/i;
 
 const fileCache = new Map(); // filePath -> { buf, etag, mtimeMs, gzip }
 const FILE_CACHE_LIMIT = 64 * 1024 * 1024;
