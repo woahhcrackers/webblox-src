@@ -96,6 +96,7 @@ async function readText(response) {
   }
 }
 
+const IN_APP_UA = ' RobloxApp/0.745.0.7451145 (GlobalDist; RobloxDirectDownload)';
 const FRAME_BLOCKING_HEADERS = ['x-frame-options', 'content-security-policy', 'content-security-policy-report-only'];
 const FRAME_SCRIPT = `<script>(function(){var P=location.origin+'/__proxy__/';function w(u){try{var x=new URL(u,document.baseURI);if(x.origin===location.origin||!/^https?:$/.test(x.protocol))return null;return P+x.href}catch(e){return null}}document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href]');if(!a||e.defaultPrevented||a.target==='_blank')return;var u=w(a.href);if(u){e.preventDefault();location.href=u}},true);document.addEventListener('submit',function(e){var f=e.target;if(!f||(f.method||'get').toLowerCase()!=='get')return;var u=w(f.action);if(u){e.preventDefault();location.href=u+(u.indexOf('?')<0?'?':'&')+new URLSearchParams(new FormData(f))}},true);['pushState','replaceState'].forEach(function(k){var o=history[k];history[k]=function(s,t,u){if(u!=null){var p=w(u);if(p)u=p.slice(location.origin.length)}return o.call(this,s,t,u)}})})()</script>`;
 
@@ -128,6 +129,9 @@ async function handleProxy(req, res, targetUrl) {
   }
   const isRoblox = ROBLOX_HOST.test(url.hostname);
   const headers = buildProxyHeaders(req, url, isRoblox);
+  const dest = req.headers['sec-fetch-dest'];
+  const framed = dest === 'iframe' || dest === 'document';
+  if (framed && isRoblox && headers['user-agent'] && !headers['user-agent'].includes('RobloxApp/')) headers['user-agent'] += IN_APP_UA;
   const route = `${req.method} ${url.hostname}${url.pathname}`;
   const client = clientId(req);
   const isAsset = req.method === 'GET' && CDN_ASSET_HOST.test(url.hostname);
@@ -204,8 +208,7 @@ async function handleProxy(req, res, targetUrl) {
 
     let response = { status: up.status, headers: resHeaders, body: data, encoding };
     if (up.status === 200 && APP_POLICY_URL.test(targetUrl)) response = await patchAppPolicy(response, readCookie(req, 'webblox_theme'));
-    const dest = req.headers['sec-fetch-dest'];
-    if ((dest === 'iframe' || dest === 'document') && /text\/html/i.test(String(up.headers['content-type'] || ''))) {
+    if (framed && /text\/html/i.test(String(up.headers['content-type'] || ''))) {
       response = await framePage(response, up.url);
     }
     const isBatch = up.status === 200 && req.method === 'POST' && BATCH_PATH.test(url.pathname);
