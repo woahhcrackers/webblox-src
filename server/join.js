@@ -18,51 +18,18 @@ function spoofNativeUa(headers) {
 // UDMUX requires the per-join token in the 32-byte routing header the engine emits.
 // The local-relay path leaves those 16 bytes zeroed, so the relay patches them in.
 const udmuxTokens = new Map(); // "host:port" -> { token, pepperId, tokenGenAlgorithm, at }
-
-// The token is produced by the join, which can be handled by any local server process, while the
-// relay that needs it may live in another one (whip.js dials a fixed port, and a page can be
-// served from any port). Mirror tokens into .cache so every local relay can patch the routing
-// header for the game server it is dialling, whichever process saw the join.
-const TOKEN_FILE = path.join(BASE, '.cache', 'udmux-tokens.json');
 const TOKEN_TTL_MS = 10 * 60 * 1000;
 
-function persistUdmuxTokens() {
-  try {
-    const now = Date.now();
-    const out = {};
-    for (const [key, info] of udmuxTokens) {
-      if (now - info.at > TOKEN_TTL_MS) continue;
-      out[key] = {
-        token: info.token.toString('base64'),
-        pepperId: info.pepperId,
-        tokenGenAlgorithm: info.tokenGenAlgorithm,
-        at: info.at
-      };
-    }
-    fs.writeFileSync(TOKEN_FILE, JSON.stringify(out));
-  } catch {
-    // A routing token is disposable; never fail a join because the mirror could not be written.
-  }
-}
+try { fs.unlinkSync(path.join(BASE, '.cache', 'udmux-tokens.json')); } catch {}
 
 function lookupUdmuxToken(key) {
-  const local = udmuxTokens.get(key);
-  if (local) return local;
-  try {
-    const row = JSON.parse(fs.readFileSync(TOKEN_FILE, 'utf8'))[key];
-    if (!row || Date.now() - row.at > TOKEN_TTL_MS) return null;
-    const info = {
-      token: Buffer.from(row.token, 'base64'),
-      pepperId: row.pepperId || 0,
-      tokenGenAlgorithm: row.tokenGenAlgorithm || 0,
-      at: row.at
-    };
-    udmuxTokens.set(key, info);
-    console.log('[local-relay] using join token from', path.basename(TOKEN_FILE), 'for', key);
-    return info;
-  } catch {
+  const info = udmuxTokens.get(key);
+  if (!info) return null;
+  if (Date.now() - info.at > TOKEN_TTL_MS) {
+    udmuxTokens.delete(key);
     return null;
   }
+  return info;
 }
 
 function qdmuxFqdn(joinScript) {
@@ -92,7 +59,6 @@ function rememberUdmuxToken(joinScript) {
     tokenGenAlgorithm: joinScript.TokenGenAlgorithm || 0,
     at: Date.now()
   });
-  persistUdmuxTokens();
   console.log('[local-relay] stored join token for', key, 'pepper:', joinScript.PepperId);
 }
 

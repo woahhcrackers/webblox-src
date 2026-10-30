@@ -11,10 +11,11 @@ const { decode, accepts } = require('./upstream');
 // the socket and nothing else.
 // ---------------------------------------------------------------------------
 const proxyCache = new Map(); // key -> { status, headers, body, encoding, expires, gz, gzPending }
-const PROXY_CACHE_LIMIT = 512 * 1024 * 1024;
+const PROXY_CACHE_LIMIT = 256 * 1024 * 1024;
+const SERVED_GRACE_MS = 30 * 1000;
 const PROXY_ENTRY_LIMIT = 64 * 1024 * 1024;
 let proxyCacheBytes = 0;
-const proxyStats = { hits: 0, misses: 0, coalesced: 0, bytesServed: 0, prefetched: 0 };
+const proxyStats = { hits: 0, misses: 0, coalesced: 0, bytesServed: 0, prefetched: 0, prefetchSkipped: 0, retired: 0 };
 // Requests for the same key that are currently on the wire to Roblox.
 const inflight = new Map();
 
@@ -142,6 +143,21 @@ function proxyCacheSet(key, response, ttlMs) {
   return entry;
 }
 
+function retireServed(entry) {
+  entry.expires = Math.min(entry.expires, Date.now() + SERVED_GRACE_MS);
+}
+
+function sweepExpired() {
+  const now = Date.now();
+  for (const [key, entry] of proxyCache) {
+    if (entry.expires > now) continue;
+    proxyCache.delete(key);
+    proxyCacheBytes -= entry.body.length;
+    proxyStats.retired++;
+  }
+}
+setInterval(sweepExpired, 10 * 1000).unref();
+
 function clearProxyCache() {
   proxyCache.clear();
   proxyCacheBytes = 0;
@@ -162,6 +178,7 @@ module.exports = {
   browserCacheControl,
   sendProxied,
   proxyCacheSet,
+  retireServed,
   clearProxyCache,
   residentMB,
 };

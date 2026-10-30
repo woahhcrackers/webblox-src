@@ -4,6 +4,7 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 const { PORT, BASE, PUBLIC_DIR, BUILD_ID, PLAY_DIR, ENGINE_DIR, WEBCLIENT_PREFIX, INDEX_FILE } = require('./config');
 const { ISOLATION_HEADERS } = require('./shared');
+const { clientId, newClientCookie } = require('./delivered');
 
 // Dropped in as a preload so the 30 MB compressed engine download starts during HTML parse
 // instead of after settings, locale and the join script have all been fetched.
@@ -391,12 +392,15 @@ async function sendFile(req, res, filePath) {
     headers.Link = `<${WASM_URL}>; rel=preload; as=fetch; crossorigin`;
     const epoch = currentBundleEpoch();
     const cookie = (req.headers.cookie || '').match(EPOCH_COOKIE_PATTERN);
+    const cookies = [];
+    if (!clientId(req)) cookies.push(newClientCookie());
     if (!cookie || cookie[1] !== epoch) {
       staleBundle = true;
       headers['Clear-Site-Data'] = '"cache"';
-      headers['Set-Cookie'] = `${EPOCH_COOKIE}=${epoch}; Path=/; Max-Age=31536000; SameSite=Strict`;
+      cookies.push(`${EPOCH_COOKIE}=${epoch}; Path=/; Max-Age=31536000; SameSite=Strict`);
       console.log(`[assets] bundle changed (${epoch}); telling the browser to drop its cache`);
     }
+    if (cookies.length) headers['Set-Cookie'] = cookies;
   }
 
   if (!staleBundle && req.headers['if-none-match'] === headers.ETag) {

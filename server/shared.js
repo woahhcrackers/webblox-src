@@ -17,10 +17,26 @@ function isTrustedRequest(req) {
   return true;
 }
 
-async function readBody(req) {
+async function readBody(req, limit = Infinity) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  return Buffer.concat(chunks);
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) {
+      req.destroy();
+      return null;
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+function readCookie(req, name) {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return null;
 }
 
 const SKIP_RESPONSE_HEADERS = new Set([
@@ -33,9 +49,14 @@ const SKIP_RESPONSE_HEADERS = new Set([
 ]);
 
 const ROBLOX_HOST = /(^|\.)(roblox\.com|rbxcdn\.com|robloxlabs\.com)$/i;
+const COOKIE_HOST = /(^|\.)roblox\.com$/i;
+const CDN_ASSET_HOST = /(^|\.)(rbxcdn\.com|contentdelivery\.roblox\.com)$/i;
 
 module.exports = {
   ROBLOX_HOST,
+  COOKIE_HOST,
+  CDN_ASSET_HOST,
+  readCookie,
   ISOLATION_HEADERS,
   ALLOWED_HOSTS,
   isTrustedRequest,

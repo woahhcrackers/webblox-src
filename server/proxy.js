@@ -1,8 +1,9 @@
 const { PROXY_LOG } = require('./config');
-const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS, ROBLOX_HOST, readBody } = require('./shared');
+const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS, ROBLOX_HOST, COOKIE_HOST, CDN_ASSET_HOST, readBody } = require('./shared');
+const { clientId, markDelivered } = require('./delivered');
 const { cookieHeader, storeCookies } = require('./session');
 const { handleGameJoin } = require('./join');
-const { proxyStats, inflight, CACHEABLE_HOST, BATCH_PATH, USERS_PATH, proxyCacheKey, proxyCacheTtl, proxyCacheGet, browserCacheControl, sendProxied, proxyCacheSet } = require('./proxy-cache');
+const { proxyStats, inflight, CACHEABLE_HOST, BATCH_PATH, USERS_PATH, proxyCacheKey, proxyCacheTtl, proxyCacheGet, browserCacheControl, sendProxied, proxyCacheSet, retireServed } = require('./proxy-cache');
 const { prefetchLocations, promotePrefetch } = require('./prefetch');
 const upstream = require('./upstream');
 
@@ -50,7 +51,7 @@ function buildProxyHeaders(req, url, isRoblox) {
   if (isRoblox) {
     headers.origin = 'https://play.roblox.com';
     headers.referer = 'https://play.roblox.com/';
-    const cookies = cookieHeader();
+    const cookies = COOKIE_HOST.test(url.hostname) && cookieHeader();
     if (cookies) headers.cookie = cookies;
     if (headers['user-agent']) headers['user-agent'] = headers['user-agent'].replace(/Claude\/[\d.]+\s*/, '');
   } else {
@@ -94,6 +95,11 @@ async function readText(response) {
   }
 }
 
+function delivered(client, url, entry) {
+  markDelivered(client, url);
+  if (entry) retireServed(entry);
+}
+
 async function handleProxy(req, res, targetUrl) {
   let url;
   try { url = new URL(targetUrl); } catch {
@@ -104,6 +110,8 @@ async function handleProxy(req, res, targetUrl) {
   const isRoblox = ROBLOX_HOST.test(url.hostname);
   const headers = buildProxyHeaders(req, url, isRoblox);
   const route = `${req.method} ${url.hostname}${url.pathname}`;
+  const client = clientId(req);
+  const isAsset = req.method === 'GET' && CDN_ASSET_HOST.test(url.hostname);
 
   let body;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -118,6 +126,7 @@ async function handleProxy(req, res, targetUrl) {
     const hit = proxyCacheGet(cacheKey);
     if (hit) {
       await sendProxied(req, res, hit, hit, 'hit');
+      if (isAsset) delivered(client, url, hit);
       if (PROXY_LOG) console.log(`[proxy] ⇒ hit ${route} ${elapsed()}`);
       return;
     }
@@ -147,6 +156,7 @@ async function handleProxy(req, res, targetUrl) {
       const shared = proxyCacheGet(cacheKey);
       if (shared) {
         await sendProxied(req, res, shared, shared, 'coalesced');
+        if (isAsset) delivered(client, url, shared);
         if (PROXY_LOG) console.log(`[proxy] ⇒ coalesced ${route} ${elapsed()}`);
         return;
       }
@@ -195,11 +205,12 @@ async function handleProxy(req, res, targetUrl) {
           try { asked = JSON.parse(String(body || '[]')); } catch {}
           auditBatch(asked, json);
         }
-        prefetchLocations(json, headers);
+        prefetchLocations(json, headers, client);
       }
     }
 
     await sendProxied(req, res, response, entry, null);
+    if (isAsset && up.status === 200) delivered(client, url, entry);
   } catch (err) {
     console.error('[proxy]', route, '-', err.message);
     if (!res.headersSent) res.writeHead(502, ISOLATION_HEADERS);

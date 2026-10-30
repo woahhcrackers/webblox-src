@@ -1,7 +1,8 @@
 const { PROXY_LOG } = require('./config');
-const { SKIP_RESPONSE_HEADERS } = require('./shared');
+const { SKIP_RESPONSE_HEADERS, COOKIE_HOST } = require('./shared');
 const { proxyCache, proxyStats, inflight, CACHEABLE_HOST, proxyCacheTtl, browserCacheControl, proxyCacheSet } = require('./proxy-cache');
 const upstream = require('./upstream');
+const { wasDelivered } = require('./delivered');
 
 // The browser opens at most six connections to this origin, so the engine's asset downloads
 // ran six at a time at ~200 ms each upstream: about thirty assets a second, whatever the line
@@ -16,12 +17,12 @@ let prefetchActive = 0;
 function prefetchHeaders(headers) {
   const out = {};
   for (const [k, v] of Object.entries(headers)) {
-    if (!/^(content-type|content-length|content-encoding)$/i.test(k)) out[k] = v;
+    if (!/^(content-type|content-length|content-encoding|cookie)$/i.test(k)) out[k] = v;
   }
   return out;
 }
 
-function prefetchLocations(list, headers) {
+function prefetchLocations(list, headers, client) {
   if (!PREFETCH || !Array.isArray(list)) return;
   let base = null;
   for (const item of list) {
@@ -34,13 +35,16 @@ function prefetchLocations(list, headers) {
     for (const href of urls) {
       let url;
       try { url = new URL(href); } catch { continue; }
-      if (!CACHEABLE_HOST.test(url.hostname)) continue;
+      if (!CACHEABLE_HOST.test(url.hostname) || wasDelivered(client, url)) {
+        if (CACHEABLE_HOST.test(url.hostname)) proxyStats.prefetchSkipped++;
+        continue;
+      }
       const key = `G ${href}`;
       if (proxyCache.has(key) || inflight.has(key)) continue;
       base ??= prefetchHeaders(headers);
       let done;
       inflight.set(key, new Promise(resolve => { done = resolve; }));
-      const job = { url, key, headers: base, done, started: false };
+      const job = { url, key, headers: COOKIE_HOST.test(url.hostname) && headers.cookie ? { ...base, cookie: headers.cookie } : base, done, started: false };
       prefetchJobs.set(key, job);
       prefetchQueue.push(job);
     }

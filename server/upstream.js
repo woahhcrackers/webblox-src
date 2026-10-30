@@ -1,7 +1,7 @@
 const http = require('http');
 const https = require('https');
 const zlib = require('zlib');
-const { ROBLOX_HOST } = require('./shared');
+const { COOKIE_HOST } = require('./shared');
 
 const agentOptions = { keepAlive: true, maxSockets: 64, maxFreeSockets: 32, scheduling: 'lifo' };
 const agents = { 'http:': new http.Agent(agentOptions), 'https:': new https.Agent(agentOptions) };
@@ -38,7 +38,7 @@ async function request(target, { method = 'GET', headers = {}, body } = {}) {
     else delete out['content-length'];
     const res = await once(url, method, out, body && body.length ? body : undefined);
     const set = res.headers['set-cookie'];
-    if (set && ROBLOX_HOST.test(url.hostname)) cookies.push(...set);
+    if (set && COOKIE_HOST.test(url.hostname)) cookies.push(...set);
     if (!REDIRECT.has(res.status) || !res.headers.location || hop >= MAX_HOPS) return { ...res, url, cookies };
     url = new URL(res.headers.location, url);
     if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
@@ -46,10 +46,7 @@ async function request(target, { method = 'GET', headers = {}, body } = {}) {
       body = undefined;
       delete out['content-type'];
     }
-    if (!ROBLOX_HOST.test(url.hostname)) {
-      delete out.cookie;
-      delete out.Cookie;
-    }
+    if (!COOKIE_HOST.test(url.hostname)) delete out.cookie;
   }
 }
 

@@ -38,8 +38,16 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const url = new URL(req.url, `http://localhost:${PORT}`);
-  let urlPath = decodeURIComponent(url.pathname);
+  let url;
+  let urlPath;
+  try {
+    url = new URL(req.url, `http://localhost:${PORT}`);
+    urlPath = decodeURIComponent(url.pathname);
+  } catch {
+    res.writeHead(400, ISOLATION_HEADERS);
+    res.end('Bad request');
+    return;
+  }
 
   if (urlPath.includes('..')) {
     res.writeHead(400);
