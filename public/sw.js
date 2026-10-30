@@ -94,8 +94,6 @@ if (!NODE_MODE) {
   const loadRoutes = () => (routes ??= fetch('/gen/routes.json').then(r => r.json()));
 
   const FRAME_PREFIX = '/__frame__/';
-  // The Node server builds WebClient.js with its own interceptor, which sends requests to
-  // /__proxy__/ in either mode; here they go out over wisp like everything else.
   const PROXY_PREFIX = '/__proxy__/';
   const IN_APP_UA = ' RobloxApp/0.745.0.7451145 (GlobalDist; RobloxDirectDownload)';
   const FRAME_BLOCKING_HEADERS = ['x-frame-options', 'content-security-policy', 'content-security-policy-report-only'];

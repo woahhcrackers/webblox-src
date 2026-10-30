@@ -5,9 +5,6 @@ const crypto = require('crypto');
 const { BASE, PUBLIC_DIR } = require('./config');
 const { ISOLATION_HEADERS, readBody } = require('./shared');
 
-// Shared shader warm-up list. The list in public/gen ships with the repo and is what a static host
-// serves; programs this server learns while you play are kept in .cache, so the tracked file only
-// changes when someone updates it on purpose. Node mode serves both merged.
 const SHIPPED_FILE = path.join(PUBLIC_DIR, 'gen', 'shader-warmup.json');
 const LOCAL_FILE = path.join(BASE, '.cache', 'shader-warmup.json');
 const SHADER_LIMIT = 4000;

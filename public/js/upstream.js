@@ -104,11 +104,6 @@
     }
   }
 
-  // --- assets ---------------------------------------------------------------------
-  // CDN assets outlive the page: they go to Cache Storage, which the service worker answers
-  // from without coming back here. Every asset URL is known once its batch lookup answers,
-  // so those downloads start right away, many at once, instead of one engine request at a
-  // time through the relay.
   const ASSET_CACHE = 'webblox-assets-1';
   const ASSET_HOST = /(^|\.)rbxcdn\.com$/i;
   const ASSET_MAX_AGE = 7 * 24 * 3600 * 1000;
@@ -118,7 +113,6 @@
   let assetWrites = 0;
   const openAssets = () => (assetCache ??= caches.open(ASSET_CACHE));
   const isAsset = (method, target, headers) => method === 'GET' && ASSET_HOST.test(target.hostname) && !headers.range;
-  // Lookups sign each CDN URL afresh, so the content hash in the path is the stable name.
   const assetKey = href => {
     const m = new URL(href).pathname.match(/\/([0-9a-f]{32})$/i);
     return m ? `https://rbxcdn.webblox/${m[1].toLowerCase()}` : href;
