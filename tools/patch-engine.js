@@ -228,6 +228,17 @@ function replaceAll(buf, from, to) {
   return count;
 }
 
+const BYTECODE_EDITS = [
+  {
+    from: Buffer.from('020000004d01030e0300000065006800fb0302009f0301020e030700fb0300004d03034904000000520402009f0302025201030065005e00', 'hex'),
+    to: Buffer.from('020000004d01030e0300000065006800fb0302009f03010200000000fb0300004d03034904000000520402009f0302025201030065005e00', 'hex'),
+  },
+  {
+    from: Buffer.from('fb0100004d010107000000004d0101de01000000fb0200004d020207000000004d0202ba020000000e020600520201000e020400f001020003000080a9020001', 'hex'),
+    to: Buffer.from('6f010c0065003400000000004d0101de01000000fb0200004d020207000000004d0202ba020000000e020600520201000e020400f001020003000080a9020001', 'hex'),
+  },
+];
+
 function patchScriptSource(src) {
   const out = Buffer.from(src);
   let edits = 0, applied = 0;
@@ -249,6 +260,10 @@ function patchScriptSource(src) {
   }
   edits += replaceAll(out, ASPECT[0], ASPECT[1]);
   if (out.includes(ASPECT[1])) applied++;
+  for (const edit of BYTECODE_EDITS) {
+    edits += replaceAll(out, edit.from, edit.to);
+    if (out.includes(edit.to)) applied++;
+  }
   return { out, edits, applied };
 }
 
@@ -624,7 +639,7 @@ function patchHomeScreenBackport() {
   const data = fs.readFileSync(file);
   const sha = buf => require('crypto').createHash('sha256').update(buf).digest('hex');
   const hash = sha(data);
-  if (hash === plan.patchedSha256) return report(name, 'already applied');
+  if (hash === plan.patchedSha256 || hash === SYSTEM_THEME.patchedSha256) return report(name, 'already applied');
   if (hash !== plan.sourceSha256) return report(name, 'FAILED', 'WebClient.wasm is not the build the backport was derived from; re-derive it with tools/backport');
   const out = spliceBackport(data, fs.readFileSync(path.join(BACKPORT_DIR, 'luaapp-bodies.wasm')), plan);
   if (sha(out) !== plan.patchedSha256) return report(name, 'FAILED', 'spliced binary does not match the recorded result');
@@ -632,8 +647,95 @@ function patchHomeScreenBackport() {
   report(name, CHECK ? 'needed' : 'applied', `${plan.order.length} function(s), ${plan.tableAdd.length} table slot(s)`);
 }
 
+const SYSTEM_THEME = {
+  vtableSlots: [5868, 5869, 5870, 5871],
+  typeIndex: 2,
+  valueOffset: 3600,
+  patchedSha256: 'bedba389f4e922999ff630c4e21ab7bc05c46a29755cb237b9bdf0a11358daa2',
+};
+
+function u32s(list) {
+  const b = Buffer.alloc(list.length * 4);
+  list.forEach((v, i) => b.writeUInt32LE(v, i * 4));
+  return b;
+}
+
+function patchSystemTheme() {
+  const name = 'System theme provider in WebClient.wasm';
+  const file = path.join(BUNDLE, 'WebClient.wasm');
+  const plan = JSON.parse(fs.readFileSync(path.join(BACKPORT_DIR, 'luaapp-plan.json'), 'utf8'));
+  const src = fs.readFileSync(file);
+  const sections = wasmSections(src);
+  const elem = sections.find(s => s.id === 9).body;
+  const ev = vecEntries(elem);
+  const [elemBase, afterConst] = readLeb(elem, ev.start + 2, true);
+  const [elemCount] = readLeb(elem, afterConst + 1);
+  const data = sections.find(s => s.id === 11).body;
+  const original = u32s(SYSTEM_THEME.vtableSlots);
+  const at = data.indexOf(original);
+  if (at < 0) {
+    const s = SYSTEM_THEME.vtableSlots;
+    const patchedPrefix = u32s([s[0], s[1]]);
+    for (let i = data.indexOf(patchedPrefix); i >= 0; i = data.indexOf(patchedPrefix, i + 1)) {
+      const slot2 = data.readUInt32LE(i + 8), slot3 = data.readUInt32LE(i + 12);
+      if (slot3 === slot2 + 1 && slot2 >= elemBase + elemCount - 2) return report(name, 'already applied');
+    }
+    return report(name, 'FAILED', 'provider vtable not found; re-derive SYSTEM_THEME for this engine');
+  }
+  if (data.indexOf(original, at + 1) >= 0) return report(name, 'FAILED', 'provider vtable pattern is not unique');
+  const types = sections.find(s => s.id === 1).body;
+  const tv = vecEntries(types);
+  let k = tv.start;
+  for (let n = 0; n < SYSTEM_THEME.typeIndex; n++) {
+    const [np, a] = readLeb(types, k + 1);
+    const [nr, b] = readLeb(types, a + np);
+    k = b + nr;
+  }
+  if (!types.subarray(k, k + 5).equals(Buffer.from([0x60, 0x01, 0x7f, 0x01, 0x7f]))) return report(name, 'FAILED', 'type index does not match (i32) -> i32');
+  const address = plan.dataBase + SYSTEM_THEME.valueOffset;
+  const fnBody = code => Buffer.concat([writeLeb(code.length + 1), Buffer.from([0x00]), code]);
+  const bodies = [
+    fnBody(Buffer.concat([Buffer.from([0x41]), writeLeb(address, true), Buffer.from([0x28, 0x02, 0x00, 0x0b])])),
+    fnBody(Buffer.from([0x41, 0x01, 0x0b])),
+  ];
+  const fsec = sections.find(s => s.id === 3).body;
+  const firstNew = plan.imports + vecEntries(fsec).count;
+  const newFuncs = bodies.map((_, i) => firstNew + i);
+  const newSlots = newFuncs.map((_, i) => elemBase + elemCount + i);
+  const out = [src.subarray(0, 8)];
+  for (const { id, body } of sections) {
+    let next = body;
+    if (id === 3) {
+      const v = vecEntries(body);
+      next = Buffer.concat([writeLeb(v.count + bodies.length), body.subarray(v.start), ...bodies.map(() => writeLeb(SYSTEM_THEME.typeIndex))]);
+    } else if (id === 4) {
+      const v = vecEntries(body);
+      const flags = body[v.start + 1];
+      const [min, j] = readLeb(body, v.start + 2);
+      let rest = body.subarray(j);
+      const grown = min + bodies.length;
+      if (flags & 1) rest = Buffer.concat([writeLeb(grown), rest.subarray(readLeb(rest, 0)[1])]);
+      next = Buffer.concat([writeLeb(1), Buffer.from([0x70, flags]), writeLeb(grown), rest]);
+    } else if (id === 9) {
+      const [n, j] = readLeb(body, afterConst + 1);
+      next = Buffer.concat([writeLeb(1), body.subarray(ev.start, afterConst + 1), writeLeb(n + bodies.length), body.subarray(j), ...newFuncs.map(f => writeLeb(f))]);
+    } else if (id === 10) {
+      const v = vecEntries(body);
+      next = Buffer.concat([writeLeb(v.count + bodies.length), body.subarray(v.start), ...bodies]);
+    } else if (id === 11) {
+      next = Buffer.from(body);
+      next.writeUInt32LE(newSlots[0], at + 8);
+      next.writeUInt32LE(newSlots[1], at + 12);
+    }
+    out.push(Buffer.from([id]), writeLeb(next.length), next);
+  }
+  writeFile(file, Buffer.concat(out));
+  report(name, CHECK ? 'needed' : 'applied', `theme value at ${address}`);
+}
+
 const steps = [
   patchHomeScreenBackport,
+  patchSystemTheme,
   patchTextEncodedTextures,
   patchAuthLogo,
   patchWordmarkSprites,

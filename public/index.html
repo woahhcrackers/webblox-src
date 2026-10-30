@@ -4,11 +4,17 @@
   <script>
     (function () {
       var scheme = matchMedia('(prefers-color-scheme: dark)');
-      var store = function () {
-        document.cookie = 'webblox_theme=' + (scheme.matches ? 'Dark' : 'Light') + '; Path=/; Max-Age=31536000; SameSite=Strict';
+      var write = function () {
+        var M = window.Module;
+        var heap = M && (M.HEAP32 || (M.wasmMemory && new Int32Array(M.wasmMemory.buffer)));
+        if (!heap) return false;
+        heap[24207536 >> 2] = scheme.matches ? 2 : 1;
+        return true;
       };
-      store();
-      scheme.addEventListener('change', store);
+      var timer = setInterval(function () {
+        if (write()) clearInterval(timer);
+      }, 20);
+      scheme.addEventListener('change', write);
     })();
   </script>
   <script>

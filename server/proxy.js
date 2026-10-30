@@ -1,5 +1,5 @@
 const { PROXY_LOG } = require('./config');
-const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS, ROBLOX_HOST, COOKIE_HOST, CDN_ASSET_HOST, readBody, readCookie } = require('./shared');
+const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS, ROBLOX_HOST, COOKIE_HOST, CDN_ASSET_HOST, readBody } = require('./shared');
 const { clientId, markDelivered } = require('./delivered');
 const { cookieHeader, storeCookies } = require('./session');
 const { handleGameJoin } = require('./join');
@@ -74,12 +74,11 @@ const elapsed = () => `@${(performance.now() / 1000).toFixed(2)}s`;
 const APP_POLICY_URL = /^https:\/\/apis\.roblox\.com\/guac-v2\/v1\/bundles\/app-policy(?:[?#]|$)/;
 const APP_POLICY_OVERRIDES = { EnableWebViewSupport: true };
 
-async function patchAppPolicy(response, theme) {
+async function patchAppPolicy(response) {
   try {
     const policy = JSON.parse((await upstream.decode(response.body, response.encoding)).toString('utf8'));
     if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return response;
     Object.assign(policy, APP_POLICY_OVERRIDES);
-    if (theme === 'Dark' || theme === 'Light') policy.ForceTheme = theme;
     const headers = { ...response.headers };
     delete headers.etag;
     return { ...response, headers, body: Buffer.from(JSON.stringify(policy)), encoding: '' };
@@ -212,7 +211,7 @@ async function handleProxy(req, res, targetUrl) {
     }
 
     let response = { status: up.status, headers: resHeaders, body: data, encoding };
-    if (up.status === 200 && APP_POLICY_URL.test(targetUrl)) response = await patchAppPolicy(response, readCookie(req, 'webblox_theme'));
+    if (up.status === 200 && APP_POLICY_URL.test(targetUrl)) response = await patchAppPolicy(response);
     if (framed && /text\/html/i.test(String(up.headers['content-type'] || ''))) {
       response = await framePage(response, up.url);
     }

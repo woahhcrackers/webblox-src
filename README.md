@@ -146,10 +146,15 @@ The page fixes a few things on its own:
   the multi-second freeze on joins.
 - `index.html` keeps the text-input elements on Roblox's own CSS.
 
-The proxy also edits the app policy (`apis.roblox.com/guac-v2/v1/bundles/app-policy`): it turns
-on web views, so Settings and its pages open, and sets `ForceTheme` to your device's light or dark
-theme, so the home screen follows it. The page reports the theme in a `webblox_theme` cookie; a
-change applies on the next reload.
+The proxy also turns on web views in the app policy
+(`apis.roblox.com/guac-v2/v1/bundles/app-policy`), so Settings and its pages open.
+
+The home screen follows your device's light or dark theme. The web engine has no system-theme
+support of its own, so the patch tool gives `SystemThemeService` a provider that reads one value
+from memory, and `index.html` writes `prefers-color-scheme` there (1 light, 2 dark). Two small
+bytecode edits in `UniversalApp.rbxm` make the launcher start from that system theme. Theme
+choices in Settings > Device Preferences work while the launcher is open, but the web engine does
+not persist app storage, so the next launch starts from the device theme again.
 
 ## Updating the engine
 

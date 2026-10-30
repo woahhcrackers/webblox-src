@@ -157,7 +157,6 @@
       const policy = JSON.parse(new TextDecoder().decode(r.body));
       if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return r;
       Object.assign(policy, APP_POLICY_OVERRIDES);
-      policy.ForceTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'Dark' : 'Light';
       return { ...r, body: new TextEncoder().encode(JSON.stringify(policy)).buffer };
     } catch {
       return r;
