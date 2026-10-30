@@ -53,8 +53,6 @@ function markElement(extra = '') {
   return holder;
 }
 
-for (const slot of document.querySelectorAll('[data-mark]')) slot.append($('mark-template').content.cloneNode(true));
-
 const LAST_GAME_KEY = 'webblox.viewer.game';
 
 function readLastGame() {
@@ -172,7 +170,6 @@ function renderSideNote() {
   const note = $('side-note');
   const bytes = state.items.reduce((sum, item) => sum + (item.bytes || 0), 0);
   const children = [el('span', { text: `${state.items.length.toLocaleString()} assets, ${size(bytes)}` })];
-  if (!state.recorded) children.push(el('span', { text: 'Join this game again with saving on to keep only its own assets.' }));
   note.replaceChildren(...children);
 }
 
@@ -367,8 +364,7 @@ function resetInspector() {
 
 function showEmptyInspector() {
   resetInspector();
-  const noun = state.category === 'sound' ? 'a sound to play it' : state.category === 'animation' ? 'an animation to play it' : state.category === 'texture' ? 'a texture to see it full size' : state.category === 'mesh' ? 'a mesh to rotate it' : 'an asset to see its details';
-  $('inspect').replaceChildren(el('div', { class: 'inspect-empty' }, markElement(), `Select ${noun}.`));
+  $('inspect').replaceChildren(el('div', { class: 'inspect-empty' }, markElement()));
 }
 
 function select(uid, { scroll, keepPlaying } = {}) {
@@ -523,17 +519,9 @@ async function showMesh({ view, info, detail, alive }) {
     choices.append(button);
   };
   options.forEach((option, i) => addChoice(option, option.name || `Texture set ${i + 1}`));
-  const group = el('div', { class: 'group' }, el('h3', { text: options.length > 1 ? 'Textures used in the game' : 'Texture' }));
-  if (options.length) {
-    group.append(choices);
-  } else {
-    group.append(el('p', { class: 'note', text: detail.linkKnown
-      ? 'The game uses this mesh without a texture, so it shows in the part color.'
-      : state.recorded
-        ? 'This mesh was downloaded, but no part using it was found while the game ran. It may appear later in the game.'
-        : 'Join this game again with saving on to record which textures its meshes use.' }));
-  }
-  const pick = el('button', { class: 'link-button', type: 'button', text: 'Try another texture from this game', onclick: () => {
+  const group = el('div', { class: 'group' });
+  if (options.length) group.append(el('h3', { text: options.length > 1 ? 'Textures' : 'Texture' }), choices);
+  const pick = el('button', { class: 'link-button', type: 'button', text: 'Try another texture', onclick: () => {
     pick.remove();
     const textures = state.items.filter(i => i.category === 'texture' && !i.thumbnail).slice(0, 400);
     const list = el('div', { class: 'choice-list' });
@@ -646,7 +634,7 @@ async function showSound({ view, info, detail, alive }) {
     playButton.title = player.paused ? 'Play' : 'Pause';
   };
   range.addEventListener('input', () => { if (player.duration) player.currentTime = range.value / 1000 * player.duration; });
-  const problem = el('p', { class: 'note error', text: 'This sound could not be played. Download it to try another player.', hidden: true });
+  const problem = el('p', { class: 'note error', text: 'This sound could not be played.', hidden: true });
   const showProblem = () => { problem.hidden = false; };
   for (const type of ['timeupdate', 'loadedmetadata', 'seeked']) player.addEventListener(type, update);
   for (const type of ['play', 'pause', 'ended']) player.addEventListener(type, syncButton);
@@ -668,7 +656,7 @@ async function showSound({ view, info, detail, alive }) {
       update();
     }
   } catch {
-    if (alive()) canvas.replaceWith(el('p', { class: 'note', text: 'The waveform could not be drawn, but the sound may still play.' }));
+    if (alive()) canvas.remove();
   }
 }
 
@@ -753,19 +741,19 @@ async function makeAnimationTarget(target, animation) {
     const def = data.rigs[target.rigType] || data.rigs.R15;
     const rig = await buildRig(def, part => (part.file ? `/rig-file?name=${encodeURIComponent(part.file)}` : null));
     addFace(rig, def);
-    return { rig, source: `Roblox Studio ${data.version}` };
+    return { rig };
   }
   if (target.kind === 'rig') {
     const def = await api(`/api/rig-scene?game=${state.game}&key=${encodeURIComponent(target.key)}`);
     const rig = await buildRig(def, part => (part.meshRel ? fileUrl(part.meshRel) : null));
-    return { rig, source: 'Recorded from the game' };
+    return { rig };
   }
   const meshInfo = await loadMesh(fileUrl(target.rel));
   const detail = await api(`/api/asset?game=${state.game}&uid=${encodeURIComponent(target.uid)}`);
   const material = makeMaterial();
   const option = detail.textureOptions && detail.textureOptions[0];
   if (option) await applyTextures(material, option.textures);
-  return { rig: buildSkinnedTarget(meshInfo, material), source: 'Bone names match this mesh' };
+  return { rig: buildSkinnedTarget(meshInfo, material) };
 }
 
 async function showAnimation({ view, info, detail, alive }) {
@@ -815,7 +803,6 @@ async function showAnimation({ view, info, detail, alive }) {
     current.rig.setTransforms(sampleAnimation(animation, time));
     showTime();
   };
-  const note = el('p', { class: 'note' });
   const load = async target => {
     stage.setTicker(null);
     stage.clear();
@@ -835,8 +822,6 @@ async function showAnimation({ view, info, detail, alive }) {
     }
     built.rig.reset();
     stage.frameContent(undefined, box);
-    const matched = animation.parts.filter(name => built.rig.targets.has(name)).length;
-    note.textContent = `${built.source}. ${matched} of ${animation.parts.length} animated parts found on this model.`;
     last = performance.now();
     stage.setTicker(ticker);
   };
@@ -860,7 +845,7 @@ async function showAnimation({ view, info, detail, alive }) {
       ...targets.map((target, i) => el('option', { value: i, text: target.label })));
     controls.push(el('div', { class: 'group' }, el('h3', { text: 'Play on' }), select));
   }
-  info.append(...controls, note);
+  info.append(...controls);
   const flags = [animation.loop ? 'Loops' : 'Plays once', animation.format === 'CurveAnimation' ? 'Curve animation' : 'Keyframes'];
   info.append(fileFacts(detail, [
     ['Length', `${animation.duration.toFixed(2)} s`],
@@ -871,8 +856,7 @@ async function showAnimation({ view, info, detail, alive }) {
   if (detail.rig === 'custom' && !detail.targets.length) {
     info.append(el('div', { class: 'group' },
       el('h3', { text: 'Parts this animation moves' }),
-      el('p', { class: 'note', text: animation.parts.join(', ') || 'None. This animation is empty.' }),
-      el('p', { class: 'note', text: 'It was made for a custom rig and no matching model has been recorded yet, so few or no parts move on the R15 rig. Join the game with saving on to record its rigs.' })));
+      el('p', { class: 'note', text: animation.parts.join(', ') || 'None' })));
   }
   await load(targets[0]);
 }
@@ -901,8 +885,7 @@ async function showModel({ view, info, detail, alive }) {
   }
   stageState(view);
   const missing = parts.filter(part => part.missingMesh).length;
-  info.append(fileFacts(detail, [['Parts', parts.length || null]]));
-  if (missing) info.append(el('p', { class: 'note', text: `${missing} part${missing === 1 ? ' uses a mesh' : 's use meshes'} not in the cache, shown as boxes.` }));
+  info.append(fileFacts(detail, [['Parts', parts.length || null], ['Missing meshes', missing || null]]));
   const describe = node => el('li', {}, node.name || node.className, ' ', el('small', { text: node.className }),
     node.children.length ? el('ul', {}, ...node.children.map(describe)) : null);
   info.append(el('div', { class: 'group' }, el('h3', { text: 'Contents' }), el('ul', { class: 'tree' }, ...scene.tree.map(describe))));
@@ -937,11 +920,6 @@ async function showData({ view, info, detail, alive }) {
   view.style.height = 'auto';
   view.style.maxHeight = '52dvh';
   view.style.minHeight = '120px';
-  const descriptions = {
-    HiddenSurfaceRemovalAsset: 'Hidden surface data that Roblox uses to skip the parts of a character covered by clothing.',
-    PartOperationAsset: 'Solid modeling data for a union or negate part. Roblox stores its shape in its own format.',
-    RuntimePropertySet: 'Settings Roblox loads alongside a texture.',
-  };
   if (detail.ext === 'json') {
     const text = await (await fetch(fileUrl(detail.rel))).text();
     if (!alive()) return;
@@ -951,8 +929,6 @@ async function showData({ view, info, detail, alive }) {
   } else {
     view.append(el('div', { class: 'placeholder' }, icon('FileCode')));
   }
-  const known = (detail.classes || []).map(name => descriptions[name]).find(Boolean);
-  if (known) info.append(el('p', { class: 'note', text: known }));
   info.append(fileFacts(detail, [['Format', detail.ext.toUpperCase()], ['Contains', (detail.classes || []).join(', ') || null]]));
 }
 
@@ -1001,5 +977,4 @@ loadGames().then(async () => {
   status.textContent = `The asset list could not be loaded: ${err.message}`;
   status.classList.add('error');
   document.querySelector('.splash .progress').remove();
-  document.querySelector('.splash .turning').classList.remove('turning');
 });

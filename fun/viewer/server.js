@@ -15,11 +15,9 @@ const TEX_DIR = path.join(lib.VIEWER_DIR, 'tex');
 const BRAND_DIR = path.join(PLAY_DIR, BUILD_ID, 'assets');
 const ICON_DIR = path.join(lib.VIEWER_DIR, 'icons');
 const BRAND_FILES = {
-  'wordmark.png': path.join('loading', 'webblox-wordmark.png'),
   'BuilderSans-Regular.otf': path.join('loading', 'BuilderSans-Regular.otf'),
   'BuilderSans-Medium.otf': path.join('loading', 'BuilderSans-Medium.otf'),
   'BuilderSans-Bold.otf': path.join('loading', 'BuilderSans-Bold.otf'),
-  'favicon.svg': 'favicon.svg',
 };
 const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 

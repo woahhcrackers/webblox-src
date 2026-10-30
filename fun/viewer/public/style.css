@@ -73,30 +73,12 @@ button { cursor: pointer; }
 }
 
 .wordmark {
-  position: relative;
+  display: block;
   width: 100%;
-  aspect-ratio: 2418 / 366;
-  color: var(--text);
+  aspect-ratio: 320 / 60;
 }
 
-.wordmark::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: currentColor;
-  -webkit-mask: url('/brand/wordmark.png') center / 100% 100% no-repeat;
-  mask: url('/brand/wordmark.png') center / 100% 100% no-repeat;
-}
-
-.wordmark-mark {
-  position: absolute;
-  left: 69.148%;
-  top: 0;
-  width: 15.095%;
-  height: 100%;
-}
-
-.wordmark-mark svg, .mark svg { display: block; width: 100%; height: 100%; }
+.mark svg { display: block; width: 100%; height: 100%; }
 
 .turning { animation: turn 3s var(--turn) infinite; }
 
@@ -149,7 +131,7 @@ button { cursor: pointer; }
   background: radial-gradient(ellipse 58% 62% at 50% 50%, rgba(24, 25, 28, 0.94) 0%, rgba(24, 25, 28, 0.7) 68%, rgba(24, 25, 28, 0.42) 100%);
 }
 
-.splash-wordmark { width: min(280px, calc(100vw - 32px)); }
+.splash-wordmark { width: min(240px, calc(100vw - 32px)); }
 
 .progress {
   position: relative;
@@ -196,7 +178,7 @@ button { cursor: pointer; }
 
 .brand { display: flex; flex-direction: column; gap: 6px; margin: 0 8px 20px; }
 
-.brand .wordmark { width: 168px; }
+.brand .wordmark { width: 144px; }
 
 .brand-label { font-size: 15px; color: var(--muted); }
 
@@ -725,7 +707,7 @@ button { cursor: pointer; }
 @media (max-width: 1180px) {
   :root { --inspect: 400px; --side: 224px; }
 
-  .brand .wordmark { width: 152px; }
+  .brand .wordmark { width: 128px; }
 }
 
 @media (max-width: 900px) {

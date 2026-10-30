@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WebBlox Asset Viewer</title>
-  <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg">
+  <title>Roblox Asset Viewer</title>
+  <link rel="icon" href="/roblox/favicon.ico">
   <link rel="preload" href="/brand/BuilderSans-Regular.otf" as="font" type="font/otf" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.min.js" } }</script>
@@ -12,21 +12,21 @@
 </head>
 <body>
   <template id="mark-template">
-    <svg viewBox="157 157 710 710" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M307.201 157.281L157.281 716.799L716.799 866.719L866.719 307.201L307.201 157.281ZM569.242 611.157L412.893 569.242L454.807 412.893L611.219 454.807L569.242 611.157Z"/></svg>
+    <svg viewBox="0 0 56 56" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path fill="currentColor" d="M11.676 0 0 44.166 43.577 56l11.676-44.166zm20.409 35.827-12.177-3.308 3.264-12.342 12.182 3.308z"/></svg>
   </template>
 
-  <div class="splash" id="splash" role="status" aria-label="Loading WebBlox Asset Viewer">
+  <div class="splash" id="splash" role="status" aria-label="Loading Roblox Asset Viewer">
     <div class="splash-art" id="splash-art" aria-hidden="true"><img id="splash-image" alt=""></div>
     <div class="splash-shade" aria-hidden="true"></div>
-    <div class="wordmark splash-wordmark"><div class="wordmark-mark turning" data-mark></div></div>
+    <img class="wordmark splash-wordmark" src="/roblox/logo.svg" alt="Roblox">
     <div class="progress" aria-hidden="true"><span></span></div>
-    <p class="splash-status" id="splash-status">Opening your saved games…</p>
+    <p class="splash-status" id="splash-status">Loading…</p>
   </div>
 
   <div class="app" id="app">
     <aside class="side" id="side">
       <div class="brand">
-        <div class="wordmark" role="img" aria-label="WebBlox"><div class="wordmark-mark" data-mark></div></div>
+        <img class="wordmark" src="/roblox/logo.svg" alt="Roblox">
         <span class="brand-label">Asset Viewer</span>
       </div>
       <div class="game-picker">
