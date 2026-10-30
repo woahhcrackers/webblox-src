@@ -11,17 +11,18 @@ local UserGameSettings = UserSettings():GetService("UserGameSettings")
 local ENDPOINT = "https://apis.roblox.com/webblox/settings"
 
 local PRESETS = {
-	{ name = "Performance", fps = 60, resolution = 50, mesh = 0, msaa = "1", grass = false, quality = 1 },
-	{ name = "Balanced", fps = 60, resolution = 100, mesh = -1, msaa = "", grass = true, quality = 0 },
-	{ name = "Quality", fps = 60, resolution = 100, mesh = 3, msaa = "4", grass = true, quality = 10 },
+	{ name = "Performance", fps = 60, resolution = 75, mesh = 0, msaa = "1", grass = false, ui = "standard", quality = 1 },
+	{ name = "Balanced", fps = 60, resolution = 100, mesh = -1, msaa = "1", grass = true, ui = "sharp", quality = 0 },
+	{ name = "Quality", fps = 60, resolution = 100, mesh = 3, msaa = "4", grass = true, ui = "sharp", quality = 10 },
 }
 
 local ROWS = {
 	{
 		key = "resolution",
-		label = "Render Resolution",
+		label = "3D Resolution",
 		values = { 50, 60, 75, 85, 100 },
 		names = { "50%", "60%", "75%", "85%", "100%" },
+		description = "Scales the 3D scene. Menus and text stay sharp. Takes effect the next time you join an experience.",
 		rejoin = true,
 	},
 	{
@@ -49,6 +50,14 @@ local ROWS = {
 		label = "Grass",
 		values = { true, false },
 		names = { "On", "Off" },
+		rejoin = true,
+	},
+	{
+		key = "ui",
+		label = "Interface Resolution",
+		values = { "sharp", "standard" },
+		names = { "Sharp", "Standard" },
+		description = "Standard draws menus and text at 1x on high-DPI screens, which is faster. Takes effect the next time you join an experience.",
 		rejoin = true,
 	},
 }
@@ -183,7 +192,7 @@ local function addGraphicsRows(page)
 
 	local frames = {}
 	for _, row in ipairs(ROWS) do
-		local description = row.rejoin and "Takes effect the next time you join an experience." or nil
+		local description = row.description or (row.rejoin and "Takes effect the next time you join an experience." or nil)
 		local frame, _, selector = Utility:AddNewRow(
 			page,
 			row.label,

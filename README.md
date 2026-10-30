@@ -78,15 +78,20 @@ returns to it.
 Esc → Settings has WebBlox's rows next to Roblox's own graphics options. **Graphics Preset**
 sets all of them at once:
 
-| Preset | Quality | Resolution | Frame cap | Mesh detail | Anti-aliasing | Grass |
-|---|---|---|---|---|---|---|
-| Performance | Level 1 | 50% | 60 | Lowest | Off | Off |
-| Balanced | Automatic | 100% | 60 | Default | Default | On |
-| Quality | Level 10 | 100% | 60 | High | 4x | On |
+| Preset | Quality | 3D resolution | Interface | Frame cap | Mesh detail | Anti-aliasing | Grass |
+|---|---|---|---|---|---|---|---|
+| Performance | Level 1 | 75% | Standard | 60 | Lowest | Off | Off |
+| Balanced | Automatic | 100% | Sharp | 60 | Default | Off | On |
+| Quality | Level 10 | 100% | Sharp | 60 | High | 4x | On |
+
+3D Resolution scales only the 3D scene; menus and text are drawn separately and stay sharp.
+Interface Resolution set to Standard draws menus and text at 1x on high-DPI screens, which saves
+GPU time. Anti-aliasing (MSAA) is the most expensive option: turning it off cuts GPU time per
+frame by about a quarter.
 
 The frame cap changes immediately and controls the engine directly: the patched main loop runs
-one engine step per display frame, so the cap sets how often it renders. Resolution, mesh detail,
-anti-aliasing and grass apply on the next join. Settings are saved in the browser.
+one engine step per display frame, so the cap sets how often it renders. The other settings apply
+on the next join. Settings are saved in the browser.
 
 URL options:
 
@@ -94,7 +99,7 @@ URL options:
 |---|---|
 | `placeId=<id>` | Join this place instead of opening the home screen. |
 | `fps=<n>` | Frame cap. `fps=0` removes it. |
-| `renderScale=<n>` | Render resolution multiplier, overriding the setting. |
+| `renderScale=<n>` | Whole-canvas resolution multiplier, overriding Interface Resolution. |
 | `flag=Name=Value` | Override one engine flag for this load. Repeatable. |
 | `hud=1` | Frame-time overlay. `perfReport()` in the console prints the same numbers. |
 | `msaa=1`, `alpha=1`, `desync=1` | Restore WebGL context defaults that WebBlox turns off. |
