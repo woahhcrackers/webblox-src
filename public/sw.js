@@ -93,6 +93,11 @@ if (!NODE_MODE) {
   let routes = null;
   const loadRoutes = () => (routes ??= fetch('/gen/routes.json').then(r => r.json()));
 
+  const FRAME_PREFIX = '/__frame__/';
+  const IN_APP_UA = ' RobloxApp/0.745.0.7451145 (GlobalDist; RobloxDirectDownload)';
+  const FRAME_BLOCKING_HEADERS = ['x-frame-options', 'content-security-policy', 'content-security-policy-report-only'];
+  const FRAME_SCRIPT = `<script>(function(){var P=location.origin+'${FRAME_PREFIX}';function w(u){try{var x=new URL(u,document.baseURI);if(x.origin===location.origin||!/^https?:$/.test(x.protocol))return null;return P+x.href}catch(e){return null}}document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href]');if(!a||e.defaultPrevented||a.target==='_blank')return;var u=w(a.href);if(u){e.preventDefault();location.href=u}},true);document.addEventListener('submit',function(e){var f=e.target;if(!f||(f.method||'get').toLowerCase()!=='get')return;var u=w(f.action);if(u){e.preventDefault();location.href=u+(u.indexOf('?')<0?'?':'&')+new URLSearchParams(new FormData(f))}},true);['pushState','replaceState'].forEach(function(k){var o=history[k];history[k]=function(s,t,u){if(u!=null){var p=w(u);if(p)u=p.slice(location.origin.length)}return o.call(this,s,t,u)}})})()<\/script>`;
+
   function isolate(resp) {
     if (resp.type === 'opaque' || resp.type === 'opaqueredirect') return resp;
     const headers = new Headers(resp.headers);
@@ -119,6 +124,7 @@ if (!NODE_MODE) {
     const pathname = decodeURIComponent(url.pathname);
     const from = target => fetch(target, { headers: request.headers }).then(isolate);
 
+    if (pathname.startsWith(FRAME_PREFIX)) return frame(request, url);
     if (pathname.startsWith('/perf-collect/')) {
       return isolate(new Response('{}', { headers: { 'Content-Type': 'application/json' } }));
     }
@@ -136,29 +142,60 @@ if (!NODE_MODE) {
 
   // Cobalt's wisp client only works on a page, so every cross-origin request is handed to
   // the open window (js/upstream.js).
+  async function topPage() {
+    for (let i = 0; i < 50; i++) {
+      const pages = await self.clients.matchAll({ type: 'window' });
+      const page = pages.find(p => p.frameType === 'top-level');
+      if (page) return page;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    throw new Error('no window to relay through');
+  }
+
+  async function upstream(url, method, headers, body) {
+    const page = await topPage();
+    const reply = await new Promise((resolve, reject) => {
+      const ch = new MessageChannel();
+      const timer = setTimeout(() => reject(new Error('upstream timed out')), 120000);
+      ch.port1.onmessage = e => { clearTimeout(timer); resolve(e.data); };
+      page.postMessage(
+        { type: 'webblox-fetch', url, method, headers, body },
+        body && body.byteLength ? [ch.port2, body] : [ch.port2]
+      );
+    });
+    if (!reply.ok) throw new Error(reply.error);
+    return reply;
+  }
+
+  async function frame(request, url) {
+    const target = url.href.slice(self.location.origin.length + FRAME_PREFIX.length);
+    try {
+      const headers = {};
+      for (const [k, v] of request.headers) headers[k] = v;
+      headers['user-agent'] = navigator.userAgent + IN_APP_UA;
+      const reply = await upstream(target, 'GET', headers, null);
+      const out = new Headers(reply.headers);
+      for (const name of FRAME_BLOCKING_HEADERS) out.delete(name);
+      let body = reply.body;
+      if (/text\/html/i.test(out.get('content-type') || '')) {
+        let html = new TextDecoder().decode(reply.body);
+        const head = html.match(/<head[^>]*>/i);
+        const inject = `<base href="${target.replace(/"/g, '&quot;')}">${FRAME_SCRIPT}`;
+        html = head ? html.slice(0, head.index + head[0].length) + inject + html.slice(head.index + head[0].length) : inject + html;
+        body = new TextEncoder().encode(html);
+      }
+      return isolate(new Response(body, { status: reply.status, statusText: reply.statusText, headers: out }));
+    } catch (err) {
+      return text(502, `Could not load ${target}: ${err.message || err}`);
+    }
+  }
+
   async function relay(request) {
     try {
-      let page = null;
-      for (let i = 0; i < 50 && !page; i++) {
-        [page] = await self.clients.matchAll({ type: 'window' });
-        if (!page) await new Promise(r => setTimeout(r, 100));
-      }
-      if (!page) throw new Error('no window to relay through');
-
       const headers = {};
       for (const [k, v] of request.headers) headers[k] = v;
       const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
-
-      const reply = await new Promise((resolve, reject) => {
-        const ch = new MessageChannel();
-        const timer = setTimeout(() => reject(new Error('upstream timed out')), 120000);
-        ch.port1.onmessage = e => { clearTimeout(timer); resolve(e.data); };
-        page.postMessage(
-          { type: 'webblox-fetch', url: request.url, method: request.method, headers, body },
-          body && body.byteLength ? [ch.port2, body] : [ch.port2]
-        );
-      });
-      if (!reply.ok) throw new Error(reply.error);
+      const reply = await upstream(request.url, request.method, headers, body);
       const empty = [101, 204, 205, 304].includes(reply.status);
       return isolate(new Response(empty ? null : reply.body, {
         status: reply.status, statusText: reply.statusText, headers: reply.headers,

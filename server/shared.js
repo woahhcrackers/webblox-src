@@ -1,4 +1,7 @@
-const { PORT } = require('./config');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { PORT, BASE } = require('./config');
 
 const ISOLATION_HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin',
@@ -48,6 +51,29 @@ const SKIP_RESPONSE_HEADERS = new Set([
   'cross-origin-resource-policy', 'strict-transport-security',
 ]);
 
+const TOKEN_FILE = path.join(BASE, '.cache', 'proxy-token');
+const TOKEN_COOKIE = 'webblox_token';
+function loadToken() {
+  try {
+    const saved = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+    if (/^[A-Za-z0-9_-]{32,}$/.test(saved)) return saved;
+  } catch {}
+  const fresh = crypto.randomBytes(32).toString('base64url');
+  try {
+    fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true });
+    fs.writeFileSync(TOKEN_FILE, fresh, { mode: 0o600 });
+  } catch {}
+  return fresh;
+}
+const TOKEN = loadToken();
+const tokenCookie = () => `${TOKEN_COOKIE}=${TOKEN}; Path=/; Max-Age=31536000; SameSite=Strict; HttpOnly`;
+
+function hasToken(req) {
+  const value = readCookie(req, TOKEN_COOKIE);
+  if (!value || value.length !== TOKEN.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(value), Buffer.from(TOKEN));
+}
+
 const ROBLOX_HOST = /(^|\.)(roblox\.com|rbxcdn\.com|robloxlabs\.com)$/i;
 const COOKIE_HOST = /(^|\.)roblox\.com$/i;
 const CDN_ASSET_HOST = /(^|\.)(rbxcdn\.com|contentdelivery\.roblox\.com)$/i;
@@ -57,6 +83,8 @@ module.exports = {
   COOKIE_HOST,
   CDN_ASSET_HOST,
   readCookie,
+  hasToken,
+  tokenCookie,
   ISOLATION_HEADERS,
   ALLOWED_HOSTS,
   isTrustedRequest,

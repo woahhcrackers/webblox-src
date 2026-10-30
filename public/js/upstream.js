@@ -2,9 +2,6 @@
 // Roblox goes out through Cobalt's wisp client (cb_fetch). Holds the join, header and cache
 // logic the Node server handles in node mode.
 (() => {
-  const udmux = new Map(); // "host:port" -> { token, pepperId, tokenGenAlgorithm }
-  window.webblox = { udmux };
-
   const JAR_KEY = 'cobalt-cookies';
   const SESSION_DOMAINS = ['roblox.com', 'rbxcdn.com', 'robloxlabs.com'];
   const ROBLOX_HOST = /(^|\.)(roblox\.com|rbxcdn\.com|robloxlabs\.com)$/;
@@ -107,15 +104,21 @@
   }
 
   // --- join -----------------------------------------------------------------------
-  function rememberUdmuxToken(joinScript) {
-    const endpoint = joinScript && joinScript.UdmuxEndpoints && joinScript.UdmuxEndpoints[0];
-    if (!endpoint || !joinScript.TokenValue) return;
-    const token = Uint8Array.from(atob(joinScript.TokenValue), c => c.charCodeAt(0));
-    if (token.length !== 16) return;
-    udmux.set(`${endpoint.Address}:${endpoint.Port}`, {
-      token, pepperId: joinScript.PepperId || 0, tokenGenAlgorithm: joinScript.TokenGenAlgorithm || 0,
-    });
-    console.log('[local-relay] stored join token for', `${endpoint.Address}:${endpoint.Port}`);
+  function qdmuxFqdn(joinScript) {
+    const udmux = joinScript.UdmuxEndpoints && joinScript.UdmuxEndpoints[0];
+    const nst = String(joinScript.NetStackTokenValue || '');
+    if (!udmux || !nst || !joinScript.MachineAddress || !joinScript.NetStackPort) return null;
+    let token = nst.toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(token)) {
+      try { token = [...atob(nst)].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(''); } catch { return null; }
+    }
+    if (token.length !== 32) return null;
+    const octets = udmux.Address.split('.').map(Number);
+    if (octets.length !== 4 || octets.some(n => !(n >= 0 && n <= 255))) return null;
+    octets[3] += 1;
+    const hex = list => list.map(n => n.toString(16).padStart(2, '0')).join('');
+    const machine = joinScript.MachineAddress.split('.').map(Number);
+    return `${token}-${hex(machine)}-${Number(joinScript.NetStackPort).toString(16)}.${hex(octets)}.qdmux.roblox.com`;
   }
 
   async function wisp(url, init) {
@@ -137,15 +140,13 @@
       r = await wisp(url, { method, headers: spoofNativeUa(headers), body });
       json = null;
       try { json = JSON.parse(new TextDecoder().decode(r.body)); } catch {}
-      if (r.status === 200 && json && json.joinScript) {
-        rememberUdmuxToken(json.joinScript);
-        // Non-web joins return gameFqdn=null, which makes the engine try "https://nil:port".
-        const ep = json.joinScript.UdmuxEndpoints && json.joinScript.UdmuxEndpoints[0];
-        if (ep && !json.joinScript.gameFqdn) json.joinScript.gameFqdn = ep.Address;
+    }
+    if (r.status === 200 && json && json.joinScript && !json.joinScript.gameFqdn) {
+      const fqdn = qdmuxFqdn(json.joinScript);
+      if (fqdn) {
+        json.joinScript.gameFqdn = fqdn;
         r.body = new TextEncoder().encode(JSON.stringify(json)).buffer;
       }
-    } else if (r.status === 200 && json && json.joinScript) {
-      rememberUdmuxToken(json.joinScript);
     }
     return r;
   }

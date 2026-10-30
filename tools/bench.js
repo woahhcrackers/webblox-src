@@ -42,6 +42,14 @@ for (let i = 0; i < args.length; i++) {
 
 const agent = new http.Agent({ keepAlive: true, maxSockets: 64 });
 
+let proxyToken = null;
+function tokenCookie() {
+  if (proxyToken === null) {
+    try { proxyToken = fs.readFileSync(path.join(BASE, '.cache', 'proxy-token'), 'utf8').trim(); } catch { proxyToken = ''; }
+  }
+  return proxyToken ? `webblox_token=${proxyToken}` : '';
+}
+
 // Bundle filenames contain spaces and other characters that must be escaped; proxy URLs
 // must be passed through untouched because they carry their own query string.
 function requestPath(pathname) {
@@ -55,7 +63,7 @@ function request(pathname, { method = 'GET', headers = {}, body = null, timeout 
     const started = process.hrtime.bigint();
     const req = http.request({
       host: '127.0.0.1', port: PORT, path: target, method, agent,
-      headers: { 'Accept-Encoding': 'gzip, zstd', ...headers },
+      headers: { 'Accept-Encoding': 'gzip, zstd', Cookie: tokenCookie(), ...headers },
     }, res => {
       let bytes = 0;
       const chunks = [];

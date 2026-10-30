@@ -1,6 +1,3 @@
-const fs = require('fs');
-const path = require('path');
-const { BASE } = require('./config');
 const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS } = require('./shared');
 const { storeCookies } = require('./session');
 
@@ -15,23 +12,6 @@ function spoofNativeUa(headers) {
   return copy;
 }
 
-// UDMUX requires the per-join token in the 32-byte routing header the engine emits.
-// The local-relay path leaves those 16 bytes zeroed, so the relay patches them in.
-const udmuxTokens = new Map(); // "host:port" -> { token, pepperId, tokenGenAlgorithm, at }
-const TOKEN_TTL_MS = 10 * 60 * 1000;
-
-try { fs.unlinkSync(path.join(BASE, '.cache', 'udmux-tokens.json')); } catch {}
-
-function lookupUdmuxToken(key) {
-  const info = udmuxTokens.get(key);
-  if (!info) return null;
-  if (Date.now() - info.at > TOKEN_TTL_MS) {
-    udmuxTokens.delete(key);
-    return null;
-  }
-  return info;
-}
-
 function qdmuxFqdn(joinScript) {
   const udmux = joinScript.UdmuxEndpoints && joinScript.UdmuxEndpoints[0];
   const nst = String(joinScript.NetStackTokenValue || '');
@@ -44,22 +24,6 @@ function qdmuxFqdn(joinScript) {
   const hex = list => list.map(n => n.toString(16).padStart(2, '0')).join('');
   const machine = joinScript.MachineAddress.split('.').map(Number);
   return `${token}-${hex(machine)}-${Number(joinScript.NetStackPort).toString(16)}.${hex(octets)}.qdmux.roblox.com`;
-}
-
-function rememberUdmuxToken(joinScript) {
-  const endpoint = joinScript && joinScript.UdmuxEndpoints && joinScript.UdmuxEndpoints[0];
-  const tokenValue = joinScript && joinScript.TokenValue;
-  if (!endpoint || !tokenValue) return;
-  const token = Buffer.from(tokenValue, 'base64');
-  if (token.length !== 16) return;
-  const key = `${endpoint.Address}:${endpoint.Port}`;
-  udmuxTokens.set(key, {
-    token,
-    pepperId: joinScript.PepperId || 0,
-    tokenGenAlgorithm: joinScript.TokenGenAlgorithm || 0,
-    at: Date.now()
-  });
-  console.log('[local-relay] stored join token for', key, 'pepper:', joinScript.PepperId);
 }
 
 // Never log join credentials: responses carry ClientTicket and TokenValue.
@@ -101,9 +65,8 @@ async function handleGameJoin(req, res, targetUrl, headers, body) {
   console.log('[gamejoin] rbx-user-agent:', headers['rbx-user-agent'] || '(none)');
   console.log('[gamejoin] user-agent:', (headers['user-agent'] || '(none)').slice(0, 200));
 
-  // Prefer the web join: the client is a web client, and once the relay handled the
-  // 24-byte UDMUX reply header correctly its token routes fine. Places that refuse the
-  // web client fall back to the native UA below. NATIVE_JOIN=1 forces native first.
+  // Prefer the web join: the client is a web client. Places that refuse the web client
+  // fall back to the native UA below. NATIVE_JOIN=1 forces native first.
   const forceNative = process.env.NATIVE_JOIN === '1';
   const firstHeaders = forceNative ? spoofNativeUa(headers) : headers;
   if (forceNative) console.log('[gamejoin] NATIVE_JOIN=1, using native UA');
@@ -123,7 +86,7 @@ async function handleGameJoin(req, res, targetUrl, headers, body) {
     try {
       const json = JSON.parse(text);
       if (json.joinScript) {
-        // Web join worked — keep it, WebTransport is faster than the UDP relay.
+        // Web join worked — keep it.
       } else if (!forceNative && (json.status === 6 || json.status === 12 ||
                  (json.message && /permission|not allowed|playtesters|unable to join/i.test(json.message)))) {
         isPermissionError = true;
@@ -149,7 +112,6 @@ async function handleGameJoin(req, res, targetUrl, headers, body) {
     try {
       const json = JSON.parse(text);
       if (json.joinScript) {
-        rememberUdmuxToken(json.joinScript);
         const fqdn = !json.joinScript.gameFqdn && qdmuxFqdn(json.joinScript);
         if (fqdn) {
           json.joinScript.gameFqdn = fqdn;
@@ -175,5 +137,4 @@ async function handleGameJoin(req, res, targetUrl, headers, body) {
 
 module.exports = {
   handleGameJoin,
-  lookupUdmuxToken,
 };

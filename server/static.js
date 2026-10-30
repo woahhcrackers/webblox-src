@@ -2,8 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const { PORT, BASE, PUBLIC_DIR, BUILD_ID, PLAY_DIR, ENGINE_DIR, WEBCLIENT_PREFIX, INDEX_FILE } = require('./config');
-const { ISOLATION_HEADERS } = require('./shared');
+const { BASE, PUBLIC_DIR, BUILD_ID, PLAY_DIR, ENGINE_DIR, WEBCLIENT_PREFIX, INDEX_FILE } = require('./config');
+const { ISOLATION_HEADERS, hasToken, tokenCookie } = require('./shared');
 const { clientId, newClientCookie } = require('./delivered');
 
 // Dropped in as a preload so the 30 MB compressed engine download starts during HTML parse
@@ -22,31 +22,10 @@ function injectServerMarker(buf) {
   return Buffer.from(html.slice(0, cut) + SERVER_MARKER + html.slice(cut));
 }
 
-// The engine's transport block hardcodes its relay at ws://localhost:3000/local-relay. That URL
-// can only work for the process that served the join: the UDMUX token map is per-process memory,
-// and /local-relay is pinned to this server's own origin by ALLOWED_HOSTS. A page served from any
-// other port dialled 3000, had the upgrade refused, and the join died with error 279 ("no response
-// from server"). Rewrite the literal so the relay always follows the page's own origin.
-const RELAY_URL_LITERAL = '"ws://localhost:3000/local-relay"';
-const RELAY_URL_EXPR = '((location.protocol==="https:"?"wss://":"ws://")+location.host+"/local-relay")';
-// The WHIP endpoint is hardcoded as well, and whip.js forwards every channel to a relay in
-// this server. That relay must be *this* process, because the UDMUX token map is per-process. Tag the
-// URL with this server's port so whip pins each session to the process that served its join.
-const WHIP_URL_LITERAL = '"http://localhost:4308/whip"';
-
-function rewriteEngineUrls(buf) {
-  let text = buf.toString('utf8');
-  if (!text.includes(RELAY_URL_LITERAL) && !text.includes(WHIP_URL_LITERAL)) return buf;
-  text = text.split(RELAY_URL_LITERAL).join(RELAY_URL_EXPR);
-  text = text.split(WHIP_URL_LITERAL).join(`"http://localhost:4308/whip?relay=${PORT}"`);
-  return Buffer.from(text);
-}
-
 // Bodies this server rewrites get their own validator, so a cached copy of the file as it
 // sits on disk can never be served in place of the rewritten one.
 function bodyVariant(filePath) {
   if (filePath.endsWith('WebClient.js')) return '-x';
-  if (filePath.endsWith('WasmPlayer.js')) return '-r';
   if (filePath === INDEX_FILE) return '-s';
   return '';
 }
@@ -188,17 +167,8 @@ function cacheableAsset(filePath) {
   return filePath.startsWith(ENGINE_DIR) || filePath.startsWith(PLAY_DIR);
 }
 
-let engineServeLogged = false;
-
 function transformBody(filePath, buf) {
   if (filePath.endsWith('WebClient.js')) return Buffer.concat([Buffer.from(XHR_INTERCEPTOR), buf]);
-  if (filePath.endsWith('WasmPlayer.js')) {
-    if (!engineServeLogged) {
-      engineServeLogged = true;
-      console.log(`[engine] WasmPlayer.js rewritten: whip pinned to ?relay=${PORT}, relay follows page origin`);
-    }
-    return rewriteEngineUrls(buf);
-  }
   if (filePath === INDEX_FILE) return injectServerMarker(buf);
   return buf;
 }
@@ -379,10 +349,7 @@ async function sendFile(req, res, filePath) {
   const variant = bodyVariant(filePath) + (encoding ? `-${encoding}` : '');
   const headers = {
     'Content-Type': mime,
-    // The engine script is rewritten per process, so it must never be reused from a cache.
-    'Cache-Control': filePath.endsWith('WasmPlayer.js')
-      ? 'no-store'
-      : immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
     'ETag': `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}${variant}"`,
     'Last-Modified': stat.mtime.toUTCString(),
     ...ISOLATION_HEADERS,
@@ -394,6 +361,7 @@ async function sendFile(req, res, filePath) {
     const cookie = (req.headers.cookie || '').match(EPOCH_COOKIE_PATTERN);
     const cookies = [];
     if (!clientId(req)) cookies.push(newClientCookie());
+    if (!hasToken(req)) cookies.push(tokenCookie());
     if (!cookie || cookie[1] !== epoch) {
       staleBundle = true;
       headers['Clear-Site-Data'] = '"cache"';

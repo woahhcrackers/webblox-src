@@ -14,7 +14,25 @@
       var timer = setInterval(function () {
         if (write()) clearInterval(timer);
       }, 20);
-      scheme.addEventListener('change', write);
+      var stage = '';
+      var pending = false;
+      var onLauncher = function () { return /LuaApp$/.test(stage); };
+      ['log', 'info', 'warn', 'error'].forEach(function (level) {
+        var original = console[level];
+        console[level] = function () {
+          var match = typeof arguments[0] === 'string' && arguments[0].match(/setStage: \(stage:([A-Za-z]+)\)/);
+          if (match) {
+            stage = match[1];
+            if (pending && onLauncher()) location.reload();
+          }
+          return original.apply(console, arguments);
+        };
+      });
+      scheme.addEventListener('change', function () {
+        write();
+        if (onLauncher()) location.reload();
+        else pending = true;
+      });
     })();
   </script>
   <script>
@@ -34,11 +52,10 @@
         else console.warn('[local] ?mode=node needs the Node server; serving from a static host, so wisp it is');
       }
       window.WEBLOX_MODE = mode;
-      if (mode === 'node') {
-        window.__webbloxWebViewUrl = function (url) {
-          return /^https?:\/\//i.test(url) ? location.origin + '/__proxy__/' + url : url;
-        };
-      }
+      var framePrefix = mode === 'node' ? '/__proxy__/' : '/__frame__/';
+      window.__webbloxWebViewUrl = function (url) {
+        return /^https?:\/\//i.test(url) ? location.origin + framePrefix + url : url;
+      };
       document.documentElement.setAttribute('data-mode', mode);
       // Older builds saved the choice here; it no longer decides anything, so clear the
       // leftover rather than leaving a key that looks like it still works.
@@ -559,7 +576,6 @@
           await loadScript('/cobalt/cobalt.js');
           if (window.CobaltIframe) window.CobaltIframe.wispUrl = (window.COBALT_WISP_URLS || [])[0];
           await loadScript('/js/upstream.js');
-          await loadScript('/js/relay.js');
         } catch (err) {
           console.error('[local] wisp transport failed to load:', err);
           return;

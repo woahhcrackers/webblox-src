@@ -1,31 +1,48 @@
 const fs = require('fs');
 const path = require('path');
-const { PUBLIC_DIR } = require('./config');
+const zlib = require('zlib');
+const crypto = require('crypto');
+const { BASE, PUBLIC_DIR } = require('./config');
 const { ISOLATION_HEADERS, readBody } = require('./shared');
 
-// Shared shader warm-up list. Pages report the programs the engine links; the list is served
-// as a static file, so every browser (and every fresh clone, once it is committed) pre-links
-// them on its first join instead of only after it has played once.
-const SHADER_FILE = path.join(PUBLIC_DIR, 'gen', 'shader-warmup.json');
+// Shared shader warm-up list. The list in public/gen ships with the repo and is what a static host
+// serves; programs this server learns while you play are kept in .cache, so the tracked file only
+// changes when someone updates it on purpose. Node mode serves both merged.
+const SHIPPED_FILE = path.join(PUBLIC_DIR, 'gen', 'shader-warmup.json');
+const LOCAL_FILE = path.join(BASE, '.cache', 'shader-warmup.json');
 const SHADER_LIMIT = 4000;
 const SHADER_SOURCE_MAX = 256 * 1024;
 const BODY_LIMIT = 32 * 1024 * 1024;
 
 let programs = null;
-let count = 0;
+let local = null;
 let saving = false;
 let dirty = false;
+let served = null;
+
+function readPrograms(file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (data && data.programs && typeof data.programs === 'object') return data.programs;
+  } catch {}
+  return {};
+}
 
 function load() {
   if (programs) return;
-  programs = new Map();
-  try {
-    const data = JSON.parse(fs.readFileSync(SHADER_FILE, 'utf8'));
-    if (data && data.programs && typeof data.programs === 'object') {
-      for (const [key, rec] of Object.entries(data.programs)) programs.set(key, rec);
-    }
-  } catch {}
-  count = programs.size;
+  programs = new Map(Object.entries(readPrograms(SHIPPED_FILE)));
+  local = new Map();
+  for (const [key, rec] of Object.entries(readPrograms(LOCAL_FILE))) {
+    if (programs.has(key)) continue;
+    programs.set(key, rec);
+    local.set(key, rec);
+  }
+}
+
+function sortedObject(map) {
+  const out = {};
+  for (const key of [...map.keys()].sort()) out[key] = map.get(key);
+  return out;
 }
 
 async function save() {
@@ -37,17 +54,44 @@ async function save() {
   try {
     do {
       dirty = false;
-      const sorted = {};
-      for (const key of [...programs.keys()].sort()) sorted[key] = programs.get(key);
-      const tmp = SHADER_FILE + '.tmp';
-      await fs.promises.writeFile(tmp, JSON.stringify({ version: 1, programs: sorted }));
-      await fs.promises.rename(tmp, SHADER_FILE);
+      await fs.promises.mkdir(path.dirname(LOCAL_FILE), { recursive: true });
+      const tmp = LOCAL_FILE + '.tmp';
+      await fs.promises.writeFile(tmp, JSON.stringify({ version: 1, programs: sortedObject(local) }));
+      await fs.promises.rename(tmp, LOCAL_FILE);
     } while (dirty);
   } catch (err) {
-    console.error('[shaders] could not save the warm-up list:', err.message);
+    console.error('[shaders] could not save the local warm-up list:', err.message);
   } finally {
     saving = false;
   }
+}
+
+function gzipAsync(buf) {
+  return new Promise((resolve, reject) => zlib.gzip(buf, { level: 6 }, (err, out) => (err ? reject(err) : resolve(out))));
+}
+
+async function serveShaderList(req, res) {
+  load();
+  if (!served) {
+    const body = Buffer.from(JSON.stringify({ version: 1, programs: sortedObject(programs) }));
+    served = { body, gzip: gzipAsync(body), etag: `"shaders-${crypto.createHash('sha1').update(body).digest('base64url').slice(0, 16)}"` };
+  }
+  const { body, etag } = served;
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache', ETag: etag, ...ISOLATION_HEADERS };
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  let payload = body;
+  if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    payload = await served.gzip;
+    headers['Content-Encoding'] = 'gzip';
+    headers.Vary = 'Accept-Encoding';
+  }
+  headers['Content-Length'] = payload.length;
+  res.writeHead(200, headers);
+  res.end(req.method === 'HEAD' ? undefined : payload);
 }
 
 async function handleShaderPost(req, res) {
@@ -61,23 +105,26 @@ async function handleShaderPost(req, res) {
   load();
   let added = 0;
   for (const rec of Array.isArray(incoming) ? incoming : []) {
-    if (count >= SHADER_LIMIT) break;
+    if (programs.size >= SHADER_LIMIT) break;
     if (!rec || typeof rec.key !== 'string' || !/^[0-9a-f]{16}$/.test(rec.key) || programs.has(rec.key)) continue;
     if (typeof rec.vs !== 'string' || typeof rec.fs !== 'string') continue;
     if (rec.vs.length > SHADER_SOURCE_MAX || rec.fs.length > SHADER_SOURCE_MAX) continue;
     const attribs = Array.isArray(rec.attribs) ? rec.attribs.filter(a => typeof a === 'string' && a.length < 256) : [];
-    programs.set(rec.key, { vs: rec.vs, fs: rec.fs, attribs });
-    count++;
+    const entry = { vs: rec.vs, fs: rec.fs, attribs };
+    programs.set(rec.key, entry);
+    local.set(rec.key, entry);
     added++;
   }
   if (added) {
-    console.log(`[shaders] added ${added} program(s) to the warm-up list (${count} total)`);
+    served = null;
+    console.log(`[shaders] added ${added} program(s) to the warm-up list (${programs.size} total)`);
     save();
   }
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
-  res.end(JSON.stringify({ added, total: count }));
+  res.end(JSON.stringify({ added, total: programs.size }));
 }
 
 module.exports = {
   handleShaderPost,
+  serveShaderList,
 };

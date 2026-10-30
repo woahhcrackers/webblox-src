@@ -214,6 +214,9 @@ local function addGraphicsRows(page)
 	if page.FramerateCapFrame then
 		page.FramerateCapFrame.Visible = false
 	end
+	pcall(function()
+		UserGameSettings.FramerateCap = 240
+	end)
 
 	local presetAnchor = page.GraphicsEnablerFrame or page.GraphicsQualityFrame
 	if presetAnchor then

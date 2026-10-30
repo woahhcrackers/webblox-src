@@ -1,11 +1,10 @@
 const http = require('http');
 const { PORT, BUILD_ID, ENGINE_VERSION } = require('./config');
-const { ISOLATION_HEADERS, isTrustedRequest } = require('./shared');
+const { ISOLATION_HEADERS, isTrustedRequest, hasToken } = require('./shared');
 const { sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, warmStatic, METADATA_FILE, assetStats, fileCacheMB } = require('./static');
 const { proxyStats, inflight, residentMB } = require('./proxy-cache');
 const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } = require('./proxy');
-const { handleShaderPost } = require('./shader-list');
-const { attachRelay, startWhipBridge } = require('./relay');
+const { handleShaderPost, serveShaderList } = require('./shader-list');
 const { isEngineSettingsUrl, handleEngineSettings, handlePageSettings } = require('./settings');
 
 const server = http.createServer((req, res) => {
@@ -18,6 +17,12 @@ const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, { ...ISOLATION_HEADERS, 'Access-Control-Max-Age': '86400' });
     res.end();
+    return;
+  }
+
+  if (/^\/(__proxy__\/|__settings|__shaders|__assets)/.test(req.url) && !hasToken(req)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain', ...ISOLATION_HEADERS });
+    res.end('Missing WebBlox token: reload the page served by this server');
     return;
   }
 
@@ -96,6 +101,15 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (urlPath === '/gen/shader-warmup.json' && (req.method === 'GET' || req.method === 'HEAD')) {
+    serveShaderList(req, res).catch(err => {
+      console.error('[shaders] serve failed:', err.message);
+      if (!res.headersSent) res.writeHead(500, ISOLATION_HEADERS);
+      res.end();
+    });
+    return;
+  }
+
   if (urlPath === '/__shaders' && req.method === 'POST') {
     handleShaderPost(req, res).catch(err => {
       console.error('[shaders] merge failed:', err.message);
@@ -144,8 +158,6 @@ server.keepAliveTimeout = 65 * 1000;
 server.headersTimeout = 70 * 1000;
 server.on('connection', (socket) => { try { socket.setNoDelay(true); } catch {} });
 
-attachRelay(server);
-
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`\nWebBlox server running at:\n`);
   console.log(`  http://localhost:${PORT}/`);
@@ -153,7 +165,6 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`Engine: ${ENGINE_VERSION}`);
   console.log(`Build:  ${BUILD_ID}\n`);
   warmStatic();
-  if (process.env.WHIP === '1') startWhipBridge();
   pruneEncodedCache();
   warmEncodedAssets();
 

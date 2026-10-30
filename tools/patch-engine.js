@@ -489,12 +489,13 @@ function patchWording() {
   patchStrings('Loader patches in WasmPlayer.js', 'WasmPlayer.js', WORDING);
 }
 
-const WEBVIEW = [
+const WEBCLIENT = [
+  ['function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var r=1,t=0;e.port1.onmessage=async function(){var n=performance.now()-t;n<r&&await new Promise(function(a){setTimeout(a,r-n)}),t=performance.now();try{await l._main_loop_iteration()}catch(a){console.error("main_loop_iteration threw",a)}e.port2.postMessage(0)},e.port2.postMessage(0)}}', 'function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var b=!1,t=0,f=typeof requestAnimationFrame=="function"&&typeof document!="undefined";async function k(){if(b)return;b=!0;try{await l._main_loop_iteration()}catch(a){console.error("main_loop_iteration threw",a)}t=performance.now(),b=!1}function d(){requestAnimationFrame(d),k()}e.port1.onmessage=function(){(!f||document.hidden||performance.now()-t>100)&&k(),setTimeout(function(){e.port2.postMessage(0)},16)},f&&requestAnimationFrame(d),e.port2.postMessage(0)}}', 1],
   ['console.log("[WebView JS] Setting iframe src to:",s),D.src=s', 'console.log("[WebView JS] Setting iframe src to:",s),D.src=window.__webbloxWebViewUrl?window.__webbloxWebViewUrl(s):s', 1],
 ];
 
-function patchWebView() {
-  patchStrings('Web views through the proxy', 'WebClient.js', WEBVIEW);
+function patchWebClient() {
+  patchStrings('WebClient.js patches (web views, main loop)', 'WebClient.js', WEBCLIENT);
 }
 
 const BACKPORT_DIR = path.join(__dirname, 'backport');
@@ -743,7 +744,7 @@ const steps = [
   () => patchModelFile(path.join('ExtraContent', 'models', 'InExperience', 'InExperience.rbxm'), SCRIPT_REPLACEMENTS),
   patchFlags,
   patchWording,
-  patchWebView,
+  patchWebClient,
 ];
 
 console.log(`${CHECK ? 'Checking' : 'Patching'} ${path.relative(ROOT, BUNDLE) || BUNDLE}`);

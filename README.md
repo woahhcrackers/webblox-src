@@ -24,12 +24,10 @@ Requirements:
 - macOS, Windows or Linux
 
 ```bash
-npm install
-```
-
-```bash
 npm start
 ```
+
+There are no packages to install.
 
 Open `http://localhost:3000/` for the home screen, or `http://localhost:3000/?placeId=<id>` to
 join a place directly. With no session, the engine shows Roblox's sign-in page; Quick Sign In
@@ -86,8 +84,9 @@ sets all of them at once:
 | Balanced | Automatic | 100% | 60 | Default | Default | On |
 | Quality | Level 10 | 100% | 60 | High | 4x | On |
 
-The frame cap changes immediately. Resolution, mesh detail, anti-aliasing and grass apply on
-the next join. Settings are saved in the browser.
+The frame cap changes immediately and controls the engine directly: the patched main loop runs
+one engine step per display frame, so the cap sets how often it renders. Resolution, mesh detail,
+anti-aliasing and grass apply on the next join. Settings are saved in the browser.
 
 URL options:
 
@@ -112,10 +111,6 @@ URL options:
 | `NATIVE_JOIN=1` | Try the native identity before the web one when joining. |
 | `PROXY_LOG=1` | Log every proxied request. Failed requests are always logged. |
 | `ASSET_LOG=1` | Log asset ids Roblox refuses. `GET /__assets` lists them. |
-| `WHIP=1` | Start the WHIP bridge on port 4308. Only older engine builds use it. |
-
-The `RELAY_*` and `WHIP_*` variables belong to the previous build's UDP relay, which is still in
-the repo but unused.
 
 ## Engine fixes
 
@@ -128,6 +123,12 @@ the repo but unused.
   to Roblox's CoreScript bytecode and placed in `InExperience.rbxm`.
 - **Branding.** The WebBlox logo and wordmarks, plus the loader text in `WasmPlayer.js`.
 - **Sky textures** repaired after UTF-8 mangling.
+- **Main loop.** `WebClient.js` drove the engine from a 1 ms message loop, thousands of times a
+  second. It now runs one step per `requestAnimationFrame`, with a 16 ms timer only while the tab
+  is hidden. On the idle home screen that cut main-thread time from 184–258 to 74–111 ms per
+  second, and frame time p95 from 32.6 to 17.2 ms (every frame on time at 60 Hz).
+- **Web views.** The web view iframe loads through the proxy (`/__proxy__/` in node mode,
+  `/__frame__/` through the service worker in wisp mode).
 - **Flag overrides** in `WebFlags.json`:
   - `FFlagUIGpuGradient12=False`. The GPU gradient path draws nothing in WebGL, which hid
     buttons and panels.
@@ -143,13 +144,15 @@ The page fixes a few things on its own:
 - [perf.js](public/js/perf.js) creates the WebGL2 context without MSAA or alpha but keeps the
   stencil buffer, which the engine's UI clipping needs.
 - [shaders.js](public/js/shaders.js) pre-links known shader programs in parallel, which removes
-  the multi-second freeze on joins.
+  the multi-second freeze on joins. The shipped list is `public/gen/shader-warmup.json`; programs
+  the server learns while you play go to `.cache/shader-warmup.json` and are served merged with it.
 - `index.html` keeps the text-input elements on Roblox's own CSS.
 
 The proxy also turns on web views in the app policy
 (`apis.roblox.com/guac-v2/v1/bundles/app-policy`), so Settings and its pages open.
 
-The home screen follows your device's light or dark theme. The web engine has no system-theme
+The home screen follows your device's light or dark theme, and switches when you change it (the
+page reloads on the launcher; in a game it waits until you return to the launcher). The web engine has no system-theme
 support of its own, so the patch tool gives `SystemThemeService` a provider that reads one value
 from memory, and `index.html` writes `prefers-color-scheme` there (1 light, 2 dark). Two small
 bytecode edits in `UniversalApp.rbxm` make the launcher start from that system theme. Theme
@@ -158,26 +161,33 @@ not persist app storage, so the next launch starts from the device theme again.
 
 ## Updating the engine
 
-1. Download the new bundle into
-   `public/setup.rbxcdn.com/webclient/version-<hash>-RobloxWebClient/`: the files in its
-   `WebClient.metadata.json` plus `WasmPlayer.js`, `WebClient.js`, `WebClient.wasm`,
-   `audio-processor-fast.js` and `shaders/shaders_glsles3_web.pack`.
-2. Update the version in `server/config.js`, `tools/prep.js`, `tools/bench.js`,
-   `tools/patch-engine.js` and `public/index.html`, then run `npm run prep`.
+`npm run update-engine` compares WebBlox's engine with Roblox's current web client build
+(`clientsettingscdn.roblox.com/v2/client-version/WebClientApp`). With `--download` it fetches the
+new bundle next to the current one, runs `patch-engine --check` against it and lists the files that
+still name the old version.
+
+1. Download the new bundle with `npm run update-engine -- --download`.
+2. Update the version in the files it lists, then run `npm run prep`.
 3. If the build still lacks the home screen, re-derive the backport. Keep the previous
    `WebClient.wasm` next to the new one, run `wasm-tools print` on both, then run the scripts
    in [tools/backport](tools/backport) in this order: `index_funcs.py`, `mkimage.py`,
    `match.py`, `match2.py`, `constmap.py`, `constmap2.py`, `port.py`, `build.py`. `port.py`
    lists what it can't map instead of guessing.
-4. Run `npm run patch -- --check`, then `npm run patch`. The sprite rects and bytecode patterns
-   are tied to the build, so steps that no longer match fail and need re-measuring.
+4. Run `npm run patch -- --check`, then `npm run patch`. The sprite rects, bytecode patterns and
+   the system theme provider (`SYSTEM_THEME`) are tied to the build, so steps that no longer match
+   fail and need re-measuring.
+5. Run `npm run smoke`. It starts its own server and a headless Chrome, checks that the patches
+   are applied, the launcher starts, the theme reaches the engine, and (signed in) that web views
+   work, and saves a screenshot to `.cache/smoke.png`. Set `CHROME_PATH` if Chrome is not found,
+   and pass `--headed` to watch it.
 
 ## Wisp mode
 
 `?mode=wisp` runs without the Node server. Any static host serving `public/` works. Roblox
 requests then go through a public wisp relay listed in `public/cobalt/wisps.js`, and your session
 is stored in the browser's `localStorage`. **The relay sees your requests and your session
-cookie in plain text.** Use node mode with a real account.
+cookie in plain text.** Use node mode with a real account. Web views (Settings pages, challenges)
+load through the service worker at `/__frame__/`.
 
 ## Troubleshooting
 
@@ -197,6 +207,9 @@ Open issues are in [TODO.md](TODO.md).
 - `.roblosecurity` is a full account session. It's git-ignored and saved with owner-only
   permissions. Don't share it.
 - The server listens on `127.0.0.1` only and rejects non-local Host and Origin headers.
+- `/__proxy__/`, `/__settings`, `/__shaders` and `/__assets` need a token that the page receives as
+  an HttpOnly cookie, so other programs on the machine can't use your session through the proxy.
+  The token is kept in `.cache/proxy-token`; delete it to rotate it.
 - The browser never sees your cookie in node mode. Logs leave out tickets, tokens and
   signatures.
 - HAR exports from DevTools include your cookies. Don't commit them.
@@ -207,7 +220,7 @@ Open issues are in [TODO.md](TODO.md).
 webblox/
 ├── public/                 site root: index.html, sw.js, js/, gen/, the engine bundle
 ├── server/                 Node server: proxy, join, settings, static files, cache
-├── tools/                  patch-engine.js, prep.js, bench.js, lua/, backport/
+├── tools/                  patch-engine.js, smoke.js, update-engine.js, prep.js, bench.js, lua/, backport/
 ├── art/                    logo and loader artwork used by the patch tool
 └── bench/                  benchmark results from tools/bench.js
 ```

@@ -5,10 +5,8 @@
     "start": "node server",
     "patch": "node tools/patch-engine.js",
     "prep": "node tools/prep.js",
-    "bench": "node tools/bench.js"
-  },
-  "dependencies": {
-    "werift": "^0.25.2",
-    "ws": "^8.22.0"
+    "bench": "node tools/bench.js",
+    "smoke": "node tools/smoke.js",
+    "update-engine": "node tools/update-engine.js"
   }
 }

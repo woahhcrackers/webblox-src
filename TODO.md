@@ -8,10 +8,12 @@ issues below are the remaining gap against native.
 
 ## Open — engine build `version-75f1039cb4964863`
 
-### 19. Retire the relay path
-This build connects over WebTransport directly, so `server/relay.js`, `server/whip.js`, the UDMUX
-token store and `public/js/relay.js` are unused. Keep them until a few more builds confirm the
-direct path, then delete them and the README's relay section.
+### Persist the launcher's app storage
+Theme choices and other launcher settings reset on every reload. AppStorageService writes
+`appStorage.json` to the engine's in-memory filesystem; the only persistent storage the web build
+has is the `rbx_opfs_*` key-value store, and the HTTP cache (`10_`/`11_` keys) is its only user.
+Fixing it means finding AppStorage's C++ load and save routines and routing them to
+`rbx_opfs_get`/`rbx_opfs_set` from spliced wasm, the way `patchSystemTheme` adds functions.
 
 ### 20. Watch the qdmux hostname rule
 Native joins get a `gameFqdn` built in `server/join.js`, with the edge taken as the UDMUX address
@@ -156,8 +158,7 @@ it ever fails to grow. Add texture/asset eviction only if a leak is measured.
 **Network / proxy** — **dedupe done** (single-flight per cache key: measured 40 concurrent
 duplicate requests → 1 upstream call) and **immutable CDN GETs are now browser-cacheable**
 (`max-age=604800` for `rbxcdn.com`). Still open: log the real cache hit rate over a full
-session and review per-host TTLs. On the relay, try `RELAY_RCVBUF`/`RELAY_SNDBUF` tuning and
-batched WebSocket writes instead of one syscall per datagram.
+session and review per-host TTLs.
 
 **Rule:** every item lands with a before/after number in the README, otherwise it does not
 land.
