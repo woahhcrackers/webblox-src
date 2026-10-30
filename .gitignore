@@ -4,6 +4,7 @@
 # Installed dependencies and derived caches
 node_modules/
 .cache/
+game-cache/
 
 # Debug output
 *.log

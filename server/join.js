@@ -1,5 +1,7 @@
 const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS } = require('./shared');
 const { storeCookies } = require('./session');
+const { clientId } = require('./delivered');
+const { noteJoin } = require('./place-cache');
 
 function spoofNativeUa(headers) {
   const copy = { ...headers };
@@ -65,53 +67,17 @@ async function handleGameJoin(req, res, targetUrl, headers, body) {
   console.log('[gamejoin] rbx-user-agent:', headers['rbx-user-agent'] || '(none)');
   console.log('[gamejoin] user-agent:', (headers['user-agent'] || '(none)').slice(0, 200));
 
-  // Prefer the web join: the client is a web client. Places that refuse the web client
-  // fall back to the native UA below. NATIVE_JOIN=1 forces native first.
-  const forceNative = process.env.NATIVE_JOIN === '1';
-  const firstHeaders = forceNative ? spoofNativeUa(headers) : headers;
-  if (forceNative) console.log('[gamejoin] NATIVE_JOIN=1, using native UA');
-
-  // Try with real web UA first (own games work, gets web transport config)
-  let { resp, data } = await doFetch(targetUrl, req.method, firstHeaders, body);
+  let { resp, data } = await doFetch(targetUrl, req.method, spoofNativeUa(headers), body);
   storeCookies(resp.headers.getSetCookie());
 
   let text = data.toString('utf8');
-  console.log('[gamejoin] web-ua response', resp.status, summarizeJoin(text));
-
-  // The web UA is refused by some places (permission error 6/524, "Playtesters Only",
-  // "Unable to join Game 211") even though the native client can join them. Retry those
-  // with the native UA so we get a join script with a UDMUX endpoint and token.
-  let isPermissionError = false;
-  if (resp.status === 200) {
-    try {
-      const json = JSON.parse(text);
-      if (json.joinScript) {
-        // Web join worked — keep it.
-      } else if (!forceNative && (json.status === 6 || json.status === 12 ||
-                 (json.message && /permission|not allowed|playtesters|unable to join/i.test(json.message)))) {
-        isPermissionError = true;
-      }
-    } catch {}
-  } else if (resp.status === 403) {
-    isPermissionError = true;
-  }
-
-  if (isPermissionError) {
-    console.log('[gamejoin] retrying with native UA...');
-    const nativeHeaders = spoofNativeUa(headers);
-    const retry = await doFetch(targetUrl, req.method, nativeHeaders, body);
-    storeCookies(retry.resp.headers.getSetCookie());
-
-    resp = retry.resp;
-    data = retry.data;
-    text = data.toString('utf8');
-    console.log('[gamejoin] native-ua response', resp.status, summarizeJoin(text));
-  }
+  console.log('[gamejoin] native-ua response', resp.status, summarizeJoin(text));
 
   if (resp.status === 200) {
     try {
       const json = JSON.parse(text);
       if (json.joinScript) {
+        noteJoin(clientId(req), json.joinScript);
         const fqdn = !json.joinScript.gameFqdn && qdmuxFqdn(json.joinScript);
         if (fqdn) {
           json.joinScript.gameFqdn = fqdn;

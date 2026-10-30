@@ -2,10 +2,12 @@ const http = require('http');
 const { PORT, BUILD_ID, ENGINE_VERSION } = require('./config');
 const { ISOLATION_HEADERS, isTrustedRequest, hasToken } = require('./shared');
 const { sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, warmStatic, METADATA_FILE, assetStats, fileCacheMB } = require('./static');
-const { proxyStats, inflight, residentMB } = require('./proxy-cache');
+const { proxyStats, inflight, residentMB, proxyCache } = require('./proxy-cache');
+const placeCache = require('./place-cache');
+const assetFiles = require('./asset-files');
 const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } = require('./proxy');
 const { handleShaderPost, serveShaderList } = require('./shader-list');
-const { isEngineSettingsUrl, handleEngineSettings, handlePageSettings } = require('./settings');
+const { isEngineSettingsUrl, handleEngineSettings, isSceneUrl, handleScene, handlePageSettings } = require('./settings');
 
 const server = http.createServer((req, res) => {
   if (!isTrustedRequest(req)) {
@@ -31,6 +33,10 @@ const server = http.createServer((req, res) => {
     const targetUrl = req.url.slice(PROXY_PREFIX.length);
     if (isEngineSettingsUrl(targetUrl)) {
       handleEngineSettings(res, targetUrl);
+      return;
+    }
+    if (isSceneUrl(targetUrl)) {
+      handleScene(res, targetUrl);
       return;
     }
     // handleProxy awaits now, so a rejection must not become an unhandled one and take the
@@ -80,6 +86,14 @@ const server = http.createServer((req, res) => {
   }
 
   // Live counters, used by tools/bench.js and handy when a join feels slow.
+  if (urlPath === '/__cache') {
+    const query = Object.fromEntries(url.searchParams);
+    const result = placeCache.search(query, key => proxyCache.has(`G https://${key}`));
+    res.writeHead(result.error ? 404 : 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
+    res.end(JSON.stringify(result, null, 2));
+    return;
+  }
+
   if (urlPath === '/__stats') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
     res.end(JSON.stringify({
@@ -164,6 +178,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`  http://localhost:${PORT}/?placeId=YOUR_PLACE_ID\n`);
   console.log(`Engine: ${ENGINE_VERSION}`);
   console.log(`Build:  ${BUILD_ID}\n`);
+  if (assetFiles.SAVE_ASSETS) console.log(`Saving game assets to ${assetFiles.FILES_DIR}\n`);
   warmStatic();
   pruneEncodedCache();
   warmEncodedAssets();

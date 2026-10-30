@@ -138,7 +138,7 @@
     }
   }
 
-  const ASSET_CACHE = 'webblox-assets-1';
+  const ASSET_CACHE = 'webblox-assets-2';
   const ASSET_HOST = /(^|\.)rbxcdn\.com$/i;
   const ASSET_MAX_AGE = 7 * 24 * 3600 * 1000;
   const ASSET_ENTRIES = 5000;
@@ -273,20 +273,9 @@
   }
 
   async function handleGameJoin(url, method, headers, body) {
-    let r = await wisp(url, { method, headers, body });
+    const r = await wisp(url, { method, headers: spoofNativeUa(headers), body });
     let json = null;
     try { json = JSON.parse(new TextDecoder().decode(r.body)); } catch {}
-
-    // The web UA is refused by some places even though the native client can join them.
-    const refused = r.status === 403 || (r.status === 200 && json && !json.joinScript &&
-      (json.status === 6 || json.status === 12 ||
-       (json.message && /permission|not allowed|playtesters|unable to join/i.test(json.message))));
-    if (refused) {
-      console.log('[gamejoin] retrying with native UA');
-      r = await wisp(url, { method, headers: spoofNativeUa(headers), body });
-      json = null;
-      try { json = JSON.parse(new TextDecoder().decode(r.body)); } catch {}
-    }
     if (r.status === 200 && json && json.joinScript && !json.joinScript.gameFqdn) {
       const fqdn = qdmuxFqdn(json.joinScript);
       if (fqdn) {
@@ -342,7 +331,6 @@
       if (hit) return { status: hit.status, statusText: hit.statusText, headers: hit.headers, body: hit.body.slice(0) };
     }
 
-    // Prefer the web join; the native-UA retry is inside handleGameJoin.
     let r = (isRoblox && target.hostname === 'gamejoin.roblox.com' && method === 'POST')
       ? await handleGameJoin(url, method, headers, body)
       : await wisp(url, { method, headers, body });

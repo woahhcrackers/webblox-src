@@ -8,6 +8,9 @@
         "DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance": "16",
         "FFlagUIGpuGradient12": "False",
         "FFlagNetworkPerfTestClientAnalysis5": "False",
-        "FIntTM2NotSupportedUserMask": "1049238"
+        "FIntTM2NotSupportedUserMask": "1049238",
+        "FFlagSmoothClusterUseTextureArrays": "True",
+        "FFlagRenderLightIndexTexture2D": "False",
+        "FIntGLESUboBufferPaddingBytes": "16384"
     }
 }

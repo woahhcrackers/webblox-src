@@ -93,9 +93,20 @@ function decodePng(buf) {
   return { width, height, rgba };
 }
 
-function encodePng(width, height, rgba) {
+function encodePng(width, height, rgba, { fast = false } = {}) {
   const stride = width * 4;
   const rows = Buffer.alloc((stride + 1) * height);
+  if (fast) {
+    for (let y = 0; y < height; y++) {
+      const start = y * (stride + 1);
+      rows[start] = 1;
+      for (let x = 0; x < stride; x++) {
+        const at = y * stride + x;
+        rows[start + 1 + x] = rgba[at] - (x >= 4 ? rgba[at - 4] : 0);
+      }
+    }
+    return finishPng(width, height, rows, 1);
+  }
   const candidate = Buffer.alloc(stride);
   for (let y = 0; y < height; y++) {
     const cur = rgba.subarray(y * stride, (y + 1) * stride);
@@ -127,6 +138,10 @@ function encodePng(width, height, rgba) {
     rows[y * (stride + 1)] = bestFilter;
     best.copy(rows, y * (stride + 1) + 1);
   }
+  return finishPng(width, height, rows, 9);
+}
+
+function finishPng(width, height, rows, level) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
@@ -135,7 +150,7 @@ function encodePng(width, height, rgba) {
   return Buffer.concat([
     Buffer.from('89504e470d0a1a0a', 'hex'),
     chunk('IHDR', ihdr),
-    chunk('IDAT', zlib.deflateSync(rows, { level: 9 })),
+    chunk('IDAT', zlib.deflateSync(rows, { level })),
     chunk('IEND', Buffer.alloc(0)),
   ]);
 }

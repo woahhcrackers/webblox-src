@@ -434,6 +434,9 @@ const REQUIRED_FLAGS = {
   FFlagUIGpuGradient12: 'False',
   FFlagNetworkPerfTestClientAnalysis5: 'False',
   FIntTM2NotSupportedUserMask: '1049238',
+  FFlagSmoothClusterUseTextureArrays: 'True',
+  FFlagRenderLightIndexTexture2D: 'False',
+  FIntGLESUboBufferPaddingBytes: '16384',
 };
 
 function patchFlags() {
@@ -454,6 +457,7 @@ const WORDING = [
   ['`Downloading Roblox\\u2026', '`Downloading WebBlox\\u2026', 2],
   ['"aria-label","Unable to join Roblox"', '"aria-label","Unable to join WebBlox"', 1],
   ['"Roblox is already running in another tab.', '"WebBlox is already running in another tab.', 1],
+  ['async function Qe(){let e=await Ye();return e==="contended"?{kind:"contended"}:e!==null?{kind:"acquired",lease:e,mechanism:"navigator-locks"}:Ze()}', 'async function Qe(){return{kind:"unavailable"}}', 1],
   ['"Preparing Roblox\\u2026"', '"Preparing WebBlox\\u2026"', 1],
   ['"Failed to load Roblox. Please reload the page."', '"Failed to load WebBlox. Please reload the page."', 1],
   ['window.close(),window.location.replace("about:blank")', 'window.__webbloxExit()', 3],
@@ -639,7 +643,7 @@ function patchHomeScreenBackport() {
   const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
   const data = fs.readFileSync(file);
   const sha = buf => require('crypto').createHash('sha256').update(buf).digest('hex');
-  const hash = sha(data);
+  const hash = sha(withoutLightingGates(data, plan.imports));
   if (hash === plan.patchedSha256 || hash === SYSTEM_THEME.patchedSha256) return report(name, 'already applied');
   if (hash !== plan.sourceSha256) return report(name, 'FAILED', 'WebClient.wasm is not the build the backport was derived from; re-derive it with tools/backport');
   const out = spliceBackport(data, fs.readFileSync(path.join(BACKPORT_DIR, 'luaapp-bodies.wasm')), plan);
@@ -734,9 +738,66 @@ function patchSystemTheme() {
   report(name, CHECK ? 'needed' : 'applied', `theme value at ${address}`);
 }
 
+const API_ALLOWLIST_FLAG = 8196232;
+const VULKAN_DESKTOP_NAME = 1118337;
+const WEB_SHADER_PACK_NAME = 2155619;
+const leb32 = v => Buffer.concat([Buffer.from([0x41]), writeLeb(v, true)]);
+const LIGHTING_GATES = [19808, 19724].flatMap(func => [
+  { func, from: Buffer.concat([leb32(API_ALLOWLIST_FLAG), Buffer.from([0x2d, 0x00, 0x00, 0x41, 0x01, 0x46])]), to: Buffer.concat([leb32(API_ALLOWLIST_FLAG), Buffer.from([0x2d, 0x00, 0x00, 0x41, 0x02, 0x46])]) },
+  { func, from: Buffer.concat([leb32(VULKAN_DESKTOP_NAME), Buffer.from([0x10])]), to: Buffer.concat([leb32(WEB_SHADER_PACK_NAME), Buffer.from([0x10])]) },
+]).concat([
+  { func: 19724, from: Buffer.from([0x2d, 0x00, 0x5e, 0x41, 0x01, 0x47, 0x0d, 0x00]), to: Buffer.from([0x2d, 0x00, 0x5e, 0x41, 0x01, 0x46, 0x0d, 0x00]) },
+]);
+
+function functionBodies(buf, imports) {
+  const code = wasmSections(buf).find(s => s.id === 10).body;
+  const map = new Map();
+  codeBodies(code).forEach((body, i) => map.set(imports + i, body));
+  return map;
+}
+
+function gateState(body, edit) {
+  const count = needle => {
+    let n = 0;
+    for (let i = body.indexOf(needle); i >= 0; i = body.indexOf(needle, i + 1)) n++;
+    return n;
+  };
+  return { from: count(edit.from), to: count(edit.to) };
+}
+
+function withoutLightingGates(data, imports) {
+  const copy = Buffer.from(data);
+  const bodies = functionBodies(copy, imports);
+  for (const edit of LIGHTING_GATES) {
+    const body = bodies.get(edit.func);
+    const at = body ? body.indexOf(edit.to) : -1;
+    if (at >= 0) edit.from.copy(body, at);
+  }
+  return copy;
+}
+
+function patchLightingGates() {
+  const name = 'Future lighting gates in WebClient.wasm';
+  const file = path.join(BUNDLE, 'WebClient.wasm');
+  const plan = JSON.parse(fs.readFileSync(path.join(BACKPORT_DIR, 'luaapp-plan.json'), 'utf8'));
+  const data = fs.readFileSync(file);
+  const bodies = functionBodies(data, plan.imports);
+  const states = LIGHTING_GATES.map(edit => ({ edit, body: bodies.get(edit.func), state: bodies.has(edit.func) ? gateState(bodies.get(edit.func), edit) : null }));
+  const done = s => s.state && s.state.to === 1 && s.state.from === 0;
+  const pending = s => s.state && s.state.from === 1 && s.state.to === 0;
+  if (states.every(done)) return report(name, 'already applied');
+  const bad = states.find(s => !done(s) && !pending(s));
+  if (bad) return report(name, 'FAILED', `function ${bad.edit.func} does not hold the expected API allowlist; re-derive LIGHTING_GATES for this engine`);
+  const todo = states.filter(pending);
+  for (const { edit, body } of todo) edit.to.copy(body, body.indexOf(edit.from));
+  writeFile(file, data);
+  report(name, CHECK ? 'needed' : 'applied', `${todo.length} edit(s) in ${new Set(todo.map(s => s.edit.func)).size} function(s)`);
+}
+
 const steps = [
   patchHomeScreenBackport,
   patchSystemTheme,
+  patchLightingGates,
   patchTextEncodedTextures,
   patchAuthLogo,
   patchWordmarkSprites,

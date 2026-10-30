@@ -5,6 +5,7 @@ const { cookieHeader, storeCookies } = require('./session');
 const { handleGameJoin } = require('./join');
 const { proxyStats, inflight, CACHEABLE_HOST, BATCH_PATH, USERS_PATH, proxyCacheKey, proxyCacheTtl, proxyCacheGet, browserCacheControl, sendProxied, proxyCacheSet, retireServed } = require('./proxy-cache');
 const { prefetchLocations, promotePrefetch } = require('./prefetch');
+const { noteBatch, noteAsset } = require('./place-cache');
 const upstream = require('./upstream');
 
 const PROXY_PREFIX = '/__proxy__/';
@@ -114,9 +115,16 @@ async function framePage(response, finalUrl) {
   }
 }
 
-function delivered(client, url, entry) {
+function delivered(client, url, entry, response) {
   markDelivered(client, url);
+  noteAsset(client, url, response);
   if (entry) retireServed(entry);
+}
+
+async function recordBatch(client, body, response) {
+  const text = await readText(response);
+  if (!text) return;
+  try { noteBatch(client, JSON.parse(String(body || '[]')), JSON.parse(text)); } catch {}
 }
 
 async function handleProxy(req, res, targetUrl) {
@@ -153,7 +161,8 @@ async function handleProxy(req, res, targetUrl) {
     const hit = proxyCacheGet(cacheKey);
     if (hit) {
       await sendProxied(req, res, hit, hit, 'hit');
-      if (isAsset) delivered(client, url, hit);
+      if (isAsset) delivered(client, url, hit, hit);
+      if (req.method === 'POST' && BATCH_PATH.test(url.pathname)) recordBatch(client, body, hit);
       if (PROXY_LOG) console.log(`[proxy] ⇒ hit ${route} ${elapsed()}`);
       return;
     }
@@ -183,7 +192,8 @@ async function handleProxy(req, res, targetUrl) {
       const shared = proxyCacheGet(cacheKey);
       if (shared) {
         await sendProxied(req, res, shared, shared, 'coalesced');
-        if (isAsset) delivered(client, url, shared);
+        if (isAsset) delivered(client, url, shared, shared);
+        if (req.method === 'POST' && BATCH_PATH.test(url.pathname)) recordBatch(client, body, shared);
         if (PROXY_LOG) console.log(`[proxy] ⇒ coalesced ${route} ${elapsed()}`);
         return;
       }
@@ -230,17 +240,16 @@ async function handleProxy(req, res, targetUrl) {
       let json = null;
       try { json = JSON.parse(text); } catch {}
       if (json) {
-        if (ASSET_LOG) {
-          let asked = null;
-          try { asked = JSON.parse(String(body || '[]')); } catch {}
-          auditBatch(asked, json);
-        }
+        let asked = null;
+        try { asked = JSON.parse(String(body || '[]')); } catch {}
+        if (ASSET_LOG) auditBatch(asked, json);
+        noteBatch(client, asked, json);
         prefetchLocations(json, headers, client);
       }
     }
 
     await sendProxied(req, res, response, entry, null);
-    if (isAsset && up.status === 200) delivered(client, url, entry);
+    if (isAsset && up.status === 200) delivered(client, url, entry, response);
   } catch (err) {
     console.error('[proxy]', route, '-', err.message);
     if (!res.headersSent) res.writeHead(502, ISOLATION_HEADERS);

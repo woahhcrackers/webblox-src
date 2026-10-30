@@ -10,7 +10,10 @@
 const NODE_MODE = new URL(self.location.href).searchParams.get('mode') === 'node';
 
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  for (const name of await caches.keys()) if (name.startsWith('webblox-assets-') && name !== 'webblox-assets-2') await caches.delete(name);
+  await self.clients.claim();
+})()));
 
 const SETTINGS_URL = /^https:\/\/apis\.roblox\.com\/webblox\/settings(?:\?|$)/;
 
@@ -106,7 +109,7 @@ if (!NODE_MODE) {
     return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers });
   }
 
-  const ASSET_CACHE = 'webblox-assets-1';
+  const ASSET_CACHE = 'webblox-assets-2';
   const ASSET_HOST = /(^|\.)rbxcdn\.com$/i;
   let assetCache = null;
   const assetKey = href => {

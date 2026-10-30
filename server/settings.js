@@ -1,5 +1,9 @@
 const { ISOLATION_HEADERS, readBody } = require('./shared');
 
+const { noteScene } = require('./place-cache');
+const { SAVE_ASSETS } = require('./asset-files');
+
+const SCENE_URL = /^https:\/\/apis\.roblox\.com\/webblox\/scene(?:\?|$)/;
 const ENGINE_URL = /^https:\/\/apis\.roblox\.com\/webblox\/settings(?:\?|$)/;
 const WAIT_MS = 25000;
 
@@ -21,6 +25,20 @@ function publish() {
 
 function isEngineSettingsUrl(targetUrl) {
   return ENGINE_URL.test(targetUrl);
+}
+
+function isSceneUrl(targetUrl) {
+  return SCENE_URL.test(targetUrl);
+}
+
+function handleScene(res, targetUrl) {
+  if (SAVE_ASSETS) {
+    const query = new URL(targetUrl).searchParams;
+    let items = null;
+    try { items = JSON.parse(query.get('items')); } catch {}
+    if (Array.isArray(items)) noteScene(query.get('place'), items);
+  }
+  send(res, { enabled: SAVE_ASSETS });
 }
 
 function handleEngineSettings(res, targetUrl) {
@@ -64,4 +82,4 @@ async function handlePageSettings(req, res, url) {
   });
 }
 
-module.exports = { isEngineSettingsUrl, handleEngineSettings, handlePageSettings };
+module.exports = { isEngineSettingsUrl, handleEngineSettings, isSceneUrl, handleScene, handlePageSettings };

@@ -54,8 +54,8 @@ server/  /__proxy__/<url>                    WebTransport to <name>.qdmux.roblox
    (`WebFlags.json`), the graphics settings and any `?flag=` values.
 3. Every Roblox request goes through `/__proxy__/`. The server attaches the session, caches
    responses and merges duplicate requests.
-4. For joins, the server tries the web client's identity first, then a native one when a place
-   refuses web joins. Native joins don't include a `gameFqdn`, so
+4. Joins always use the native client's identity, since many places refuse the web client
+   ("Playtesters Only"). Native joins don't include a `gameFqdn`, so
    [server/join.js](server/join.js) builds one from the join script:
    `<token>-<machine>-<port>.<edge>.qdmux.roblox.com`, all in hex. The edge is the UDMUX
    address with the last octet plus one.
@@ -78,13 +78,18 @@ returns to it.
 Esc → Settings has WebBlox's rows next to Roblox's own graphics options. **Graphics Preset**
 sets all of them at once:
 
-| Preset | Quality | 3D resolution | Interface | Frame cap | Mesh detail | Anti-aliasing | Grass |
-|---|---|---|---|---|---|---|---|
-| Performance | Level 1 | 75% | Standard | 60 | Lowest | Off | Off |
-| Balanced | Automatic | 100% | Sharp | 60 | Default | Off | On |
-| Quality | Level 10 | 100% | Sharp | 60 | High | 4x | On |
+| Preset | Quality | 3D resolution | Interface | View distance | Frame cap | Mesh detail | Anti-aliasing | Grass |
+|---|---|---|---|---|---|---|---|---|
+| Performance | Level 1 | 75% | Standard | Default | 60 | Lowest | Off | Off |
+| Balanced | Automatic | 100% | Sharp | Default | 60 | Default | Off | On |
+| Quality | Level 10 | Full | Sharp | Very Far | 60 | High | 4x | On |
 
 3D Resolution scales only the 3D scene; menus and text are drawn separately and stay sharp.
+On a high-DPI screen the engine draws the 3D scene at half the screen's pixel density; Full keeps
+the pixel ratio just under 2 so it renders at the screen's real resolution, at about four times
+the GPU cost. View Distance raises the engine's render distance (300 studs at Default, up to
+1300 at Very Far). The engine's texture budget is set from the device's memory instead of the
+64 MB WebGL reports.
 Interface Resolution set to Standard draws menus and text at 1x on high-DPI screens, which saves
 GPU time. Anti-aliasing (MSAA) is the most expensive option: turning it off cuts GPU time per
 frame by about a quarter.
@@ -114,9 +119,44 @@ URL options:
 |---|---|
 | `PORT` | Listen port. Default `3000`. |
 | `PREFETCH=0` | Don't prefetch assets listed in batch lookups. |
-| `NATIVE_JOIN=1` | Try the native identity before the web one when joining. |
 | `PROXY_LOG=1` | Log every proxied request. Failed requests are always logged. |
 | `ASSET_LOG=1` | Log asset ids Roblox refuses. `GET /__assets` lists them. |
+| `SAVE_ASSETS=1` | Save every game's asset files to `game-cache/`, sorted by game. See [Cache by game](#cache-by-game). |
+
+## Cache by game
+
+When you join a place, the server tags your browser with that place, until the page reloads or you
+join somewhere else. Each asset it then looks up or sends you is recorded under that place, with the
+asset id, type, format and size. Records live in `.cache/places/` and survive restarts. Wisp mode
+doesn't go through the server, so its joins aren't recorded.
+
+| Search | Shows |
+|---|---|
+| `npm run cache` | Every recorded place, most recent first. |
+| `npm run cache -- tower` | Places whose id, universe id or name contains `tower`, or that loaded asset `tower`. |
+| `npm run cache -- --place 85445143621846` | That place's assets, largest first. Add `--type Mesh` or a search word to narrow it. |
+| `GET /__cache?q=…&place=…&type=…&limit=…` | The same searches as JSON. `inMemory` marks assets the server still holds. |
+
+### Saving the files
+
+Start the server with `SAVE_ASSETS=1` to also write each game asset to disk, under
+`game-cache/<Game name> (<place id>)/<type>/<asset id>.<ext>`. Only assets the running game reports
+using are saved, so other players' avatars aren't. That report comes from a script in the engine's
+settings module, which only runs while saving is on. Files from earlier sessions that the report
+doesn't confirm are removed when the server starts. The extension comes from the
+file's contents (png, ktx2, ogg, mesh, rbxm and so on). The folder comes from the type Roblox
+reports, or from the contents when Roblox's type is missing or doesn't match them. A file moves
+if its type becomes known after it was saved. Assets the browser already had cached
+never pass through the server, so the server downloads those itself in the background, about
+15 seconds after the game asks for them. An asset shared by several games is hard-linked
+rather than stored twice. `SAVE_ASSETS_DIR` picks a different folder.
+
+Most viewers show `.ktx2` textures as noise, because they're GPU-compressed (BC1 or BC3) and then
+Zstandard-compressed. `npm run ktx2png` writes a viewable `<name>.ktx2.png` beside each one in
+`game-cache/`, or in a folder you name after `--`.
+
+[fun/viewer](fun/viewer) is a local website for browsing all of this, with 3D meshes, sounds and
+animations. Run `npm run viewer`, then open http://localhost:3200/.
 
 ## Engine fixes
 
@@ -135,6 +175,11 @@ URL options:
   second, and frame time p95 from 32.6 to 17.2 ms (every frame on time at 60 Hz).
 - **Web views.** The web view iframe loads through the proxy (`/__proxy__/` in node mode,
   `/__frame__/` through the service worker in wisp mode).
+- **Future lighting gates** in `WebClient.wasm`. The engine only builds its "Future is bright"
+  shadow maps and per-pixel local lights for an allowlist of graphics APIs (D3D11, Metal, Vulkan,
+  consoles), so the web build fell back to the old shadow path and the lower lighting tiers. Two
+  functions get `glsles3_web` added to their allowlist, and the local light check stops requiring
+  compute support (`LIGHTING_GATES` in the patch tool).
 - **Flag overrides** in `WebFlags.json`:
   - `FFlagUIGpuGradient12=False`. The GPU gradient path draws nothing in WebGL, which hid
     buttons and panels.
@@ -144,6 +189,10 @@ URL options:
     resolution.
   - `DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance` is raised so more asset batches
     resolve at once.
+  - `FFlagSmoothClusterUseTextureArrays=True`. Terrain uses 512 px texture arrays like the
+    desktop client instead of the 256 px atlas.
+  - `FFlagRenderLightIndexTexture2D=False`, so the light index texture is the 3D one the shader
+    variants expect.
 
 The page fixes a few things on its own:
 
@@ -152,6 +201,14 @@ The page fixes a few things on its own:
 - [shaders.js](public/js/shaders.js) pre-links known shader programs in parallel, which removes
   the multi-second freeze on joins. The shipped list is `public/gen/shader-warmup.json`; programs
   the server learns while you play go to `.cache/shader-warmup.json` and are served merged with it.
+- [gl-origin.js](public/js/gl-origin.js) converts sub-rectangle viewports and scissors on
+  depth-only framebuffers to GL's bottom-left origin. The engine renders shadow cascades into
+  tiles of one depth texture with top-left coordinates, so without it the near cascades were
+  read from empty texels and cast no shadows.
+- [light-grid.js](public/js/light-grid.js) fills the local light grid. On desktop a compute
+  pass sorts point, spot and surface lights into screen tiles and depth slices; WebGL has no
+  compute, so the page does the same on the CPU from the engine's own light list and froxel
+  transform, and only when a light or the camera changes.
 - `index.html` keeps the text-input elements on Roblox's own CSS.
 
 The proxy also turns on web views in the app policy
@@ -164,6 +221,33 @@ from memory, and `index.html` writes `prefers-color-scheme` there (1 light, 2 da
 bytecode edits in `UniversalApp.rbxm` make the launcher start from that system theme. Theme
 choices in Settings > Device Preferences work while the launcher is open, but the web engine does
 not persist app storage, so the next launch starts from the device theme again.
+
+## Desktop shaders
+
+Roblox's web shader pack only has the two lowest lighting tiers. `npm run port-shaders`
+(`tools/port-shaders.js`) adds the desktop tiers by converting the Windows client's Vulkan pack
+from the same release:
+
+- downloads `<windows version>-shaders.zip` from setup.rbxcdn.com into `.cache/shader-port` and
+  refuses a different release unless you pass `--windows <version-hash>` or `--force`;
+- patches the SPIR-V ([spirv-patch.js](tools/spirv-patch.js)) and converts it to GLSL ES 3.00
+  with `spirv-cross`, then validates it with `spirv-val` and `glslangValidator`;
+- names samplers from the D3D11 pack's reflection data, since the engine binds some textures
+  (the shadow atlas, the BRDF table) by name;
+- rewrites the normal-map decode to the web's `(x * w, y)` form, because web normal maps are not
+  stored as DXT5nm;
+- replaces both terrain families with the texture-array versions;
+- repairs Roblox's own web variants that WebGL rejects (an unsigned uniform index, and the EVSM
+  blur's read flip);
+- sizes uniform arrays to the buffers the web engine actually binds (the shadowed light block is
+  84 vectors here, not 256), since WebGL refuses to draw with an undersized buffer.
+
+It starts from the original pack each time (kept in `.cache/shader-port`), so running it again is
+safe. `--check` reports whether the pack is ported. About 800 Vulkan variants can't be converted
+(storage buffers, more than 16 texture units, multisampled textures) and are listed in
+`.cache/shader-port/failures.txt`. It needs `spirv-cross`; `spirv-val` and `glslangValidator`
+are optional but recommended (all three ship with the Vulkan SDK, or `brew install spirv-cross
+spirv-tools glslang`).
 
 ## Updating the engine
 
@@ -179,9 +263,10 @@ still name the old version.
    in [tools/backport](tools/backport) in this order: `index_funcs.py`, `mkimage.py`,
    `match.py`, `match2.py`, `constmap.py`, `constmap2.py`, `port.py`, `build.py`. `port.py`
    lists what it can't map instead of guessing.
-4. Run `npm run patch -- --check`, then `npm run patch`. The sprite rects, bytecode patterns and
-   the system theme provider (`SYSTEM_THEME`) are tied to the build, so steps that no longer match
-   fail and need re-measuring.
+4. Run `npm run patch -- --check`, then `npm run patch`. The sprite rects, bytecode patterns,
+   the system theme provider (`SYSTEM_THEME`) and the lighting gates (`LIGHTING_GATES`) are tied
+   to the build, so steps that no longer match fail and need re-measuring. Then run
+   `npm run port-shaders` against the matching Windows release.
 5. Run `npm run smoke`. It starts its own server and a headless Chrome, checks that the patches
    are applied, the launcher starts, the theme reaches the engine, and (signed in) that web views
    work, and saves a screenshot to `.cache/smoke.png`. Set `CHROME_PATH` if Chrome is not found,
@@ -202,10 +287,9 @@ load through the service worker at `/__frame__/`.
 | Symptom | Fix |
 |---|---|
 | Blank page, console mentions `WebAssembly.Suspending` | The browser lacks JSPI. Use current Chrome, Edge or Helium. |
-| "WebBlox is already running in another tab" | Close the other tab and reload. |
 | Stuck loading while the window is hidden | Chrome throttles background tabs. Keep the window visible. |
 | Every join fails with 401 or 403 | The session expired. Sign in again or replace `.roblosecurity`. |
-| "Playtesters Only" | The place refused both web and native joins. |
+| "Playtesters Only" | The place refused the native join too. |
 | Joins hang with no code change | Roblox probably flipped a live flag. Compare flags with an older copy and test suspects with `?flag=`. |
 
 Open issues are in [TODO.md](TODO.md).

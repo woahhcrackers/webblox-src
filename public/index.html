@@ -449,14 +449,28 @@
   <!-- Must run before WasmPlayer.js: the game's WebGL context is created there and its
        attributes cannot be changed afterwards. See js/perf.js for the switches. -->
   <script src="/js/perf.js"></script>
+  <script src="/js/gl-origin.js"></script>
+  <script src="/js/vertex-state.js"></script>
+  <script src="/js/ubo-stream.js"></script>
+  <script src="/js/light-grid.js"></script>
   <script src="/js/shaders.js"></script>
 
   <script>
     const SETTINGS_KEY = 'webblox.settings';
     const SETTINGS_VERSION = 2;
-    const DEFAULT_SETTINGS = { v: SETTINGS_VERSION, fps: 60, resolution: 100, mesh: -1, msaa: '1', grass: true, ui: 'sharp' };
+    const DEFAULT_SETTINGS = { v: SETTINGS_VERSION, fps: 60, resolution: 100, mesh: -1, msaa: '1', grass: true, ui: 'sharp', distance: 0 };
     const PERFORMANCE_PRESET = { fps: 60, resolution: 75, mesh: 0, msaa: '1', grass: false, ui: 'standard' };
-    const interfaceScale = settings => settings.ui === 'standard' && window.devicePixelRatio > 1 ? 1 / window.devicePixelRatio : 1;
+    const FULL_RESOLUTION = 200;
+    const interfaceScale = settings => {
+      const dpr = window.devicePixelRatio || 1;
+      if (settings.resolution === FULL_RESOLUTION) return dpr >= 2 ? 1.99 / dpr : 1;
+      return settings.ui === 'standard' && dpr > 1 ? 1 / dpr : 1;
+    };
+    const VIEW_DISTANCE_FLAGS = [
+      null,
+      { DFIntFRMFinalDistanceMaxStuds: '2000', DFIntFRMFinalDistanceMultiplyHundredths: '250' },
+      { DFIntFRMFinalDistanceMaxStuds: '3000', DFIntFRMFinalDistanceMultiplyHundredths: '400', DFIntFRMFinalDistanceAddStuds: '500' },
+    ];
     const migrateSettings = stored => {
       if (stored.v === SETTINGS_VERSION) return stored;
       const oldPerformance = stored.resolution === 50 && stored.mesh === 0 && stored.msaa === '1' && stored.grass === false;
@@ -477,6 +491,8 @@
     };
     const settingsFlags = settings => {
       const flags = {};
+      flags.FIntRenderForceVideoMemorySize = String(Math.min(2147483647, Math.round((navigator.deviceMemory || 4) * 268435456)));
+      Object.assign(flags, VIEW_DISTANCE_FLAGS[settings.distance] || {});
       if (settings.resolution > 0 && settings.resolution < 100) {
         const dpr = (window.devicePixelRatio || 1) * interfaceScale(settings);
         const pixels = innerWidth * dpr * innerHeight * dpr;

@@ -7,6 +7,10 @@
     "prep": "node tools/prep.js",
     "bench": "node tools/bench.js",
     "smoke": "node tools/smoke.js",
-    "update-engine": "node tools/update-engine.js"
+    "update-engine": "node tools/update-engine.js",
+    "port-shaders": "node tools/port-shaders.js",
+    "cache": "node tools/cache.js",
+    "ktx2png": "node fun/viewer/ktx2-png.js",
+    "viewer": "node fun/viewer/server.js"
   }
 }

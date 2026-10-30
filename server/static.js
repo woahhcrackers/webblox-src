@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { BASE, PUBLIC_DIR, BUILD_ID, PLAY_DIR, ENGINE_DIR, WEBCLIENT_PREFIX, INDEX_FILE } = require('./config');
 const { ISOLATION_HEADERS, hasToken, tokenCookie } = require('./shared');
 const { clientId, newClientCookie } = require('./delivered');
+const { leavePlace } = require('./place-cache');
 
 // Dropped in as a preload so the 30 MB compressed engine download starts during HTML parse
 // instead of after settings, locale and the join script have all been fetched.
@@ -361,6 +362,7 @@ async function sendFile(req, res, filePath) {
     const cookie = (req.headers.cookie || '').match(EPOCH_COOKIE_PATTERN);
     const cookies = [];
     if (!clientId(req)) cookies.push(newClientCookie());
+    else leavePlace(clientId(req));
     if (!hasToken(req)) cookies.push(tokenCookie());
     if (!cookie || cookie[1] !== epoch) {
       staleBundle = true;
