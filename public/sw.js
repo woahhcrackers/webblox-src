@@ -151,7 +151,10 @@ if (!NODE_MODE) {
     const from = target => fetch(target, { headers: request.headers }).then(isolate);
 
     if (pathname.startsWith(FRAME_PREFIX)) return frame(request, url);
-    if (pathname.startsWith(PROXY_PREFIX)) return relay(request, url.href.slice(self.location.origin.length + PROXY_PREFIX.length));
+    if (pathname.startsWith(PROXY_PREFIX)) {
+      const target = url.href.slice(self.location.origin.length + PROXY_PREFIX.length);
+      return SETTINGS_URL.test(target) ? settingsReply(target).then(isolate) : relay(request, target);
+    }
     if (pathname.startsWith('/perf-collect/')) {
       return isolate(new Response('{}', { headers: { 'Content-Type': 'application/json' } }));
     }
