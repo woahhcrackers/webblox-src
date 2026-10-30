@@ -140,10 +140,12 @@ doesn't go through the server, so its joins aren't recorded.
 ### Saving the files
 
 Start the server with `SAVE_ASSETS=1` to also write each game asset to disk, under
-`game-cache/<Game name> (<place id>)/<type>/<asset id>.<ext>`. Only assets the running game reports
-using are saved, so other players' avatars aren't. That report comes from a script in the engine's
-settings module, which only runs while saving is on. Files from earlier sessions that the report
-doesn't confirm are removed when the server starts. The extension comes from the
+`game-cache/<Game name> (<place id>)/<type>/<asset id>.<ext>`. Everything the game loads is saved except other players' avatars. A script in the engine's settings
+module reports what's on player characters and avatar copies in the world, and those files are skipped or
+deleted unless the game also uses them elsewhere. It only runs while saving is on. Images, meshes, models and
+animations the script doesn't see in the world are kept only if their creator also made something it did see, so
+clothes and accessories that load outside the world stay out. Sounds and fonts skip this check. At server start,
+avatar files are removed and missed assets are downloaded again. The extension comes from the
 file's contents (png, ktx2, ogg, mesh, rbxm and so on). The folder comes from the type Roblox
 reports, or from the contents when Roblox's type is missing or doesn't match them. A file moves
 if its type becomes known after it was saved. Assets the browser already had cached

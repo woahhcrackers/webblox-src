@@ -36,7 +36,7 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (isSceneUrl(targetUrl)) {
-      handleScene(res, targetUrl);
+      handleScene(req, res, targetUrl);
       return;
     }
     // handleProxy awaits now, so a rejection must not become an unhandled one and take the

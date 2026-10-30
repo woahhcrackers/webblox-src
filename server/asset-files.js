@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
+const { promisify } = require('util');
 const { BASE } = require('./config');
 const { COOKIE_HOST } = require('./shared');
 const { proxyCache } = require('./proxy-cache');
@@ -19,7 +21,7 @@ const reserved = new Set();
 const queue = [];
 let active = 0;
 let timer = null;
-let hooks = { record: () => {}, saveIndex: () => {} };
+let hooks = { record: () => {}, saveIndex: () => {}, allowed: () => true };
 
 const absolute = rel => path.join(FILES_DIR, ...rel.split('/'));
 const exists = file => fs.promises.access(file).then(() => true, () => false);
@@ -52,6 +54,12 @@ function sniff(b) {
   const head = b.toString('utf8', 0, 64).trimStart();
   if (head.startsWith('{') || head.startsWith('[')) return 'json';
   return 'bin';
+}
+
+const zstdDecompress = zlib.zstdDecompress ? promisify(zlib.zstdDecompress) : null;
+
+async function unpack(body) {
+  return zstdDecompress && startsWith(body, '\x28\xb5\x2f\xfd') ? zstdDecompress(body) : body;
 }
 
 function hashOf(key) {
@@ -117,7 +125,7 @@ async function linkFile(source, file) {
 
 async function ensure(p, asset, getBody) {
   const tag = `${p.id} ${asset.key}`;
-  if (busy.has(tag)) return;
+  if (busy.has(tag) || !hooks.allowed(p, asset)) return;
   busy.add(tag);
   try {
     if (asset.file && await exists(absolute(asset.file))) return;
@@ -129,8 +137,9 @@ async function ensure(p, asset, getBody) {
       await linkFile(source, absolute(rel));
       bytes = (await fs.promises.stat(absolute(rel))).size;
     } else {
-      const body = await getBody();
-      if (!body || !body.length) return;
+      const fetched = await getBody();
+      if (!fetched || !fetched.length) return;
+      const body = await unpack(fetched);
       rel = await target(p, asset, `.${sniff(body)}`);
       await writeFile(absolute(rel), body);
       bytes = body.length;
@@ -174,12 +183,52 @@ async function relocate(p, asset) {
   }
 }
 
+async function unpackSaved(p, asset) {
+  if (!zstdDecompress || !asset.file || path.posix.extname(asset.file) !== '.zst') return false;
+  const tag = `${p.id} ${asset.key}`;
+  if (busy.has(tag)) return false;
+  busy.add(tag);
+  try {
+    const old = absolute(asset.file);
+    if (!await exists(old)) return false;
+    const source = byKey.get(asset.key);
+    let rel;
+    let bytes;
+    if (source && path.extname(source) !== '.zst' && await exists(source)) {
+      rel = await target(p, asset, path.extname(source));
+      await linkFile(source, absolute(rel));
+      bytes = (await fs.promises.stat(absolute(rel))).size;
+    } else {
+      const body = await unpack(await fs.promises.readFile(old));
+      rel = await target(p, asset, `.${sniff(body)}`);
+      await writeFile(absolute(rel), body);
+      bytes = body.length;
+      byKey.set(asset.key, absolute(rel));
+    }
+    await fs.promises.rm(old, { force: true });
+    reserved.delete(asset.file);
+    await fs.promises.rmdir(path.dirname(old)).catch(() => {});
+    hooks.record(p, asset.key, { file: rel, bytes });
+    return true;
+  } catch (err) {
+    console.error('[assets] unpack failed:', asset.key, err.message);
+    return false;
+  } finally {
+    busy.delete(tag);
+  }
+}
+
 async function repair(places) {
   if (!SAVE_ASSETS) return;
   let moved = 0;
+  let unpacked = 0;
   for (const p of places) {
-    for (const asset of [...p.assets.values()]) if (await relocate(p, asset)) moved++;
+    for (const asset of [...p.assets.values()]) {
+      if (await unpackSaved(p, asset)) unpacked++;
+      else if (await relocate(p, asset)) moved++;
+    }
   }
+  if (unpacked) console.log(`[assets] unpacked ${unpacked} compressed file(s)`);
   if (moved) console.log(`[assets] moved ${moved} saved file(s) to their type folders`);
 }
 

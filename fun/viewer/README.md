@@ -19,9 +19,9 @@ different port.
 - **Files** are read from `game-cache/`, which `SAVE_ASSETS=1` fills as you play.
 - **What belongs to the game** comes from a small script in the engine's settings module. While saving
   is on, it walks the game and reports each part's mesh and textures, every sound, image and animation,
-  and each rig's parts and joints, to `.cache/places/<place id>.scene.jsonl`. The server only saves an
-  asset once this report confirms the game uses it outside a player's character, so avatars are never
-  written to disk. Older files that aren't confirmed are removed when the server starts.
+  and each rig's parts and joints, to `.cache/places/<place id>.scene.jsonl`. Anything reported on a player's
+  character or an avatar copy is skipped or deleted. Images, meshes, models and animations it never saw are
+  kept only if their creator also made something it did see. Sounds and fonts skip that check.
 - **Animations** play on the model the game used them with. Failing that, a custom animation looks for a
   recorded rig or a skinned mesh whose part or bone names match. Everything else plays on the R15 rig.
 - **The R15 rig** comes from `content-avatar.zip` in the latest Windows Studio build, and its meshes from

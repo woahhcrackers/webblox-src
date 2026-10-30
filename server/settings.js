@@ -1,6 +1,7 @@
 const { ISOLATION_HEADERS, readBody } = require('./shared');
 
 const { noteScene } = require('./place-cache');
+const { clientId } = require('./delivered');
 const { SAVE_ASSETS } = require('./asset-files');
 
 const SCENE_URL = /^https:\/\/apis\.roblox\.com\/webblox\/scene(?:\?|$)/;
@@ -31,12 +32,12 @@ function isSceneUrl(targetUrl) {
   return SCENE_URL.test(targetUrl);
 }
 
-function handleScene(res, targetUrl) {
+function handleScene(req, res, targetUrl) {
   if (SAVE_ASSETS) {
     const query = new URL(targetUrl).searchParams;
     let items = null;
     try { items = JSON.parse(query.get('items')); } catch {}
-    if (Array.isArray(items)) noteScene(query.get('place'), items);
+    if (Array.isArray(items)) noteScene(query.get('place'), items, clientId(req));
   }
   send(res, { enabled: SAVE_ASSETS });
 }

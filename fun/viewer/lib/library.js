@@ -340,8 +340,8 @@ function originOf(item, scene, avatarContents) {
   if (item.id && (scene.avatar.has(item.id) || avatarContents.has(item.id))) return 'avatar';
   if (AVATAR_TYPES.has(item.type)) return 'avatar';
   if (item.thumbnail && /avatar/i.test(item.rel + (item.key || ''))) return 'avatar';
-  if (item.category === 'font' || item.type === 'FontFamily' || item.type === 'LocalizationTableTranslation') return 'game';
-  return scene.any ? 'avatar' : 'game';
+  if (item.category === 'sound' || item.category === 'font' || item.type === 'FontFamily' || item.type === 'LocalizationTableTranslation') return 'game';
+  return 'game';
 }
 
 const GENERIC_MODEL_NAMES = new Set(['R15', 'R6', 'R15ArtistIntent', 'R15Fixed']);

@@ -23,8 +23,35 @@ const ASSET_TYPES = {
 const places = new Map();
 const clients = new Map();
 const lookups = new Map();
-const ALWAYS_SAVED_TYPES = new Set(['FontFamily', 'FontFile', 'LocalizationTableTranslation']);
+const AVATAR_TYPES = new Set([
+  'Hat', 'HairAccessory', 'FaceAccessory', 'NeckAccessory', 'ShoulderAccessory', 'FrontAccessory', 'BackAccessory', 'WaistAccessory',
+  'TShirtAccessory', 'ShirtAccessory', 'PantsAccessory', 'JacketAccessory', 'SweaterAccessory', 'ShortsAccessory', 'LeftShoeAccessory',
+  'RightShoeAccessory', 'DressSkirtAccessory', 'EyebrowAccessory', 'EyelashAccessory', 'FaceMakeup', 'LipMakeup', 'EyeMakeup',
+  'TShirt', 'Shirt', 'Pants', 'Head', 'Face', 'Torso', 'LeftArm', 'RightArm', 'LeftLeg', 'RightLeg', 'DynamicHead', 'Package',
+  'ClimbAnimation', 'DeathAnimation', 'FallAnimation', 'IdleAnimation', 'JumpAnimation', 'RunAnimation', 'SwimAnimation', 'WalkAnimation',
+  'PoseAnimation', 'MoodAnimation', 'EmoteAnimation', 'MeshHiddenSurfaceRemoval',
+]);
+const RECOVERABLE_TYPES = new Set(['Audio', 'Mesh', 'Image', 'Animation', 'SolidModel', 'FontFile', 'FontFamily', 'LocalizationTableTranslation']);
+const BATCH_URL = 'https://assetdelivery.roblox.com/v1/assets/batch';
+const NAME_DELAY_MS = 1000;
+const NAME_BACKOFF_MS = 30 * 1000;
+const RECOVER_BATCH = 50;
+const CREATORS_FILE = path.join(DIR, 'creators.json');
+const CREATOR_URL = ids => `https://develop.roblox.com/v1/assets?assetIds=${ids.join(',')}`;
+const CREATOR_CHECKED_TYPES = new Set(['Image', 'Decal', 'Mesh', 'MeshPart', 'Model', 'SolidModel', 'Animation', 'TexturePack']);
+const ROBLOX_CREATOR = 'User:1';
+const CREATOR_BATCH = 50;
+const CREATOR_DELAY_MS = 300;
+const CREATOR_BACKOFF_MS = 30 * 1000;
+const CREATOR_ATTEMPTS = 5;
+const REVIEW_DELAY_MS = 3000;
 const assetIdOf = text => (/[?&]id=(\d+)/i.exec(text || '') || /rbxassetid:\/\/(\d+)/i.exec(text || '') || /^(\d{4,})$/.exec(text || '') || [])[1] || null;
+const creators = new Map();
+const creatorQueue = new Set();
+let creatorRun = null;
+let creatorsFailed = false;
+let creatorsTimer = null;
+let reviewTimer = null;
 let indexTimer = null;
 
 const placeFile = id => path.join(DIR, `${id}.jsonl`);
@@ -32,7 +59,7 @@ const placeFile = id => path.join(DIR, `${id}.jsonl`);
 function place(id) {
   let p = places.get(id);
   if (!p) {
-    p = { id, name: null, universeId: null, joins: 0, firstJoin: null, lastJoin: null, assets: new Map(), pending: [], writing: false, gameIds: null, sceneLines: null, hrefs: new Map() };
+    p = { id, name: null, universeId: null, joins: 0, firstJoin: null, lastJoin: null, assets: new Map(), pending: [], writing: false, gameIds: null, avatarIds: null, gameCreators: null, sceneLines: null, hrefs: new Map() };
     places.set(id, p);
   }
   return p;
@@ -48,6 +75,7 @@ function merge(p, line) {
 }
 
 function load() {
+  try { for (const [id, creator] of Object.entries(JSON.parse(fs.readFileSync(CREATORS_FILE, 'utf8')))) creators.set(id, creator); } catch {}
   let index = {};
   try { index = JSON.parse(fs.readFileSync(INDEX_FILE, 'utf8')); } catch {}
   for (const [id, meta] of Object.entries(index)) Object.assign(place(id), meta, { id });
@@ -167,6 +195,7 @@ function noteBatch(client, asked, answered) {
       const meta = { id: id == null ? null : String(id), type, format: location.assetFormat || null };
       remember(key, meta);
       if (!p) continue;
+      if (meta.type === 'Audio') queueAudioName(p, meta.id);
       const known = p.assets.get(key);
       if (!known || (!known.id && !known.type)) record(p, key, meta);
       const asset = p.assets.get(key);
@@ -197,50 +226,172 @@ function sceneGameIds(item) {
   return texts.map(assetIdOf).filter(Boolean);
 }
 
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms).unref());
+
+function saveCreators() {
+  clearTimeout(creatorsTimer);
+  creatorsTimer = setTimeout(() => {
+    fs.promises.mkdir(DIR, { recursive: true })
+      .then(() => fs.promises.writeFile(CREATORS_FILE, JSON.stringify(Object.fromEntries(creators))))
+      .catch(() => {});
+  }, 1000);
+  creatorsTimer.unref();
+}
+
+async function fetchCreators(ids) {
+  const { cookieHeader } = require('./session');
+  const res = await fetch(CREATOR_URL(ids), { headers: { 'user-agent': 'Roblox/WinInet', cookie: cookieHeader() } });
+  if (res.status === 400) {
+    if (ids.length === 1) creators.set(ids[0], '');
+    else {
+      const half = Math.ceil(ids.length / 2);
+      await fetchCreators(ids.slice(0, half));
+      await fetchCreators(ids.slice(half));
+    }
+    return;
+  }
+  if (!res.ok) throw new Error(`creator lookup returned ${res.status}`);
+  const json = await res.json();
+  const found = new Map();
+  for (const item of json.data || []) if (item.creator) found.set(String(item.id), `${item.creator.type}:${item.creator.targetId}`);
+  for (const id of ids) creators.set(id, found.get(id) || '');
+  saveCreators();
+}
+
+function pumpCreators() {
+  if (creatorRun) return creatorRun;
+  creatorRun = (async () => {
+    let failures = 0;
+    while (creatorQueue.size && failures < CREATOR_ATTEMPTS) {
+      await wait(failures ? CREATOR_BACKOFF_MS : CREATOR_DELAY_MS);
+      const ids = [...creatorQueue].slice(0, CREATOR_BATCH);
+      try {
+        await fetchCreators(ids);
+        for (const id of ids) creatorQueue.delete(id);
+        failures = 0;
+      } catch (err) {
+        failures++;
+        if (failures === CREATOR_ATTEMPTS) console.error('[assets] creator lookup failed:', err.message);
+      }
+    }
+    creatorsFailed = failures >= CREATOR_ATTEMPTS;
+    creatorQueue.clear();
+    creatorRun = null;
+    for (const p of places.values()) if (p.gameIds) for (const id of p.gameIds) learnCreator(p, id);
+    reviewLater();
+  })();
+  return creatorRun;
+}
+
+function queueCreator(id) {
+  if (!files.SAVE_ASSETS || creators.has(id) || creatorQueue.has(id) || creatorsFailed) return;
+  creatorQueue.add(id);
+  pumpCreators();
+}
+
+function learnCreator(p, id) {
+  const creator = creators.get(id);
+  if (creator === undefined) queueCreator(id);
+  else if (creator && creator !== ROBLOX_CREATOR && !p.gameCreators.has(creator)) p.gameCreators.add(creator);
+}
+
+function reviewLater() {
+  clearTimeout(reviewTimer);
+  reviewTimer = setTimeout(() => {
+    if (creatorRun || creatorsFailed) return;
+    for (const id of new Set(clients.values())) review(place(id));
+  }, REVIEW_DELAY_MS);
+  reviewTimer.unref();
+}
+
+const creatorPending = (p, asset) => CREATOR_CHECKED_TYPES.has(asset.type) && !p.gameIds.has(asset.id) && !p.avatarIds.has(asset.id) && !creators.has(asset.id);
+
+function review(p) {
+  for (const asset of p.assets.values()) {
+    if (!asset.id) continue;
+    if (isGameAsset(p, asset)) {
+      const href = p.hrefs.get(asset.key);
+      if (!asset.file && href) files.saveLater(p, asset, href);
+    } else if (asset.file && !creatorPending(p, asset)) {
+      files.removeFile(asset.file);
+      record(p, asset.key, { file: '' });
+    }
+  }
+}
+
 function loadScene(p) {
   if (p.gameIds) return;
   p.gameIds = new Set();
+  p.avatarIds = new Set();
+  p.gameCreators = new Set();
   p.sceneLines = new Set();
   let text = '';
   try { text = fs.readFileSync(path.join(DIR, `${p.id}.scene.jsonl`), 'utf8'); } catch { return; }
   for (const line of text.split('\n')) {
     if (!line) continue;
     p.sceneLines.add(line);
-    try { for (const id of sceneGameIds(JSON.parse(line))) p.gameIds.add(id); } catch {}
+    try {
+      const item = JSON.parse(line);
+      for (const id of sceneGameIds(item)) {
+        p.gameIds.add(id);
+        if (item.k !== 'sound') learnCreator(p, id);
+      }
+      if (item.k === 'avatar' && assetIdOf(item.id)) p.avatarIds.add(assetIdOf(item.id));
+    } catch {}
   }
 }
 
 function isGameAsset(p, asset) {
-  if (!asset) return false;
-  if (ALWAYS_SAVED_TYPES.has(asset.type)) return true;
+  if (!asset || !asset.id || AVATAR_TYPES.has(asset.type)) return false;
   loadScene(p);
-  return Boolean(asset.id && p.gameIds.has(asset.id));
+  if (p.gameIds.has(asset.id)) return true;
+  if (p.avatarIds.has(asset.id)) return false;
+  if (!CREATOR_CHECKED_TYPES.has(asset.type)) return true;
+  const creator = creators.get(asset.id);
+  if (creator === undefined) queueCreator(asset.id);
+  return Boolean(creator) && p.gameCreators.has(creator);
 }
 
-function noteScene(placeId, items) {
+function noteScene(placeId, items, client) {
   const id = String(placeId || '');
   if (!/^\d+$/.test(id)) return;
   const p = place(id);
   loadScene(p);
+  clients.set(client || '', id);
   const fresh = [];
   const confirmed = new Set();
+  const flagged = new Set();
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
     const text = JSON.stringify(item);
     if (p.sceneLines.has(text)) continue;
     p.sceneLines.add(text);
     fresh.push(text);
+    if (item.k === 'avatar') {
+      const assetId = assetIdOf(item.id);
+      if (assetId) {
+        p.avatarIds.add(assetId);
+        flagged.add(assetId);
+      }
+    }
     for (const assetId of sceneGameIds(item)) {
       if (!p.gameIds.has(assetId)) confirmed.add(assetId);
       p.gameIds.add(assetId);
+      if (item.k !== 'sound') learnCreator(p, assetId);
     }
   }
-  if (confirmed.size) {
+  if (confirmed.size || flagged.size) {
     for (const asset of p.assets.values()) {
-      if (asset.file || !asset.id || !confirmed.has(asset.id)) continue;
-      const href = p.hrefs.get(asset.key);
-      if (href) files.saveLater(p, asset, href);
+      if (!asset.id) continue;
+      if (asset.file && flagged.has(asset.id) && !isGameAsset(p, asset)) {
+        files.removeFile(asset.file);
+        record(p, asset.key, { file: '' });
+      } else if (!asset.file && confirmed.has(asset.id)) {
+        const href = p.hrefs.get(asset.key);
+        if (href) files.saveLater(p, asset, href);
+      }
     }
+    reviewLater();
   }
   if (!fresh.length) return;
   fs.promises.mkdir(DIR, { recursive: true })
@@ -248,14 +399,94 @@ function noteScene(placeId, items) {
     .catch(() => {});
 }
 
-async function pruneSaved() {
+const audioNames = [];
+const audioNamesSeen = new Set();
+let audioNamesRunning = false;
+
+function queueAudioName(p, id) {
+  if (!files.SAVE_ASSETS || !id || audioNamesSeen.has(`${p.id} ${id}`)) return;
+  loadScene(p);
+  audioNamesSeen.add(`${p.id} ${id}`);
+  if (p.gameIds.has(id)) return;
+  audioNames.push({ p, id });
+  pumpAudioNames();
+}
+
+async function pumpAudioNames() {
+  if (audioNamesRunning) return;
+  audioNamesRunning = true;
+  while (audioNames.length) {
+    const { p, id } = audioNames.shift();
+    let wait = NAME_DELAY_MS;
+    try {
+      const res = await fetch(NAME_URL(id));
+      if (res.status === 429) {
+        audioNames.unshift({ p, id });
+        wait = NAME_BACKOFF_MS;
+      } else if (res.ok) {
+        const json = await res.json();
+        if (json && typeof json.Name === 'string') noteScene(p.id, [{ k: 'sound', id: `rbxassetid://${id}`, n: json.Name }], [...clients].find(([, place]) => place === p.id)?.[0]);
+      }
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, wait).unref());
+  }
+  audioNamesRunning = false;
+}
+
+async function recoverMissing() {
   if (!files.SAVE_ASSETS) return;
+  const { cookieHeader } = require('./session');
+  let queued = 0;
+  for (const p of places.values()) {
+    const saved = new Set();
+    const missing = new Map();
+    for (const asset of p.assets.values()) {
+      if (asset.file) saved.add(asset.id);
+      else if (RECOVERABLE_TYPES.has(asset.type) && isGameAsset(p, asset)) missing.set(asset.id, asset.type);
+    }
+    const ids = [...missing.keys()].filter(id => !saved.has(id));
+    for (let at = 0; at < ids.length; at += RECOVER_BATCH) {
+      const chunk = ids.slice(at, at + RECOVER_BATCH);
+      try {
+        const res = await fetch(BATCH_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'user-agent': 'Roblox/WinInet', 'roblox-place-id': p.id, cookie: cookieHeader() },
+          body: JSON.stringify(chunk.map((id, i) => ({ assetId: Number(id), assetType: missing.get(id), requestId: String(i) }))),
+        });
+        if (!res.ok) continue;
+        for (const answer of await res.json()) {
+          const id = chunk[Number(answer.requestId)];
+          if (!answer.location || !id) continue;
+          const key = assetKey(new URL(answer.location));
+          record(p, key, { id, type: missing.get(id) });
+          files.saveLater(p, p.assets.get(key), answer.location);
+          queued++;
+        }
+      } catch (err) {
+        console.error('[assets] recovery failed:', err.message);
+      }
+    }
+    for (const asset of p.assets.values()) if (asset.type === 'Audio') queueAudioName(p, asset.id);
+  }
+  if (queued) console.log(`[assets] recovering ${queued} asset(s) that were looked up but not saved`);
+}
+
+async function checkCreators() {
+  if (!files.SAVE_ASSETS) return;
+  for (const p of places.values()) {
+    loadScene(p);
+    for (const asset of p.assets.values()) if (asset.id) isGameAsset(p, asset);
+  }
+  if (creatorRun) await creatorRun;
+}
+
+async function pruneSaved() {
+  if (!files.SAVE_ASSETS || creatorsFailed) return;
   let removed = 0;
   for (const p of places.values()) {
     loadScene(p);
-    if (!p.gameIds.size) continue;
     for (const asset of [...p.assets.values()]) {
-      if (!asset.file || isGameAsset(p, asset)) continue;
+      if (!asset.file || isGameAsset(p, asset) || creatorPending(p, asset)) continue;
       if (await files.removeFile(asset.file)) removed++;
       record(p, asset.key, { file: '' });
     }
@@ -311,8 +542,8 @@ function search({ place: id, q, type, limit } = {}, inMemory = () => false) {
   return { places: out.slice(0, max) };
 }
 
-files.init({ record, saveIndex });
+files.init({ record, saveIndex, allowed: isGameAsset });
 load();
-files.repair([...places.values()]).then(pruneSaved);
+files.repair([...places.values()]).then(checkCreators).then(pruneSaved).then(recoverMissing);
 
 module.exports = { noteJoin, leavePlace, noteBatch, noteAsset, noteScene, search, DIR };
