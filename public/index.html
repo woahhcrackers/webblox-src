@@ -94,7 +94,7 @@
   </script>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>WebBlox 26</title>
+  <title>WebBlox</title>
   <link rel="icon" type="image/svg+xml" href="/038e4bd621bee962e64ed84fac16608407267adc/assets/favicon.svg" />
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -171,7 +171,7 @@
       display: grid; place-items: center;
     }
     .loading-wordmark {
-      position: relative; width: 100%; aspect-ratio: 3024 / 366; align-self: end; margin-bottom: 4px;
+      position: relative; width: 100%; aspect-ratio: 2418 / 366; align-self: end; margin-bottom: 4px;
       color: var(--loader-text);
       transition: opacity 240ms ease-out, transform 240ms ease-out;
     }
@@ -181,7 +181,7 @@
       mask: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/webblox-wordmark.png') center / 100% 100% no-repeat;
     }
     .loading-mark {
-      position: absolute; left: 55.291%; top: 0%; width: 12.070%; height: 100%;
+      position: absolute; left: 69.148%; top: 0%; width: 15.095%; height: 100%;
       animation: loading-turn 3s cubic-bezier(0.65, 0, 0.35, 1) infinite;
     }
     .loading-mark svg { display: block; width: 100%; height: 100%; }
@@ -291,7 +291,7 @@
   <div class="emscripten_border">
     <canvas class="emscripten" id="canvas" tabindex="-1"></canvas>
 
-    <div id="loading-overlay" role="dialog" aria-label="Loading WebBlox 26" aria-busy="true">
+    <div id="loading-overlay" role="dialog" aria-label="Loading WebBlox" aria-busy="true">
       <div class="loading-background" aria-hidden="true">
         <img id="loading-background-image" alt="" crossorigin="anonymous" />
       </div>
@@ -331,7 +331,7 @@
       </section>
 
       <div class="loading-progress" aria-hidden="true"><span id="loading-progress-fill"></span></div>
-      <div id="status" role="status" aria-live="polite">Preparing WebBlox 26…</div>
+      <div id="status" role="status" aria-live="polite">Preparing WebBlox…</div>
     </div>
     <script>
       (() => {

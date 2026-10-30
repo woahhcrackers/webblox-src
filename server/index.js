@@ -147,7 +147,7 @@ server.on('connection', (socket) => { try { socket.setNoDelay(true); } catch {} 
 attachRelay(server);
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\nWebBlox 26 server running at:\n`);
+  console.log(`\nWebBlox server running at:\n`);
   console.log(`  http://localhost:${PORT}/`);
   console.log(`  http://localhost:${PORT}/?placeId=YOUR_PLACE_ID\n`);
   console.log(`Engine: ${ENGINE_VERSION}`);

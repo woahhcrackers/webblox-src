@@ -163,9 +163,9 @@ function areaResample(src, sw, sh, dw, dh) {
 const SHEET_DIR = ['ExtraContent', 'LuaPackages', 'Packages', '_Index', 'FoundationImages', 'FoundationImages', 'SpriteSheets'];
 const SPRITE_TOLERANCE = 40;
 const WORDMARK_BOXES = [
-  { sheet: 'img_set_1x_1.png', x: 0, y: 456, w: 188, h: 36 },
-  { sheet: 'img_set_2x_3.png', x: 0, y: 403, w: 376, h: 70 },
-  { sheet: 'img_set_3x_3.png', x: 0, y: 883, w: 564, h: 105 },
+  { sheet: 'img_set_1x_1.png', x: 0, y: 456, w: 188, h: 36, visibleY: 461, visible: 26 },
+  { sheet: 'img_set_2x_3.png', x: 0, y: 403, w: 376, h: 70, visibleY: 412, visible: 52 },
+  { sheet: 'img_set_3x_3.png', x: 0, y: 883, w: 564, h: 105, visibleY: 897, visible: 78 },
 ];
 
 function patchWordmarkSprites() {
@@ -178,10 +178,10 @@ function patchWordmarkSprites() {
     const file = path.join(BUNDLE, ...SHEET_DIR, box.sheet);
     const { width, height, rgba } = decodePng(fs.readFileSync(file));
     const next = new Uint8Array(rgba);
-    const scale = Math.min(box.w / logo.width, box.h / logo.height);
+    const scale = Math.min(box.w / logo.width, box.visible / logo.height);
     const lw = Math.round(logo.width * scale), lh = Math.round(logo.height * scale);
     const alpha = areaResample(logo.alpha, logo.width, logo.height, lw, lh);
-    const ox = box.x + ((box.w - lw) >> 1), oy = box.y + ((box.h - lh) >> 1);
+    const ox = box.x, oy = box.visibleY + ((box.visible - lh) >> 1);
     for (let y = box.y; y < box.y + box.h; y++) next.fill(0, (y * width + box.x) * 4, (y * width + box.x + box.w) * 4);
     for (let y = 0; y < lh; y++) {
       for (let x = 0; x < lw; x++) {
@@ -434,13 +434,13 @@ function patchFlags() {
 }
 
 const WORDING = [
-  ['"aria-label","Loading Roblox"', '"aria-label","Loading WebBlox 26"', 1],
+  ['"aria-label","Loading Roblox"', '"aria-label","Loading WebBlox"', 1],
   ['t?"Joining experience":"Roblox"', 't?"Joining experience":""', 1],
-  ['`Downloading Roblox\\u2026', '`Downloading WebBlox 26\\u2026', 2],
-  ['"aria-label","Unable to join Roblox"', '"aria-label","Unable to join WebBlox 26"', 1],
-  ['"Roblox is already running in another tab.', '"WebBlox 26 is already running in another tab.', 1],
-  ['"Preparing Roblox\\u2026"', '"Preparing WebBlox 26\\u2026"', 1],
-  ['"Failed to load Roblox. Please reload the page."', '"Failed to load WebBlox 26. Please reload the page."', 1],
+  ['`Downloading Roblox\\u2026', '`Downloading WebBlox\\u2026', 2],
+  ['"aria-label","Unable to join Roblox"', '"aria-label","Unable to join WebBlox"', 1],
+  ['"Roblox is already running in another tab.', '"WebBlox is already running in another tab.', 1],
+  ['"Preparing Roblox\\u2026"', '"Preparing WebBlox\\u2026"', 1],
+  ['"Failed to load Roblox. Please reload the page."', '"Failed to load WebBlox. Please reload the page."', 1],
   ['window.close(),window.location.replace("about:blank")', 'window.__webbloxExit()', 3],
   ['textContent="Close tab"', 'textContent="Leave"', 1],
   ['n=t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0', 'n=Number(t.headers.get("X-Decoded-Length"))||(t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0)', 1],

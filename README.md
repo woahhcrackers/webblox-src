@@ -1,11 +1,11 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="art/readme-logo-dark.png">
-    <img src="art/readme-logo-light.png" alt="WebBlox 26" width="420">
+    <img src="art/readme-logo-light.png" alt="WebBlox" width="420">
   </picture>
 </h1>
 
-WebBlox 26 runs Roblox's web client (`WebClient.wasm`) on your own machine, so you can play
+WebBlox runs Roblox's web client (`WebClient.wasm`) on your own machine, so you can play
 Roblox experiences in Chrome without installing the player. It includes the Roblox home screen,
 which Roblox removed from the current web build, and adds graphics settings to the in-game menu.
 
@@ -126,7 +126,7 @@ the repo but unused.
   either produces the tested binary or stops.
 - **Graphics settings.** [GraphicsSettings.luau](tools/lua/GraphicsSettings.luau) is compiled
   to Roblox's CoreScript bytecode and placed in `InExperience.rbxm`.
-- **Branding.** The WebBlox 26 logo and wordmarks, plus the loader text in `WasmPlayer.js`.
+- **Branding.** The WebBlox logo and wordmarks, plus the loader text in `WasmPlayer.js`.
 - **Sky textures** repaired after UTF-8 mangling.
 - **Flag overrides** in `WebFlags.json`:
   - `FFlagUIGpuGradient12=False`. The GPU gradient path draws nothing in WebGL, which hid
@@ -174,7 +174,7 @@ cookie in plain text.** Use node mode with a real account.
 | Symptom | Fix |
 |---|---|
 | Blank page, console mentions `WebAssembly.Suspending` | The browser lacks JSPI. Use current Chrome, Edge or Helium. |
-| "WebBlox 26 is already running in another tab" | Close the other tab and reload. |
+| "WebBlox is already running in another tab" | Close the other tab and reload. |
 | Stuck loading while the window is hidden | Chrome throttles background tabs. Keep the window visible. |
 | Every join fails with 401 or 403 | The session expired. Sign in again or replace `.roblosecurity`. |
 | "Playtesters Only" | The place refused both web and native joins. |
