@@ -1,5 +1,5 @@
 {
-  "name": "webblox-26",
+  "name": "webblox",
   "private": true,
   "scripts": {
     "start": "node server",

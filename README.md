@@ -146,6 +146,11 @@ The page fixes a few things on its own:
   the multi-second freeze on joins.
 - `index.html` keeps the text-input elements on Roblox's own CSS.
 
+The proxy also edits the app policy (`apis.roblox.com/guac-v2/v1/bundles/app-policy`): it turns
+on web views, so Settings and its pages open, and sets `ForceTheme` to your device's light or dark
+theme, so the home screen follows it. The page reports the theme in a `webblox_theme` cookie; a
+change applies on the next reload.
+
 ## Updating the engine
 
 1. Download the new bundle into
@@ -194,7 +199,7 @@ Open issues are in [TODO.md](TODO.md).
 ## Layout
 
 ```
-webblox-26/
+webblox/
 ├── public/                 site root: index.html, sw.js, js/, gen/, the engine bundle
 ├── server/                 Node server: proxy, join, settings, static files, cache
 ├── tools/                  patch-engine.js, prep.js, bench.js, lua/, backport/

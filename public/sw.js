@@ -58,7 +58,7 @@ if (NODE_MODE) {
       const headers = {};
       for (const [key, value] of request.headers) headers[key] = value;
 
-      const init = { method: request.method, headers, credentials: 'omit' };
+      const init = { method: request.method, headers, credentials: 'same-origin' };
 
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         try {

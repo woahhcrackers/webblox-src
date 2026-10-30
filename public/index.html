@@ -2,6 +2,16 @@
 <html lang="en">
 <head>
   <script>
+    (function () {
+      var scheme = matchMedia('(prefers-color-scheme: dark)');
+      var store = function () {
+        document.cookie = 'webblox_theme=' + (scheme.matches ? 'Dark' : 'Light') + '; Path=/; Max-Age=31536000; SameSite=Strict';
+      };
+      store();
+      scheme.addEventListener('change', store);
+    })();
+  </script>
+  <script>
     // This repo ships two transports and exactly one may own the network:
     //   node  — the Node server serves the bundle and proxies Roblox from this machine
     //   wisp  — no server at all; Cobalt's wisp client tunnels everything from the page
