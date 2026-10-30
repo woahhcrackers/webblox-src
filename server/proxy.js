@@ -127,6 +127,11 @@ async function handleProxy(req, res, targetUrl) {
     res.end('Invalid proxy target URL');
     return;
   }
+  if (/(^|\.)localhost$/i.test(url.hostname)) {
+    res.writeHead(204, ISOLATION_HEADERS);
+    res.end();
+    return;
+  }
   const isRoblox = ROBLOX_HOST.test(url.hostname);
   const headers = buildProxyHeaders(req, url, isRoblox);
   const dest = req.headers['sec-fetch-dest'];
