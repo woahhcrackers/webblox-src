@@ -27,20 +27,54 @@
   }
 
   // The session lives only in Cobalt's cookie jar (this origin's localStorage).
+  const ROBLOSECURITY_PREFIX = '_|WARNING:-DO-NOT-SHARE-THIS.';
+  const MARK = '<svg viewBox="157 157 710 710" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M307.201 157.281L157.281 716.799L716.799 866.719L866.719 307.201L307.201 157.281ZM569.242 611.157L412.893 569.242L454.807 412.893L611.219 454.807L569.242 611.157Z"/></svg>';
+
   const sessionReady = hasSession() ? Promise.resolve() : new Promise(resolve => {
-    const box = document.createElement('form');
-    box.style.cssText = 'position:fixed;z-index:99999;inset:0;background:#000d;color:#fff;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;font:14px sans-serif';
-    box.innerHTML = '<div>Paste your .ROBLOSECURITY cookie value (stored only in this browser, sent only through your wisp server)</div>' +
-      '<input type="password" name="c" style="width:420px;padding:8px" autocomplete="off"><button style="padding:8px 16px">Continue</button>';
-    box.onsubmit = e => {
+    const form = document.createElement('form');
+    form.className = 'session-prompt';
+    form.noValidate = true;
+    form.setAttribute('aria-labelledby', 'session-title');
+    form.innerHTML =
+      '<div class="session-body">' +
+        '<div class="loading-wordmark" role="img" aria-label="WebBlox"><div class="loading-mark">' + MARK + '</div></div>' +
+        '<div class="session-panel">' +
+          '<h1 id="session-title">Sign in with your Roblox session</h1>' +
+          '<div class="loading-error-divider" aria-hidden="true"></div>' +
+          '<p class="session-intro">WebBlox needs your .ROBLOSECURITY cookie to play. It stays in this browser and reaches Roblox only over an encrypted connection.</p>' +
+          '<div class="session-field">' +
+            '<label for="session-cookie">.ROBLOSECURITY cookie</label>' +
+            '<input id="session-cookie" name="cookie" type="password" autocomplete="off" spellcheck="false" placeholder="_|WARNING:-DO-NOT-SHARE-THIS…" aria-describedby="session-error">' +
+            '<p class="session-error" id="session-error" role="alert"></p>' +
+          '</div>' +
+          '<button class="session-submit" type="submit">Continue</button>' +
+        '</div>' +
+        '<p class="session-help">Find it on roblox.com: open developer tools, go to Application, then Cookies, and copy the .ROBLOSECURITY value.</p>' +
+      '</div>';
+    const input = form.querySelector('input');
+    const error = form.querySelector('.session-error');
+    const fail = message => {
+      error.textContent = message;
+      input.setAttribute('aria-invalid', 'true');
+      input.focus();
+    };
+    input.addEventListener('input', () => {
+      error.textContent = '';
+      input.removeAttribute('aria-invalid');
+    });
+    form.onsubmit = e => {
       e.preventDefault();
-      const v = box.c.value.trim().replace(/^\.ROBLOSECURITY=/, '');
-      if (!v) return;
+      const v = input.value.trim().replace(/^\.ROBLOSECURITY=/, '');
+      if (!v) return fail('Paste your .ROBLOSECURITY value to continue.');
+      if (!v.startsWith(ROBLOSECURITY_PREFIX)) return fail('That is not a .ROBLOSECURITY value. It starts with _|WARNING:-DO-NOT-SHARE-THIS.');
       storeSession(v);
-      box.remove();
+      form.remove();
       resolve();
     };
-    const mount = () => document.body.appendChild(box);
+    const mount = () => {
+      document.body.appendChild(form);
+      input.focus();
+    };
     document.body ? mount() : addEventListener('DOMContentLoaded', mount);
   });
 

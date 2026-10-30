@@ -168,12 +168,15 @@
     canvas.mobilecanvas { width: 100vw; height: 100vh; touch-action: none; }
     canvas.tab-lock-contended { filter: blur(4px); pointer-events: none; }
 
-    #loading-overlay {
+    :root {
       --loader-bg: #18191c;
       --loader-surface: #232428;
       --loader-line: #33353a;
       --loader-text: #f7f7f8;
       --loader-muted: #b4b6bc;
+      --loader-danger: #ff8a80;
+    }
+    #loading-overlay {
       position: fixed; inset: 0; z-index: 100;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       padding: 24px 16px;
@@ -215,8 +218,8 @@
     }
     .loading-wordmark::before {
       content: ""; position: absolute; inset: 0; background: currentColor;
-      -webkit-mask: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/webblox-wordmark.png') center / 100% 100% no-repeat;
-      mask: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/webblox-wordmark.png') center / 100% 100% no-repeat;
+      -webkit-mask: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/webblox-wordmark.png') center / 100% 100% no-repeat;
+      mask: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/webblox-wordmark.png') center / 100% 100% no-repeat;
     }
     .loading-mark {
       position: absolute; left: 69.148%; top: 0%; width: 15.095%; height: 100%;
@@ -296,6 +299,51 @@
 
     #loading-overlay :focus-visible { outline: 2px solid #335fff; outline-offset: 3px; }
 
+    .session-prompt {
+      position: fixed; inset: 0; z-index: 200; overflow-y: auto;
+      display: grid; place-items: center; padding: 24px 16px;
+      background: var(--loader-bg); color: var(--loader-text);
+      font-family: 'Builder Sans', system-ui, sans-serif;
+    }
+    .session-prompt ::selection { background: #335fff; color: #fff; }
+    .session-prompt :focus-visible { outline: 2px solid #335fff; outline-offset: 3px; }
+    .session-body { width: 100%; max-width: 400px; }
+    .session-body .loading-wordmark { width: min(220px, 70%); margin: 0 auto 28px; }
+    .session-body .loading-mark { animation: none; }
+    .session-panel {
+      padding: 24px; text-align: left;
+      background: var(--loader-surface); border: 1px solid var(--loader-line); border-radius: 12px;
+    }
+    .session-panel h1 { font-size: 20px; font-weight: 700; line-height: 1.3; text-wrap: balance; }
+    .session-panel .loading-error-divider { margin: 16px 0 20px; }
+    .session-intro { font-size: 16px; line-height: 1.5; color: var(--loader-muted); }
+    .session-field { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; }
+    .session-field label { font-size: 16px; font-weight: 500; line-height: 1.25; }
+    .session-field input {
+      width: 100%; padding: 11px 12px;
+      background: var(--loader-bg); color: var(--loader-text);
+      border: 1px solid var(--loader-line); border-radius: 8px;
+      font: 400 16px/1.25 'Builder Sans', system-ui, sans-serif;
+      caret-color: var(--loader-text);
+      transition: border-color 150ms ease-out;
+    }
+    .session-field input::placeholder { color: #8d9097; }
+    .session-field input:hover { border-color: #4a4d54; }
+    .session-field input:focus { border-color: var(--loader-text); outline: none; }
+    .session-field input[aria-invalid="true"] { border-color: var(--loader-danger); }
+    .session-error { font-size: 16px; line-height: 1.4; color: var(--loader-danger); }
+    .session-error:empty { display: none; }
+    .session-submit {
+      width: 100%; margin-top: 20px; padding: 11px 24px;
+      border: none; border-radius: 8px; cursor: pointer;
+      background: var(--loader-text); color: var(--loader-bg);
+      font: 600 16px/1.25 'Builder Sans', system-ui, sans-serif;
+      transition: background-color 150ms ease-out;
+    }
+    .session-submit:hover { background: #dcdde0; }
+    .session-help { margin-top: 16px; font-size: 16px; line-height: 1.5; color: var(--loader-muted); text-align: center; }
+    .session-help kbd { font: inherit; color: var(--loader-text); }
+
     @media (prefers-reduced-motion: reduce) {
       .loading-mark { animation: none; }
       .loading-progress span { animation: none; transform: none; width: 100%; opacity: 0.35; }
@@ -305,17 +353,17 @@
 
     @font-face {
       font-family: 'Builder Sans';
-      src: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Regular.otf') format('opentype');
+      src: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Regular.otf') format('opentype');
       font-weight: 400;
     }
     @font-face {
       font-family: 'Builder Sans';
-      src: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Medium.otf') format('opentype');
+      src: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Medium.otf') format('opentype');
       font-weight: 500;
     }
     @font-face {
       font-family: 'Builder Sans';
-      src: url('/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Bold.otf') format('opentype');
+      src: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Bold.otf') format('opentype');
       font-weight: 700;
     }
   </style>
