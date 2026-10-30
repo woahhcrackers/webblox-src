@@ -94,6 +94,9 @@ if (!NODE_MODE) {
   const loadRoutes = () => (routes ??= fetch('/gen/routes.json').then(r => r.json()));
 
   const FRAME_PREFIX = '/__frame__/';
+  // The Node server builds WebClient.js with its own interceptor, which sends requests to
+  // /__proxy__/ in either mode; here they go out over wisp like everything else.
+  const PROXY_PREFIX = '/__proxy__/';
   const IN_APP_UA = ' RobloxApp/0.745.0.7451145 (GlobalDist; RobloxDirectDownload)';
   const FRAME_BLOCKING_HEADERS = ['x-frame-options', 'content-security-policy', 'content-security-policy-report-only'];
   const FRAME_SCRIPT = `<script>(function(){var P=location.origin+'${FRAME_PREFIX}';function w(u){try{var x=new URL(u,document.baseURI);if(x.origin===location.origin||!/^https?:$/.test(x.protocol))return null;return P+x.href}catch(e){return null}}document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href]');if(!a||e.defaultPrevented||a.target==='_blank')return;var u=w(a.href);if(u){e.preventDefault();location.href=u}},true);document.addEventListener('submit',function(e){var f=e.target;if(!f||(f.method||'get').toLowerCase()!=='get')return;var u=w(f.action);if(u){e.preventDefault();location.href=u+(u.indexOf('?')<0?'?':'&')+new URLSearchParams(new FormData(f))}},true);['pushState','replaceState'].forEach(function(k){var o=history[k];history[k]=function(s,t,u){if(u!=null){var p=w(u);if(p)u=p.slice(location.origin.length)}return o.call(this,s,t,u)}})})()<\/script>`;
@@ -103,6 +106,29 @@ if (!NODE_MODE) {
     const headers = new Headers(resp.headers);
     for (const [k, v] of Object.entries(ISOLATION)) headers.set(k, v);
     return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers });
+  }
+
+  const ASSET_CACHE = 'webblox-assets-1';
+  const ASSET_HOST = /(^|\.)rbxcdn\.com$/i;
+  let assetCache = null;
+  const assetKey = href => {
+    const m = new URL(href).pathname.match(/\/([0-9a-f]{32})$/i);
+    return m ? `https://rbxcdn.webblox/${m[1].toLowerCase()}` : href;
+  };
+
+  async function cachedAsset(request, target) {
+    if (request.method !== 'GET' || request.headers.has('range')) return null;
+    if (!ASSET_HOST.test(new URL(target).hostname)) return null;
+    try {
+      assetCache ??= caches.open(ASSET_CACHE);
+      const cache = await assetCache;
+      const key = assetKey(target);
+      const hit = await cache.match(key);
+      if (!hit) return null;
+      if (Number(hit.headers.get('x-webblox-expires')) > Date.now()) return hit;
+      cache.delete(key);
+    } catch {}
+    return null;
   }
 
   function text(status, body, extra = {}) {
@@ -125,6 +151,7 @@ if (!NODE_MODE) {
     const from = target => fetch(target, { headers: request.headers }).then(isolate);
 
     if (pathname.startsWith(FRAME_PREFIX)) return frame(request, url);
+    if (pathname.startsWith(PROXY_PREFIX)) return relay(request, url.href.slice(self.location.origin.length + PROXY_PREFIX.length));
     if (pathname.startsWith('/perf-collect/')) {
       return isolate(new Response('{}', { headers: { 'Content-Type': 'application/json' } }));
     }
@@ -137,6 +164,7 @@ if (!NODE_MODE) {
         : text(404, `Not found: ${pathname}`, { 'Cache-Control': 'public, max-age=60' });
     }
     if (pathname.startsWith(`/${BUILD_ID}/`)) return from('/play.roblox.com' + pathname);
+    if (request.method !== 'GET' && request.method !== 'HEAD') return fetch(request).then(isolate);
     return from(request.url);
   }
 
@@ -190,18 +218,20 @@ if (!NODE_MODE) {
     }
   }
 
-  async function relay(request) {
+  async function relay(request, target = request.url) {
     try {
+      const hit = await cachedAsset(request, target);
+      if (hit) return isolate(hit);
       const headers = {};
       for (const [k, v] of request.headers) headers[k] = v;
       const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
-      const reply = await upstream(request.url, request.method, headers, body);
+      const reply = await upstream(target, request.method, headers, body);
       const empty = [101, 204, 205, 304].includes(reply.status);
       return isolate(new Response(empty ? null : reply.body, {
         status: reply.status, statusText: reply.statusText, headers: reply.headers,
       }));
     } catch (err) {
-      console.error('[sw] upstream failed for', request.url, err);
+      console.error('[sw] upstream failed for', target, err);
       return isolate(new Response(JSON.stringify({ error: String(err.message || err) }), {
         status: 502, headers: { 'Content-Type': 'application/json' },
       }));

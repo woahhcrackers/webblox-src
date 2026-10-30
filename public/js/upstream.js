@@ -64,6 +64,7 @@
   async function cacheKey(method, url, body) {
     const u = new URL(url);
     if (!CACHEABLE_HOST.test(u.hostname)) return null;
+    if (method === 'GET' && ASSET_HOST.test(u.hostname)) return null;
     if (method === 'GET' || method === 'HEAD') return `G ${url}`;
     if (method === 'POST' && (/\/v1\/assets\/batch$/.test(u.pathname) || /\/v1\/users$/.test(u.pathname))) {
       const digest = await crypto.subtle.digest('SHA-1', body || new ArrayBuffer(0));
@@ -101,6 +102,123 @@
       cache.delete(k);
       cacheBytes -= v.body.byteLength;
     }
+  }
+
+  // --- assets ---------------------------------------------------------------------
+  // CDN assets outlive the page: they go to Cache Storage, which the service worker answers
+  // from without coming back here. Every asset URL is known once its batch lookup answers,
+  // so those downloads start right away, many at once, instead of one engine request at a
+  // time through the relay.
+  const ASSET_CACHE = 'webblox-assets-1';
+  const ASSET_HOST = /(^|\.)rbxcdn\.com$/i;
+  const ASSET_MAX_AGE = 7 * 24 * 3600 * 1000;
+  const ASSET_ENTRIES = 5000;
+  const PREFETCH_CONCURRENCY = 16;
+  let assetCache = null;
+  let assetWrites = 0;
+  const openAssets = () => (assetCache ??= caches.open(ASSET_CACHE));
+  const isAsset = (method, target, headers) => method === 'GET' && ASSET_HOST.test(target.hostname) && !headers.range;
+  // Lookups sign each CDN URL afresh, so the content hash in the path is the stable name.
+  const assetKey = href => {
+    const m = new URL(href).pathname.match(/\/([0-9a-f]{32})$/i);
+    return m ? `https://rbxcdn.webblox/${m[1].toLowerCase()}` : href;
+  };
+
+  function responseHeaders(headers) {
+    const out = [];
+    for (const [k, v] of headers) if (!SKIP_RESPONSE_HEADERS.has(k)) out.push([k, v]);
+    return out;
+  }
+
+  async function storeAsset(href, r, resHeaders) {
+    const key = assetKey(href);
+    const ttl = key !== href ? ASSET_MAX_AGE : Math.min(cacheTtl('GET', r.headers), ASSET_MAX_AGE);
+    if (r.status !== 200 || !ttl || r.body.byteLength > ENTRY_LIMIT) return;
+    const body = r.body.slice(0);
+    try {
+      const cache = await openAssets();
+      await cache.put(key, new Response(body, { status: 200, headers: [...resHeaders, ['x-webblox-expires', String(Date.now() + ttl)]] }));
+      if (++assetWrites % 250 === 0) {
+        const keys = await cache.keys();
+        for (const req of keys.slice(0, Math.max(0, keys.length - ASSET_ENTRIES))) cache.delete(req);
+      }
+    } catch {}
+  }
+
+  async function cachedAsset(key) {
+    try {
+      const hit = await (await openAssets()).match(key);
+      if (!hit || !(Number(hit.headers.get('x-webblox-expires')) > Date.now())) return null;
+      return { status: hit.status, statusText: hit.statusText, headers: [...hit.headers], body: await hit.arrayBuffer() };
+    } catch {
+      return null;
+    }
+  }
+
+  const prefetchQueue = [];
+  const prefetchJobs = new Map();
+  let prefetchActive = 0;
+
+  function prefetchLocations(list) {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const urls = [];
+      if (typeof item.location === 'string') urls.push(item.location);
+      if (Array.isArray(item.locations)) {
+        for (const loc of item.locations) if (loc && typeof loc.location === 'string') urls.push(loc.location);
+      }
+      for (const href of urls) {
+        let host;
+        try { host = new URL(href).hostname; } catch { continue; }
+        const key = assetKey(href);
+        if (!ASSET_HOST.test(host) || prefetchJobs.has(key)) continue;
+        const job = { href, key, started: false };
+        job.promise = new Promise(resolve => { job.resolve = resolve; });
+        prefetchJobs.set(key, job);
+        prefetchQueue.push(job);
+      }
+    }
+    pumpPrefetch();
+  }
+
+  async function prefetchJob(job) {
+    try {
+      const hit = await cachedAsset(job.key);
+      if (hit) return hit;
+      const r = await wisp(job.href, { method: 'GET', headers: {} });
+      const resHeaders = responseHeaders(r.headers);
+      await storeAsset(job.href, r, resHeaders);
+      return { status: r.status, statusText: r.statusText, headers: resHeaders, body: r.body };
+    } catch {
+      return null;
+    }
+  }
+
+  function runPrefetch(job) {
+    job.started = true;
+    prefetchActive++;
+    prefetchJob(job).then(job.resolve).finally(() => {
+      prefetchActive--;
+      prefetchJobs.delete(job.key);
+      pumpPrefetch();
+    });
+  }
+
+  function pumpPrefetch() {
+    while (prefetchActive < PREFETCH_CONCURRENCY && prefetchQueue.length) {
+      const job = prefetchQueue.shift();
+      if (!job.started) runPrefetch(job);
+    }
+  }
+
+  async function localAsset(href) {
+    const key = assetKey(href);
+    const job = prefetchJobs.get(key);
+    if (!job) return cachedAsset(key);
+    if (!job.started) runPrefetch(job);
+    const r = await job.promise;
+    return r && { status: r.status, statusText: r.statusText, headers: r.headers, body: r.body.slice(0) };
   }
 
   // --- join -----------------------------------------------------------------------
@@ -184,6 +302,12 @@
     }
     if (body && !body.byteLength) body = null;
 
+    const asset = isAsset(method, target, headers);
+    if (asset) {
+      const ready = await localAsset(url);
+      if (ready) return ready;
+    }
+
     const key = await cacheKey(method, url, body);
     if (key) {
       const hit = cacheGet(key);
@@ -196,8 +320,11 @@
       : await wisp(url, { method, headers, body });
     if (r.status === 200 && APP_POLICY_URL.test(url)) r = patchAppPolicy(r);
 
-    const resHeaders = [];
-    for (const [k, v] of r.headers) if (!SKIP_RESPONSE_HEADERS.has(k)) resHeaders.push([k, v]);
+    const resHeaders = responseHeaders(r.headers);
+    if (asset) storeAsset(url, r, resHeaders);
+    if (r.status === 200 && method === 'POST' && /\/v1\/assets\/batch$/.test(target.pathname)) {
+      try { prefetchLocations(JSON.parse(new TextDecoder().decode(r.body))); } catch {}
+    }
     if (r.status >= 400) console.log(`[proxy] → ${r.status} ${method} ${target.hostname}${target.pathname}`);
 
     if (key) {

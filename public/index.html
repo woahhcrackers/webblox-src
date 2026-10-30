@@ -574,6 +574,8 @@
         try {
           await loadScript('/cobalt/wisps.js');
           await loadScript('/cobalt/cobalt.js');
+          var wispOverride = new URLSearchParams(location.search).get('wisp');
+          if (wispOverride && /^wss?:\/\//i.test(wispOverride)) window.COBALT_WISP_URLS = [wispOverride];
           if (window.CobaltIframe) window.CobaltIframe.wispUrl = (window.COBALT_WISP_URLS || [])[0];
           await loadScript('/js/upstream.js');
         } catch (err) {

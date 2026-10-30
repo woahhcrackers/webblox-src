@@ -101,6 +101,7 @@ URL options:
 | `adaptive=1`, `scale=<n>` | Adaptive resolution, or a fixed ratio. Off by default. |
 | `warm=0` | Turn off shader warm-up. |
 | `mode=wisp` | Use wisp mode for this load (see below). |
+| `wisp=<wss url>` | In wisp mode, use only this wisp server instead of the built-in list. |
 
 ## Server options
 
@@ -184,9 +185,11 @@ still name the old version.
 ## Wisp mode
 
 `?mode=wisp` runs without the Node server. Any static host serving `public/` works. Roblox
-requests then go through a public wisp relay listed in `public/cobalt/wisps.js`, and your session
-is stored in the browser's `localStorage`. **The relay sees your requests and your session
-cookie in plain text.** Use node mode with a real account. Web views (Settings pages, challenges)
+requests then go through a public wisp relay listed in `public/cobalt/wisps.js` (or the one
+given with `?wisp=`), and your session is stored in the browser's `localStorage`. Cobalt's epoxy
+transport does TLS inside the browser, so the relay carries encrypted traffic: it sees which hosts
+you connect to and how much, not your requests or cookie. You still trust the relay with that
+metadata and with staying up; node mode keeps everything on your machine. Web views (Settings pages, challenges)
 load through the service worker at `/__frame__/`.
 
 ## Troubleshooting
