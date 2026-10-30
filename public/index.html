@@ -28,6 +28,11 @@
         else console.warn('[local] ?mode=node needs the Node server; serving from a static host, so wisp it is');
       }
       window.WEBLOX_MODE = mode;
+      if (mode === 'node') {
+        window.__webbloxWebViewUrl = function (url) {
+          return /^https?:\/\//i.test(url) ? location.origin + '/__proxy__/' + url : url;
+        };
+      }
       document.documentElement.setAttribute('data-mode', mode);
       // Older builds saved the choice here; it no longer decides anything, so clear the
       // leftover rather than leaving a key that looks like it still works.

@@ -96,6 +96,24 @@ async function readText(response) {
   }
 }
 
+const FRAME_BLOCKING_HEADERS = ['x-frame-options', 'content-security-policy', 'content-security-policy-report-only'];
+const FRAME_SCRIPT = `<script>(function(){var P=location.origin+'/__proxy__/';function w(u){try{var x=new URL(u,document.baseURI);if(x.origin===location.origin||!/^https?:$/.test(x.protocol))return null;return P+x.href}catch(e){return null}}document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href]');if(!a||e.defaultPrevented||a.target==='_blank')return;var u=w(a.href);if(u){e.preventDefault();location.href=u}},true);document.addEventListener('submit',function(e){var f=e.target;if(!f||(f.method||'get').toLowerCase()!=='get')return;var u=w(f.action);if(u){e.preventDefault();location.href=u+(u.indexOf('?')<0?'?':'&')+new URLSearchParams(new FormData(f))}},true);['pushState','replaceState'].forEach(function(k){var o=history[k];history[k]=function(s,t,u){if(u!=null){var p=w(u);if(p)u=p.slice(location.origin.length)}return o.call(this,s,t,u)}})})()</script>`;
+
+async function framePage(response, finalUrl) {
+  try {
+    let html = (await upstream.decode(response.body, response.encoding)).toString('utf8');
+    const head = html.match(/<head[^>]*>/i);
+    const inject = `<base href="${finalUrl.href.replace(/"/g, '&quot;')}">${FRAME_SCRIPT}`;
+    html = head ? html.slice(0, head.index + head[0].length) + inject + html.slice(head.index + head[0].length) : inject + html;
+    const headers = { ...response.headers };
+    for (const name of FRAME_BLOCKING_HEADERS) delete headers[name];
+    delete headers.etag;
+    return { ...response, headers, body: Buffer.from(html), encoding: '' };
+  } catch {
+    return response;
+  }
+}
+
 function delivered(client, url, entry) {
   markDelivered(client, url);
   if (entry) retireServed(entry);
@@ -186,6 +204,10 @@ async function handleProxy(req, res, targetUrl) {
 
     let response = { status: up.status, headers: resHeaders, body: data, encoding };
     if (up.status === 200 && APP_POLICY_URL.test(targetUrl)) response = await patchAppPolicy(response, readCookie(req, 'webblox_theme'));
+    const dest = req.headers['sec-fetch-dest'];
+    if ((dest === 'iframe' || dest === 'document') && /text\/html/i.test(String(up.headers['content-type'] || ''))) {
+      response = await framePage(response, up.url);
+    }
     const isBatch = up.status === 200 && req.method === 'POST' && BATCH_PATH.test(url.pathname);
     const isUsers = up.status === 200 && USERS_PATH.test(url.pathname);
     const text = isBatch || (cacheKey && isUsers) ? await readText(response) : null;

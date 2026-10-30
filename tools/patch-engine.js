@@ -449,15 +449,14 @@ const WORDING = [
   ['parseFloat(new URLSearchParams(window.location.search).get("renderScale")||"")', 'parseFloat(new URLSearchParams(window.location.search).get("renderScale")||window.__webbloxRenderScale||"")', 1],
 ];
 
-function patchWording() {
-  const name = 'Loader patches in WasmPlayer.js';
-  const file = path.join(BUNDLE, 'WasmPlayer.js');
-  if (!fs.existsSync(file)) return report(name, 'FAILED', 'WasmPlayer.js not found');
+function patchStrings(name, fileName, list) {
+  const file = path.join(BUNDLE, fileName);
+  if (!fs.existsSync(file)) return report(name, 'FAILED', `${fileName} not found`);
   let text = fs.readFileSync(file, 'utf8');
   const count = (s, needle) => s.split(needle).length - 1;
   let replaced = 0;
   const unmatched = [];
-  for (const [from, to, expected] of WORDING) {
+  for (const [from, to, expected] of list) {
     if (count(text, from) === expected) {
       text = text.split(from).join(to);
       replaced++;
@@ -469,6 +468,18 @@ function patchWording() {
   if (!replaced) return report(name, 'already applied');
   writeFile(file, text);
   report(name, CHECK ? 'needed' : 'applied', `${replaced} string(s) replaced`);
+}
+
+function patchWording() {
+  patchStrings('Loader patches in WasmPlayer.js', 'WasmPlayer.js', WORDING);
+}
+
+const WEBVIEW = [
+  ['console.log("[WebView JS] Setting iframe src to:",s),D.src=s', 'console.log("[WebView JS] Setting iframe src to:",s),D.src=window.__webbloxWebViewUrl?window.__webbloxWebViewUrl(s):s', 1],
+];
+
+function patchWebView() {
+  patchStrings('Web views through the proxy', 'WebClient.js', WEBVIEW);
 }
 
 const BACKPORT_DIR = path.join(__dirname, 'backport');
@@ -630,6 +641,7 @@ const steps = [
   () => patchModelFile(path.join('ExtraContent', 'models', 'InExperience', 'InExperience.rbxm'), SCRIPT_REPLACEMENTS),
   patchFlags,
   patchWording,
+  patchWebView,
 ];
 
 console.log(`${CHECK ? 'Checking' : 'Patching'} ${path.relative(ROOT, BUNDLE) || BUNDLE}`);
