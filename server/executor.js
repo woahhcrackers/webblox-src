@@ -5,6 +5,7 @@ const fs = require('fs');
 const TOOLS_DIR = path.join(__dirname, '..', 'tools');
 const EXEC_FILE = path.join(TOOLS_DIR, 'lua', 'WebBloxInit.luau');
 const PATCH_SCRIPT = path.join(TOOLS_DIR, 'patch-engine.js');
+const LUAU_BIN = path.join(TOOLS_DIR, 'luau-bin');
 
 let outputs = [];
 let nextId = 1;
@@ -103,6 +104,7 @@ return function() end
         cwd: path.join(__dirname, '..'),
         timeout: 120000,
         maxBuffer: 10 * 1024 * 1024,
+        env: { ...process.env, PATH: LUAU_BIN + path.delimiter + process.env.PATH },
       }, (err, stdout, stderr) => {
         if (err) {
           err._stderr = stderr;
