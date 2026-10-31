@@ -612,6 +612,24 @@ function serveMetadata(req, res, filePath) {
   res.end(payload);
 }
 
+function serveLauncher(req, res) {
+  const cookies = [];
+  if (!clientId(req)) cookies.push(newClientCookie());
+  else leavePlace(clientId(req));
+  if (!hasToken(req)) cookies.push(tokenCookie());
+  const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' };
+  if (cookies.length) headers['Set-Cookie'] = cookies;
+  fs.readFile(path.join(PUBLIC_DIR, 'launcher', 'index.html'), (err, page) => {
+    if (err) {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end('The launcher page is missing.');
+      return;
+    }
+    res.writeHead(200, headers);
+    res.end(page);
+  });
+}
+
 function tryFile(filePath) {
   return statOf(filePath) !== null;
 }
@@ -662,7 +680,7 @@ const basenameFallbacks = new Set();
 
 const fileCacheMB = () => +(fileCacheBytes / 1048576).toFixed(1);
 
-module.exports = {
+module.exports = { serveLauncher,
   sendFile,
   serveMetadata,
   resolveFile,

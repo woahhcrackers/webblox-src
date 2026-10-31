@@ -308,7 +308,7 @@ async function caseProxyAssets(upstreamPort, count, concurrency) {
 }
 
 async function caseColdStart() {
-  const page = await request('/', { headers: { 'Accept-Encoding': 'gzip' } });
+  const page = await request('/?launcher=roblox', { headers: { 'Accept-Encoding': 'gzip' } });
   const meta = await request(`/${BUILD_ID}/assets/webclient/WebClient.metadata.json`, { headers: { 'Accept-Encoding': 'gzip' } });
   return { pageMs: +page.ms.toFixed(1), metadataMs: +meta.ms.toFixed(1) };
 }

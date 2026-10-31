@@ -1,7 +1,7 @@
 const http = require('http');
 const { PORT, BUILD_ID, ENGINE_VERSION } = require('./config');
 const { ISOLATION_HEADERS, isTrustedRequest, hasToken } = require('./shared');
-const { sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, warmStatic, METADATA_FILE, assetStats, fileCacheMB } = require('./static');
+const { serveLauncher, sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, warmStatic, METADATA_FILE, assetStats, fileCacheMB } = require('./static');
 const { proxyStats, inflight, residentMB, proxyCache } = require('./proxy-cache');
 const placeCache = require('./place-cache');
 const assetFiles = require('./asset-files');
@@ -9,6 +9,8 @@ const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } =
 const { handleShaderPost, serveShaderList } = require('./shader-list');
 const { isEngineSettingsUrl, handleEngineSettings, isSceneUrl, handleScene, handlePageSettings } = require('./settings');
 const { startLauncherUpdates } = require('./launcher-updates');
+
+const ENGINE_PARAMS = ['placeId', 'launcher', 'flag', 'mode', 'wisp'];
 
 const server = http.createServer((req, res) => {
   if (!isTrustedRequest(req)) {
@@ -70,6 +72,17 @@ const server = http.createServer((req, res) => {
   if (urlPath === '/games/start' || urlPath === '/games/start/') {
     res.writeHead(302, { Location: '/' + url.search, 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
     res.end();
+    return;
+  }
+
+  if (urlPath === '/roblox') {
+    res.writeHead(302, { Location: '/?launcher=roblox', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
+    res.end();
+    return;
+  }
+
+  if (urlPath === '/' && !ENGINE_PARAMS.some(name => url.searchParams.has(name))) {
+    serveLauncher(req, res);
     return;
   }
 
@@ -176,7 +189,8 @@ server.on('connection', (socket) => { try { socket.setNoDelay(true); } catch {} 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`\nWebBlox server running at:\n`);
   console.log(`  http://localhost:${PORT}/`);
-  console.log(`  http://localhost:${PORT}/?placeId=YOUR_PLACE_ID\n`);
+  console.log(`  http://localhost:${PORT}/?placeId=YOUR_PLACE_ID`);
+  console.log(`  http://localhost:${PORT}/roblox (the Roblox launcher)\n`);
   console.log(`Engine: ${ENGINE_VERSION}`);
   console.log(`Build:  ${BUILD_ID}\n`);
   if (assetFiles.SAVE_ASSETS) console.log(`Saving game assets to ${assetFiles.FILES_DIR}\n`);

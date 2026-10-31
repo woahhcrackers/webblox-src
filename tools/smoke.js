@@ -148,7 +148,7 @@ async function main() {
     const tab = cdp(page.webSocketDebuggerUrl);
     await tab.opened;
     await tab.send('Page.enable');
-    await tab.send('Page.navigate', { url: `http://localhost:${port}/` });
+    await tab.send('Page.navigate', { url: `http://localhost:${port}/?launcher=roblox` });
 
     const isolated = await waitFor(() => tab.evaluate('window.crossOriginIsolated === true'), 20);
     check('page is cross-origin isolated', Boolean(isolated));

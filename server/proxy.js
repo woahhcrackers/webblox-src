@@ -2,7 +2,7 @@ const { PROXY_LOG } = require('./config');
 const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS, ROBLOX_HOST, COOKIE_HOST, CDN_ASSET_HOST, readBody } = require('./shared');
 const { clientId, markDelivered } = require('./delivered');
 const { cookieHeader, storeCookies } = require('./session');
-const { handleGameJoin } = require('./join');
+const { handleGameJoin, launcherJoin } = require('./join');
 const { proxyStats, inflight, CACHEABLE_HOST, BATCH_PATH, USERS_PATH, proxyCacheKey, proxyCacheTtl, proxyCacheGet, browserCacheControl, sendProxied, proxyCacheSet, retireServed } = require('./proxy-cache');
 const { prefetchLocations, promotePrefetch } = require('./prefetch');
 const { noteBatch, noteAsset } = require('./place-cache');
@@ -170,7 +170,8 @@ async function handleProxy(req, res, targetUrl) {
 
   if (isRoblox && url.hostname === 'gamejoin.roblox.com' && req.method === 'POST') {
     try {
-      await handleGameJoin(req, res, targetUrl, headers, body);
+      const join = launcherJoin(req, targetUrl, body);
+      await handleGameJoin(req, res, join.targetUrl, headers, join.body);
     } catch (err) {
       console.error('[gamejoin] error:', err.message);
       if (!res.headersSent) res.writeHead(502, ISOLATION_HEADERS);

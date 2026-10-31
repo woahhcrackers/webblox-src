@@ -29,10 +29,23 @@ npm start
 
 There are no packages to install.
 
-Open `http://localhost:3000/` for the home screen, or `http://localhost:3000/?placeId=<id>` to
-join a place directly. With no session, the engine shows Roblox's sign-in page; Quick Sign In
-works. The server saves the session to `.roblosecurity` in the project folder. Delete that file
-to sign out.
+Open `http://localhost:3000/` for the WebBlox launcher, or `http://localhost:3000/?placeId=<id>` to
+join a place directly. Roblox's own launcher is at `http://localhost:3000/roblox`, and you can also
+open it from the profile menu or Settings. With no session, the launcher sends you to Roblox's
+sign-in page; Quick Sign In works. The server saves the session to `.roblosecurity` in the project
+folder. Delete that file to sign out.
+
+## WebBlox launcher
+
+The launcher in `public/launcher` is a plain web page, so it opens instantly and Play goes straight
+to the game without loading the engine first. Leave in the in-game menu brings you back to it. It
+calls the same Roblox APIs as the real launcher and covers Home, Charts, Search, game pages,
+Avatar with a 3D preview, Marketplace, Chat, Friends, Profiles, Communities, Notifications,
+Messages, Settings, Robux and Account.
+
+A few things still open Roblox's own pages or launcher: signing in, buying Robux and the less common
+account settings. `/?launcher=roblox` runs the Roblox launcher for as long as you stay on that page,
+and games you leave from there return to it.
 
 The first load compiles about 100 MB of WebAssembly and takes up to a minute. Reloads take a
 few seconds.
@@ -327,7 +340,7 @@ Open issues are in [TODO.md](TODO.md).
 
 ```
 webblox/
-├── public/                 site root: index.html, sw.js, js/, gen/, the engine bundle
+├── public/                 site root: index.html, sw.js, js/, gen/, launcher/, the engine bundle
 ├── server/                 Node server: proxy, join, settings, static files, cache
 ├── tools/                  patch-engine.js, smoke.js, update-engine.js, update-launcher.js, prep.js, bench.js, lua/, backport/
 ├── art/                    logo and loader artwork used by the patch tool

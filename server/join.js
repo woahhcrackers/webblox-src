@@ -61,6 +61,24 @@ async function doFetch(url, method, headers, body) {
   return { resp, data };
 }
 
+const LAUNCHER_JOIN = /(?:^|;\s*)launcher_join=(\d+):([gp]):([A-Za-z0-9-]+)/;
+
+function launcherJoin(req, targetUrl, body) {
+  const match = /\/v1\/join-game$/.test(targetUrl) && LAUNCHER_JOIN.exec(req.headers.cookie || '');
+  if (!match) return { targetUrl, body };
+  try {
+    const parsed = JSON.parse(body.toString('utf8'));
+    if (String(parsed.placeId) !== match[1] || parsed.isTeleport) return { targetUrl, body };
+    const server = match[2] === 'g' ? { gameId: match[3] } : { accessCode: match[3] };
+    return {
+      targetUrl: targetUrl.replace(/\/join-game$/, match[2] === 'g' ? '/join-game-instance' : '/join-private-game'),
+      body: Buffer.from(JSON.stringify({ ...parsed, ...server })),
+    };
+  } catch {
+    return { targetUrl, body };
+  }
+}
+
 async function handleGameJoin(req, res, targetUrl, headers, body) {
   console.log('[gamejoin]', req.method, targetUrl);
   if (body) try { console.log('[gamejoin] body:', body.toString('utf8').slice(0, 500)); } catch {}
@@ -103,4 +121,5 @@ async function handleGameJoin(req, res, targetUrl, headers, body) {
 
 module.exports = {
   handleGameJoin,
+  launcherJoin,
 };
