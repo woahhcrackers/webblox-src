@@ -104,15 +104,15 @@ export function previewStage({ src, alt, source3d, source2d, redraw, quiet = fal
     const stopWaiting = setTimeout(() => node.classList.remove('awaiting-3d'), ROOM_WAIT_MS);
     try {
       let done = await load3d(mine, null, POLL_TRIES);
-      if (!done && mine === token && redraw) {
+      if (!done && mine === token && redraw && node.isConnected) {
         await redraw().catch(() => {});
         done = await load3d(mine, null, POLL_TRIES);
       }
-      if (mine !== token || done) return;
+      if (mine !== token || done || !node.isConnected) return;
       stop3d();
       if (!quiet) toast("Roblox hasn't finished the 3D view yet. Try again in a moment.", true);
     } catch (err) {
-      if (mine !== token) return;
+      if (mine !== token || !node.isConnected) return;
       stop3d();
       if (quiet) console.warn('[launcher] 3D preview failed:', err.message);
       else failed("The 3D view didn't load.", err);
@@ -148,7 +148,7 @@ export function previewStage({ src, alt, source3d, source2d, redraw, quiet = fal
       const attempt = () => (is3d ? load3d(mine, shownUrl, POLL_TRIES) : load2d(mine, POLL_TRIES));
       try {
         let done = await attempt();
-        if (!done && mine === token && redraw) {
+        if (!done && mine === token && redraw && node.isConnected) {
           await redraw().catch(() => {});
           done = await attempt();
         }
