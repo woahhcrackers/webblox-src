@@ -26,7 +26,8 @@ npm start
 When there is no signed in session, you are sent to Roblox's sign-in page, and Quick Sign In works. The
 server saves the session to `.roblosecurity` in the project folder. Deleting the file signs you out.
 
-To run without the Node server, see [Wisp mode](docs/usage.md#wisp-mode).
+To use without the Node server, see [Wisp mode](docs/usage.md#wisp-mode). 
+-# Thanks to crackers for Wisp mode!
 
 ## Docs
 
