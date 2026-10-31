@@ -23,7 +23,7 @@ npm start
 | `http://localhost:3000/?placeId=<id>` | That place, directly |
 | `http://localhost:3000/roblox` | Roblox's own launcher |
 
-When there is no signed in session, the launcher sends you to Roblox's sign-in page, and Quick Sign In works. The
+When there is no signed in session, you are sent to Roblox's sign-in page, and Quick Sign In works. The
 server saves the session to `.roblosecurity` in the project folder. Deleting the file signs you out.
 
 To run without the Node server, see [Wisp mode](docs/usage.md#wisp-mode).
