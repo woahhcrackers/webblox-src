@@ -6,22 +6,13 @@ const { SAVE_ASSETS } = require('./asset-files');
 
 const SCENE_URL = /^https:\/\/apis\.roblox\.com\/webblox\/scene(?:\?|$)/;
 const ENGINE_URL = /^https:\/\/apis\.roblox\.com\/webblox\/settings(?:\?|$)/;
-const WAIT_MS = 25000;
 
 let settings = {};
 let version = 0;
-let waiters = [];
 
 function send(res, body) {
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
   res.end(JSON.stringify(body));
-}
-
-function publish() {
-  version++;
-  const ready = waiters;
-  waiters = [];
-  for (const waiter of ready) waiter();
 }
 
 function isEngineSettingsUrl(targetUrl) {
@@ -52,35 +43,24 @@ function handleEngineSettings(res, targetUrl) {
       settings[key] = value;
       changed = true;
     }
-    if (changed) publish();
+    if (changed) version++;
   }
   send(res, settings);
 }
 
 async function handlePageSettings(req, res, url) {
+  if (url.searchParams.has('after')) {
+    res.writeHead(410, ISOLATION_HEADERS);
+    return res.end();
+  }
   if (req.method === 'POST') {
     const body = await readBody(req);
     try {
       const posted = JSON.parse(body.toString('utf8'));
       if (posted && typeof posted === 'object' && !Array.isArray(posted)) settings = posted;
     } catch {}
-    return send(res, { version, settings });
   }
-  const after = Number(url.searchParams.get('after'));
-  if (!Number.isFinite(after) || after < version) return send(res, { version, settings });
-  const timer = setTimeout(() => {
-    waiters = waiters.filter(w => w !== wake);
-    send(res, { version, settings });
-  }, WAIT_MS);
-  const wake = () => {
-    clearTimeout(timer);
-    send(res, { version, settings });
-  };
-  waiters.push(wake);
-  req.on('close', () => {
-    clearTimeout(timer);
-    waiters = waiters.filter(w => w !== wake);
-  });
+  send(res, { version, settings });
 }
 
 module.exports = { isEngineSettingsUrl, handleEngineSettings, isSceneUrl, handleScene, handlePageSettings };

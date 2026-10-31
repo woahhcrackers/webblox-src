@@ -577,27 +577,28 @@
       });
     }
 
-    const startSettingsSync = async () => {
+    const SETTINGS_POLL_MS = 1000;
+    const startSettingsSync = () => {
       let version = 0;
-      try {
-        const res = await fetch('/__settings', { method: 'POST', body: JSON.stringify(loadSettings()) });
-        version = (await res.json()).version;
-      } catch (e) {
-        return;
-      }
-      (async () => {
-        for (;;) {
+      const poll = async () => {
+        if (document.visibilityState === 'visible') {
           try {
-            const data = await (await fetch('/__settings?after=' + version, { cache: 'no-store' })).json();
-            if (data.version > version) {
+            const data = await (await fetch('/__settings', { cache: 'no-store' })).json();
+            if (data.version !== version) {
               version = data.version;
               applySettingsUpdate(data.settings);
             }
-          } catch (e) {
-            await new Promise(resolve => setTimeout(resolve, 2000));
-          }
+          } catch (e) {}
         }
-      })();
+        setTimeout(poll, SETTINGS_POLL_MS);
+      };
+      return fetch('/__settings', { method: 'POST', body: JSON.stringify(loadSettings()) })
+        .then(res => res.json())
+        .then(data => {
+          version = data.version;
+          poll();
+        })
+        .catch(() => {});
     };
 
     document.getElementById('canvas').addEventListener('contextmenu', e => e.preventDefault());
@@ -611,32 +612,58 @@
       document.head.appendChild(el);
     });
 
+    const limited = (promise, ms) => mode === 'node'
+      ? Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms))])
+      : promise;
+
+    const workerReady = async () => {
+      const reg = await navigator.serviceWorker.register('/sw.js?mode=' + mode, { scope: '/' });
+      // Wait for the SW to be active so it intercepts engine requests
+      if (reg.installing || reg.waiting) {
+        const sw = reg.installing || reg.waiting;
+        await new Promise(resolve => {
+          if (sw.state === 'activated') return resolve();
+          sw.addEventListener('statechange', () => {
+            if (sw.state === 'activated' || sw.state === 'redundant') resolve();
+          });
+        });
+      }
+      if (!navigator.serviceWorker.controller) {
+        await new Promise(resolve => {
+          navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+          setTimeout(resolve, 1000);
+        });
+      }
+      return navigator.serviceWorker.controller ? 'active' : 'uncontrolled';
+    };
+
+    let startupStep = 'settings';
+    setTimeout(() => {
+      const status = document.getElementById('status').textContent;
+      if (status.startsWith('Preparing')) console.warn('[local] still preparing after 15s, last step: ' + startupStep);
+    }, 15000);
+
     (async () => {
       applyRenderScale();
-      if (mode === 'node') await startSettingsSync();
+      if (mode === 'node') await limited(startSettingsSync(), 1000);
 
       // One service worker, one transport. The mode rides in the script URL, so switching
       // modes replaces this registration instead of leaving two handlers fighting over
       // the same requests.
       if ('serviceWorker' in navigator) {
+        startupStep = 'service worker';
         try {
-          const reg = await navigator.serviceWorker.register('/sw.js?mode=' + mode, { scope: '/' });
-          // Wait for the SW to be active so it intercepts engine requests
-          if (reg.installing || reg.waiting) {
-            const sw = reg.installing || reg.waiting;
-            await new Promise(resolve => {
-              if (sw.state === 'activated') return resolve();
-              sw.addEventListener('statechange', () => {
-                if (sw.state === 'activated') resolve();
-              });
-            });
+          const worker = await limited(workerReady(), 4000);
+          if (worker === 'active') {
+            sessionStorage.removeItem('sw-reloaded');
+            console.log('[local] Service Worker active (' + mode + ' mode)');
+          } else if (worker === 'uncontrolled' && !sessionStorage.getItem('sw-reloaded')) {
+            sessionStorage.setItem('sw-reloaded', '1');
+            location.reload();
+            return;
+          } else {
+            console.warn('[local] Service Worker is not controlling this page, continuing without it');
           }
-          if (!navigator.serviceWorker.controller) {
-            await new Promise(resolve =>
-              navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })
-            );
-          }
-          console.log('[local] Service Worker active (' + mode + ' mode)');
         } catch (err) {
           console.warn('[local] Service Worker registration failed:', err);
         }
@@ -678,6 +705,7 @@
         cachedAt: Date.now()
       }));
 
+      startupStep = 'engine files';
       var script = document.createElement('script');
       script.src = '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/WasmLoader.js';
       document.body.appendChild(script);
