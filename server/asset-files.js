@@ -283,8 +283,10 @@ function pump() {
   }
 }
 
+const hasFile = asset => Boolean(asset.file) && fs.existsSync(absolute(asset.file));
+
 function saveLater(p, asset, href) {
-  if (!SAVE_ASSETS || !p || !asset || asset.file) return;
+  if (!SAVE_ASSETS || !p || !asset || hasFile(asset)) return;
   const tag = `${p.id} ${asset.key}`;
   if (queued.has(tag)) return;
   queued.add(tag);
@@ -302,4 +304,4 @@ function init(next) {
   hooks = next;
 }
 
-module.exports = { SAVE_ASSETS, FILES_DIR, init, known, saveResponse, saveLater, relocate, repair, removeFile, folderOf, absolute };
+module.exports = { SAVE_ASSETS, FILES_DIR, init, known, hasFile, saveResponse, saveLater, relocate, repair, removeFile, folderOf, absolute };

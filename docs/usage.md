@@ -107,6 +107,9 @@ Assets the browser already has in its cache never pass through the server, so th
 those itself about 15 seconds after the game asks for them. An asset shared by several games is
 hard-linked, not stored twice.
 
+If you delete files from `game-cache/`, the viewer stops listing them, and the server saves them again
+the next time a game you join asks for them.
+
 Most viewers show `.ktx2` textures as noise, because they're GPU-compressed (BC1 or BC3) and then
 Zstandard-compressed. `npm run ktx2png` writes a viewable `<name>.ktx2.png` beside each one in
 `game-cache/`, or in a folder you name after `--`.
