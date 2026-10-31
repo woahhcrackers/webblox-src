@@ -4,12 +4,11 @@ const path = require('path');
 const PORT = Number(process.env.PORT) || 3000;
 const BASE = path.join(__dirname, '..');
 const PUBLIC_DIR = path.join(BASE, 'public');
-const BUILD_ID = '038e4bd621bee962e64ed84fac16608407267adc';
 const ENGINE_VERSION = 'version-75f1039cb4964863';
 
-const PLAY_DIR = path.join(PUBLIC_DIR, 'play.roblox.com');
-const ENGINE_DIR = path.join(PUBLIC_DIR, 'setup.rbxcdn.com', 'webclient', `${ENGINE_VERSION}-RobloxWebClient`);
-const WEBCLIENT_PREFIX = `/${BUILD_ID}/assets/webclient/`;
+const ASSETS_DIR = path.join(PUBLIC_DIR, 'assets');
+const ENGINE_DIR = path.join(PUBLIC_DIR, 'engine');
+const ENGINE_URL = '/engine/';
 const INDEX_FILE = path.join(PUBLIC_DIR, 'index.html');
 
 // A join issues ~850 proxied requests; logging every one of them costs a write per
@@ -20,11 +19,10 @@ module.exports = {
   PORT,
   BASE,
   PUBLIC_DIR,
-  BUILD_ID,
   ENGINE_VERSION,
-  PLAY_DIR,
+  ASSETS_DIR,
   ENGINE_DIR,
-  WEBCLIENT_PREFIX,
+  ENGINE_URL,
   INDEX_FILE,
   PROXY_LOG,
 };

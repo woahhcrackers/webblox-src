@@ -85,8 +85,7 @@ if (NODE_MODE) {
 // wisp
 // ---------------------------------------------------------------------------
 if (!NODE_MODE) {
-  const BUILD_ID = '038e4bd621bee962e64ed84fac16608407267adc';
-  const WEBCLIENT = `/${BUILD_ID}/assets/webclient/`;
+  const WEBCLIENT = '/engine/';
   const ISOLATION = {
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Embedder-Policy': 'require-corp',
@@ -167,7 +166,6 @@ if (!NODE_MODE) {
         ? from(served)
         : text(404, `Not found: ${pathname}`, { 'Cache-Control': 'public, max-age=60' });
     }
-    if (pathname.startsWith(`/${BUILD_ID}/`)) return from('/play.roblox.com' + pathname);
     if (request.method !== 'GET' && request.method !== 'HEAD') return fetch(request).then(isolate);
     return from(request.url);
   }

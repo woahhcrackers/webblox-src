@@ -1,8 +1,9 @@
-import { api, button, el, failed, faces, icon, image, link, loadFailure, pageHead, skeleton, state, tabs, thumbnails, timeAgo, toast, userNames } from './core.js';
+import { api, button, el, failed, faces, icon, image, link, loadFailure, pageHead, state, tabs, thumbnails, timeAgo, toast, userNames } from './core.js';
 
 const CHAT = 'https://apis.roblox.com/platform-chat-api/v1';
 const POLL_MS = 4000;
 const ONE_TO_ONE = 'one_to_one';
+const threads = new Map();
 
 async function findConversation(userId) {
   const { conversations = [] } = await api(`${CHAT}/create-conversations`, { conversations: [{ type: ONE_TO_ONE, participant_user_ids: [Number(userId)] }] });
@@ -20,18 +21,23 @@ export async function openChatWith(userId) {
   location.hash = `#/chat/${encodeURIComponent(await findConversation(userId))}`;
 }
 
+const otherUser = conversation => (conversation.participant_user_ids || []).find(id => String(id) !== String(state.me?.id));
+
+const conversationKey = conversation => conversation.id || `friend:${otherUser(conversation)}`;
+
 const conversationTitle = conversation => {
   if (conversation.type !== ONE_TO_ONE) return conversation.name || 'Group chat';
-  const other = (conversation.participant_user_ids || []).find(id => String(id) !== String(state.me?.id));
-  return conversation.user_data?.[other]?.combined_name || conversation.user_data?.[other]?.display_name || conversation.name || 'Chat';
+  const other = otherUser(conversation);
+  return conversation.user_data?.[other]?.combined_name || conversation.user_data?.[other]?.display_name || conversation.name || state.names[other]?.displayName || 'Chat';
 };
 
 function conversationRow(conversation, active) {
-  const row = link('conversation', `#/chat/${encodeURIComponent(conversation.id)}`);
+  const other = otherUser(conversation);
+  const row = link('conversation', conversation.id ? `#/chat/${encodeURIComponent(conversation.id)}` : `#/chat/friend/${other}`);
+  row.dataset.id = conversationKey(conversation);
   if (active) row.setAttribute('aria-current', 'page');
-  const other = (conversation.participant_user_ids || []).find(id => String(id) !== String(state.me?.id));
   const face = el('span', 'conversation-face');
-  if (conversation.type === ONE_TO_ONE && state.faces[other]) face.append(image(state.faces[other], '', true));
+  if (conversation.type === ONE_TO_ONE && state.faces[other]) face.append(image(state.faces[other]));
   else face.append(icon(conversation.type === ONE_TO_ONE ? 'person' : 'two-people'));
   const text = el('span', 'list-text');
   text.append(el('strong', '', conversationTitle(conversation)), el('span', '', conversation.preview_message?.content || 'No messages yet'));
@@ -56,7 +62,7 @@ async function renderThread(pane, conversation, alive) {
   back.setAttribute('aria-label', 'Back to chats');
   back.append(icon('chevron-large-left'));
   head.append(back, el('h2', '', conversationTitle(conversation)));
-  const other = (conversation.participant_user_ids || []).find(id => String(id) !== String(state.me?.id));
+  const other = otherUser(conversation);
   if (!group && other) head.append(link('text-action', `#/user/${other}`, 'View profile'));
   const list = el('div', 'thread');
   list.setAttribute('role', 'log');
@@ -70,22 +76,31 @@ async function renderThread(pane, conversation, alive) {
   const sendButton = el('button', 'join', 'Send');
   sendButton.type = 'submit';
   form.append(input, sendButton);
-  pane.replaceChildren(head, list, form);
 
   let shown = new Set();
-  const load = async () => {
-    const { messages = [] } = await api(`${CHAT}/get-conversation-messages?conversation_id=${encodeURIComponent(conversation.id)}&pageSize=50`);
-    const ordered = [...messages].reverse();
-    if (group) await userNames(ordered.map(m => m.sender_user_id));
-    if (!alive()) return;
+  const show = () => {
+    pane.replaceChildren(head, list, form);
+    list.scrollTop = list.scrollHeight;
+  };
+  const paint = ordered => {
     const fresh = ordered.filter(m => !shown.has(m.id));
     if (!fresh.length) return;
     const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
     if (!shown.size) list.replaceChildren();
     list.append(...fresh.map(m => bubble(m, group)));
     shown = new Set(ordered.map(m => m.id));
-    if (atBottom || shown.size === ordered.length) list.scrollTop = list.scrollHeight;
-    api(`${CHAT}/mark-conversations`, { conversation_ids: [conversation.id] }).catch(() => {});
+    if (atBottom) list.scrollTop = list.scrollHeight;
+  };
+  const load = async () => {
+    if (!conversation.id) return;
+    const { messages = [] } = await api(`${CHAT}/get-conversation-messages?conversation_id=${encodeURIComponent(conversation.id)}&pageSize=50`);
+    const ordered = [...messages].reverse();
+    if (group) await userNames(ordered.map(m => m.sender_user_id));
+    threads.set(conversation.id, ordered);
+    if (!alive()) return;
+    const before = shown.size;
+    paint(ordered);
+    if (shown.size !== before) api(`${CHAT}/mark-conversations`, { conversation_ids: [conversation.id] }).catch(() => {});
   };
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -94,6 +109,18 @@ async function renderThread(pane, conversation, alive) {
     input.value = '';
     sendButton.disabled = true;
     try {
+      if (!conversation.id) {
+        const draftKey = conversationKey(conversation);
+        conversation.id = await findConversation(other);
+        const row = chatView?.list.querySelector(`.conversation[data-id="${draftKey}"]`);
+        if (row) {
+          row.dataset.id = conversation.id;
+          row.href = `#/chat/${encodeURIComponent(conversation.id)}`;
+          row.querySelector('.list-text span').textContent = content;
+        }
+        if (chatView) chatView.id = conversation.id;
+        if (alive()) history.replaceState(null, '', `#/chat/${encodeURIComponent(conversation.id)}`);
+      }
       await api(`${CHAT}/send-messages`, { conversation_id: conversation.id, messages: [{ content }] });
       await load();
     } catch (err) {
@@ -103,67 +130,126 @@ async function renderThread(pane, conversation, alive) {
     sendButton.disabled = false;
     input.focus();
   });
+  const saved = threads.get(conversation.id);
+  if (saved) {
+    paint(saved);
+    show();
+  }
   try {
     await load();
+    if (!alive()) return;
     if (!shown.size) list.replaceChildren(el('p', 'section-note thread-empty', 'No messages yet. Say hi.'));
   } catch (err) {
-    list.replaceChildren(el('p', 'section-note thread-empty', "Messages didn't load. Try again in a moment."));
+    if (!alive()) return;
+    if (!shown.size) list.replaceChildren(el('p', 'section-note thread-empty', "Messages didn't load. Try again in a moment."));
     console.warn('[launcher] thread failed:', err.message);
   }
+  if (!saved) show();
   const timer = setInterval(() => {
     if (!alive()) return clearInterval(timer);
     if (document.visibilityState === 'visible') load().catch(() => {});
   }, POLL_MS);
 }
 
+function markActive(view, id) {
+  view.shell.classList.toggle('viewing', Boolean(id));
+  view.list.querySelectorAll('.conversation').forEach(row => {
+    const active = Boolean(id) && row.dataset.id === String(id);
+    if (active) {
+      row.setAttribute('aria-current', 'page');
+      row.querySelector('.badge')?.remove();
+    } else row.removeAttribute('aria-current');
+  });
+}
+
+function createChatView() {
+  const list = el('div', 'conversation-list');
+  const status = el('p', 'section-note', 'Loading chats…');
+  list.append(status);
+  const pane = el('section', 'chat-pane');
+  const shell = el('div', 'chat-layout');
+  shell.append(list, pane);
+  const view = { shell, list, pane, collected: [], id: null };
+  let cursor = '';
+  const more = button('more', 'Show more chats');
+  let fills = 0;
+  const fill = async reset => {
+    const token = ++fills;
+    more.disabled = true;
+    const page = await api(`${CHAT}/get-user-conversations?include_user_data=true&pageSize=30${!reset && cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+    const items = page.conversations || [];
+    await faces(items.flatMap(c => (c.participant_user_ids || []).filter(p => String(p) !== String(state.me.id)).slice(0, 1)));
+    if (token !== fills) return;
+    if (reset) {
+      view.collected = [];
+      list.replaceChildren();
+    }
+    view.collected.push(...items);
+    status.remove();
+    more.remove();
+    list.append(...items.map(c => conversationRow(c, conversationKey(c) === view.id)));
+    cursor = page.next_cursor || '';
+    if (cursor) list.append(more);
+    if (!view.collected.length) list.append(el('p', 'section-note', 'No chats yet. Open a profile and press Message.'));
+    more.disabled = false;
+  };
+  view.fill = fill;
+  more.addEventListener('click', () => fill(false).catch(err => failed("Chats didn't load.", err)));
+  return view;
+}
+
+let chatView = null;
+
+async function openConversation(view, id, alive) {
+  view.id = id;
+  markActive(view, id);
+  if (!id) {
+    view.pane.replaceChildren(el('p', 'section-note thread-empty', 'Pick a chat to read it.'));
+    return;
+  }
+  let conversation = view.collected.find(c => conversationKey(c) === id);
+  if (!conversation && id.startsWith('friend:')) {
+    const friend = id.slice('friend:'.length);
+    await userNames([friend]);
+    conversation = { id: null, type: ONE_TO_ONE, participant_user_ids: [state.me.id, friend] };
+  }
+  if (!conversation) {
+    const result = await api(`${CHAT}/get-conversations?conversation_ids=${encodeURIComponent(id)}&include_user_data=true`);
+    conversation = result.conversations?.[0];
+  }
+  if (!alive()) return;
+  if (conversation) renderThread(view.pane, conversation, alive);
+  else view.pane.replaceChildren(el('p', 'section-note thread-empty', "That chat couldn't be opened."));
+}
+
 export async function showChat(root, { id }, alive) {
-  skeleton(root);
+  const target = id || null;
   try {
+    if (chatView) {
+      if (!chatView.shell.isConnected) {
+        root.replaceChildren(chatView.shell);
+        chatView.fill(true).then(() => markActive(chatView, chatView.id)).catch(() => {});
+      }
+      await openConversation(chatView, target, alive);
+      return;
+    }
+    const view = createChatView();
+    chatView = view;
+    view.id = target;
+    view.shell.classList.toggle('viewing', Boolean(target));
+    root.replaceChildren(view.shell);
     const me = state.me || await api('https://users.roblox.com/v1/users/authenticated');
     state.me = state.me || { id: me.id, name: me.displayName || me.name };
     const metadata = await api(`${CHAT}/metadata`).catch(() => ({}));
     if (metadata.isChatEnabled === false) {
+      chatView = null;
       root.replaceChildren(el('p', 'section-note', 'Chat is turned off for this account. You can change that in Settings.'));
       return;
     }
-    const list = el('div', 'conversation-list');
-    const status = el('p', 'section-note', 'Loading chats…');
-    list.append(status);
-    const pane = el('section', 'chat-pane');
-    pane.append(el('p', 'section-note thread-empty', 'Pick a chat to read it.'));
-    const shell = el('div', `chat-layout${id ? ' viewing' : ''}`);
-    shell.append(list, pane);
-    root.replaceChildren(shell);
-
-    const collected = [];
-    let cursor = '';
-    const more = button('more', 'Show more chats');
-    const loadPage = async () => {
-      more.disabled = true;
-      const page = await api(`${CHAT}/get-user-conversations?include_user_data=true&pageSize=30${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
-      const items = page.conversations || [];
-      collected.push(...items);
-      await faces(items.flatMap(c => (c.participant_user_ids || []).filter(p => String(p) !== String(state.me.id)).slice(0, 1)));
-      if (!alive()) return;
-      status.remove();
-      more.remove();
-      list.append(...items.map(c => conversationRow(c, c.id === id)));
-      cursor = page.next_cursor || '';
-      if (cursor) list.append(more);
-      if (!collected.length) list.append(el('p', 'section-note', 'No chats yet. Open a profile and press Message.'));
-      more.disabled = false;
-    };
-    more.addEventListener('click', () => loadPage().catch(err => failed("Chats didn't load.", err)));
-    await loadPage();
-    if (!id || !alive()) return;
-    let conversation = collected.find(c => c.id === id);
-    if (!conversation) {
-      const result = await api(`${CHAT}/get-conversations?conversation_ids=${encodeURIComponent(id)}&include_user_data=true`);
-      conversation = result.conversations?.[0];
-    }
-    if (conversation) renderThread(pane, conversation, alive);
-    else pane.replaceChildren(el('p', 'section-note thread-empty', "That chat couldn't be opened."));
+    await view.fill(false);
+    if (alive()) await openConversation(view, target, alive);
   } catch (err) {
+    chatView = null;
     if (alive()) loadFailure(root, err, () => showChat(root, { id }, alive));
   }
 }

@@ -104,6 +104,15 @@ function encodeForRoblox(compiled) {
   return Buffer.concat([ROBLOX_PREFIX, out, ROBLOX_TRAILER]);
 }
 
+function withEngineTrailer(source) {
+  const body = source.subarray(ROBLOX_PREFIX.length);
+  const { tail } = layout(body);
+  let end = tail;
+  while (body[end] >= 0x80) end++;
+  end++;
+  return Buffer.concat([source.subarray(0, ROBLOX_PREFIX.length), body.subarray(0, end), ROBLOX_TRAILER]);
+}
+
 const COMPILE_FLAGS = [
   'LuauEmitCallFeedback=false',
   'LuauCompileFastpcall=false',
@@ -113,4 +122,4 @@ const COMPILE_FLAGS = [
   'LuauCompileRefactorFeedback=false',
 ];
 
-module.exports = { encodeForRoblox, COMPILE_FLAGS };
+module.exports = { encodeForRoblox, COMPILE_FLAGS, withEngineTrailer };

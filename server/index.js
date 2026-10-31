@@ -1,7 +1,8 @@
 const http = require('http');
-const { PORT, BUILD_ID, ENGINE_VERSION } = require('./config');
+const { PORT, ENGINE_VERSION } = require('./config');
 const { ISOLATION_HEADERS, isTrustedRequest, hasToken } = require('./shared');
-const { serveLauncher, sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, warmStatic, METADATA_FILE, assetStats, fileCacheMB } = require('./static');
+const { eraAssetAtUrl } = require('./ui-eras');
+const { serveLauncher, sendFile, serveMetadata, serveUiEra, serveUiEras, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, warmStatic, METADATA_FILE, assetStats, fileCacheMB } = require('./static');
 const { proxyStats, inflight, residentMB, proxyCache } = require('./proxy-cache');
 const placeCache = require('./place-cache');
 const assetFiles = require('./asset-files');
@@ -120,6 +121,14 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (urlPath === '/__uiera') {
+    serveUiEra(req, res);
+    return;
+  }
+  if (urlPath === '/__uieras') {
+    serveUiEras(req, res);
+    return;
+  }
   if (urlPath === '/__settings' && (req.method === 'GET' || req.method === 'POST')) {
     handlePageSettings(req, res, url).catch(err => {
       console.error('[settings] failed:', err.message);
@@ -147,7 +156,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const filePath = resolveFile(urlPath);
+  const filePath = eraAssetAtUrl(req, urlPath) || resolveFile(urlPath);
   if (!filePath) {
     // These are requested speculatively by the client; log each path only once.
     if (!missingAssetLog.has(urlPath)) {
@@ -191,8 +200,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`  http://localhost:${PORT}/`);
   console.log(`  http://localhost:${PORT}/?placeId=YOUR_PLACE_ID`);
   console.log(`  http://localhost:${PORT}/roblox (the Roblox launcher)\n`);
-  console.log(`Engine: ${ENGINE_VERSION}`);
-  console.log(`Build:  ${BUILD_ID}\n`);
+  console.log(`Engine: ${ENGINE_VERSION}\n`);
   if (assetFiles.SAVE_ASSETS) console.log(`Saving game assets to ${assetFiles.FILES_DIR}\n`);
   warmStatic();
   pruneEncodedCache();

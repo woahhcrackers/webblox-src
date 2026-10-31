@@ -5,29 +5,24 @@ const fs = require('fs');
 const path = require('path');
 
 const BASE = path.join(__dirname, '..', 'public');
-const BUILD_ID = '038e4bd621bee962e64ed84fac16608407267adc';
-const ENGINE_VERSION = 'version-75f1039cb4964863';
-const PLAY_WEBCLIENT = path.join(BASE, 'play.roblox.com', BUILD_ID, 'assets', 'webclient');
-const ENGINE_DIR = path.join(BASE, 'setup.rbxcdn.com', 'webclient', `${ENGINE_VERSION}-RobloxWebClient`);
+const ENGINE_DIR = path.join(BASE, 'engine');
 
 const files = new Map(); // rel -> { full, size }
 const byName = new Map(); // lowercase basename -> [rel]
 
-function walk(dir, prefix, order) {
+function walk(dir, prefix) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, e.name);
     const rel = prefix ? `${prefix}/${e.name}` : e.name;
-    if (e.isDirectory()) { walk(full, rel, order); continue; }
+    if (e.isDirectory()) { walk(full, rel); continue; }
     if (!e.isFile()) continue;
-    if (order === 'engine' && files.has(rel)) continue;
     files.set(rel, { full, size: fs.statSync(full).size });
     const k = e.name.toLowerCase();
     if (!byName.has(k)) byName.set(k, new Set());
     byName.get(k).add(rel);
   }
 }
-walk(PLAY_WEBCLIENT, '', 'play');
-walk(ENGINE_DIR, '', 'engine');
+walk(ENGINE_DIR, '');
 
 function findBySuffix(rel) {
   const wanted = rel.split('/').filter(Boolean).map(s => s.toLowerCase());

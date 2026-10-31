@@ -1,7 +1,8 @@
-import { api, button, card, compact, confirmDialog, el, failed, faces, gameArt, icon, image, joinPrivate, joinServer, link, loadFailure, longDate, play, rememberGame, robloxUrl, rowSection, send, skeleton, state, tabs, thumbnails, toast, userNames } from './core.js';
+import { api, button, card, compact, confirmDialog, el, faces, failed, gameArt, hiddenGames, icon, image, joinPrivate, joinServer, link, loadFailure, longDate, play, rememberGame, robloxUrl, rowSection, send, setGameHidden, skeleton, state, tabs, thumbnails, toast, userNames } from './core.js';
 import { sendToUser } from './social.js';
 
-const HIDDEN_KEY = 'webblox.launcher.hidden';
+const IMAGE_WAIT_MS = 400;
+
 const ROBUX_CURRENCY = 1;
 
 function aboutTab(info, guide, voice) {
@@ -318,24 +319,12 @@ function moreActions(info) {
   report.rel = 'noopener';
   report.append(icon('flag'), 'Report');
   const hide = button('text-action');
-  const hiddenNow = () => {
-    try {
-      return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY)) || []);
-    } catch {
-      return new Set();
-    }
-  };
-  const paint = () => hide.replaceChildren(icon('eye-slash'), hiddenNow().has(String(info.id)) ? 'Show on Home again' : 'Not interested');
+  const isHidden = () => hiddenGames().has(String(info.id));
+  const paint = () => hide.replaceChildren(icon('eye-slash'), isHidden() ? 'Show on Home again' : 'Not interested');
   hide.addEventListener('click', () => {
-    const hidden = hiddenNow();
-    const key = String(info.id);
-    if (hidden.has(key)) hidden.delete(key);
-    else hidden.add(key);
-    try {
-      localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden]));
-    } catch {}
+    setGameHidden(info.id, !isHidden());
     paint();
-    toast(hidden.has(key) ? 'Hidden from your Home page' : 'Back on your Home page');
+    toast(isHidden() ? 'Hidden from your Home page' : 'Back on your Home page');
   });
   paint();
   wrap.append(share, invite, report, hide);
@@ -411,10 +400,15 @@ function render(root, game, loaded, related) {
   root.replaceChildren(page);
 }
 
+function imageReady(src) {
+  if (!src) return Promise.resolve();
+  const preload = new Image();
+  preload.src = src;
+  return Promise.race([preload.decode().catch(() => {}), new Promise(done => setTimeout(done, IMAGE_WAIT_MS))]);
+}
+
 export async function showGame(root, { id, friend }, alive) {
-  const known = state.games[id];
-  if (known) render(root, known, null, null);
-  else skeleton(root);
+  skeleton(root);
   try {
     const [details, playability, voteTotals, userVote, media, recommended, guide, voice, follow, events] = await Promise.all([
       api(`https://games.roblox.com/v1/games?universeIds=${id}`),
@@ -441,6 +435,7 @@ export async function showGame(root, { id, friend }, alive) {
     await gameArt(related.concat(state.games[info.id] || []));
     const friendRow = friend ? state.friends.find(f => String(f.id) === friend) : null;
     if (friendRow) await Promise.all([faces([friendRow.id]), userNames([friendRow.id])]);
+    await imageReady(state.art[info.id] || images[imageIds[0]?.imageId]);
     if (!alive()) return;
     render(root, state.games[info.id], {
       info,

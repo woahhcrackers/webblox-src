@@ -206,15 +206,46 @@ function gameMeta(game) {
   return meta;
 }
 
+const HIDDEN_KEY = 'webblox.launcher.hidden';
+
+export const hiddenGames = () => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY)) || []);
+  } catch {
+    return new Set();
+  }
+};
+
+export function setGameHidden(id, hide) {
+  const hidden = hiddenGames();
+  if (hide) hidden.add(String(id));
+  else hidden.delete(String(id));
+  try {
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden]));
+  } catch {}
+}
+
 const SQUARE_THEMES = new Set(['xbox']);
 const ICON_BATCH_MS = 30;
+const ICONS_KEY = 'webblox.launcher.icons';
+const SAVED_ICONS = 400;
 const wantedIcons = new Set();
 const failedIcons = new Set();
 let iconTimer = null;
 
+try {
+  Object.assign(state.icons, JSON.parse(localStorage.getItem(ICONS_KEY)));
+} catch {}
+
+function saveIcons() {
+  try {
+    localStorage.setItem(ICONS_KEY, JSON.stringify(Object.fromEntries(Object.entries(state.icons).slice(-SAVED_ICONS))));
+  } catch {}
+}
+
 function paintArt(frame) {
   const id = frame.dataset.universe;
-  const square = SQUARE_THEMES.has(document.documentElement.dataset.theme);
+  const square = frame.dataset.square === 'true' || SQUARE_THEMES.has(document.documentElement.dataset.theme);
   if (square && !state.icons[id] && !failedIcons.has(id)) {
     wantedIcons.add(id);
     iconTimer = iconTimer || setTimeout(loadIcons, ICON_BATCH_MS);
@@ -241,15 +272,24 @@ async function loadIcons() {
     if (found[id]) state.icons[id] = found[id];
     else failedIcons.add(id);
   }
+  saveIcons();
   refreshArt();
 }
 
-export function card(game) {
+export async function gameIcons(ids) {
+  const needed = [...new Set(ids.map(String))].filter(id => !state.icons[id]);
+  if (!needed.length) return;
+  Object.assign(state.icons, await thumbnails(needed.map(id => ({ key: id, request: { targetId: Number(id), type: 'GameIcon', size: '150x150' } }))).catch(() => ({})));
+  saveIcons();
+}
+
+function gameCard(game, square) {
   rememberGame(game);
   const node = el('article', 'card');
   const open = link('card-open', `#/game/${game.universeId}`);
   const frame = el('span', 'art');
   frame.dataset.universe = game.universeId;
+  if (square) frame.dataset.square = 'true';
   paintArt(frame);
   open.append(frame, el('span', 'card-name', game.name), gameMeta(game));
   node.append(open);
@@ -262,6 +302,10 @@ export function card(game) {
   }
   return node;
 }
+
+export const card = game => gameCard(game, false);
+
+export const squareCard = game => gameCard(game, true);
 
 export function section(title, note, body, controls, href) {
   const node = el('section', 'section');
@@ -317,7 +361,10 @@ export function personTile(id, sub) {
   return node;
 }
 
-export function skeleton(root) {
+export function skeleton(root, placeholder = false) {
+  document.body.classList.add('page-loading');
+  root.setAttribute('aria-busy', 'true');
+  if (!placeholder || root.childElementCount) return;
   const grid = el('div', 'grid');
   for (let i = 0; i < 12; i++) {
     const item = el('div', 'skeleton');
@@ -325,7 +372,6 @@ export function skeleton(root) {
     grid.append(item);
   }
   const wrap = el('div', 'section');
-  wrap.setAttribute('aria-busy', 'true');
   wrap.setAttribute('aria-label', 'Loading');
   wrap.append(grid);
   root.replaceChildren(wrap);

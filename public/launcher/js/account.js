@@ -1,5 +1,5 @@
 import { ROBLOX_LAUNCHER, api, button, compact, confirmDialog, el, failed, faces, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, section, send, skeleton, state, tabs, toast, userNames } from './core.js';
-import { themePicker } from './themes.js';
+import { loaderPicker, themePicker, uiEraPicker } from './themes.js';
 
 const WEB_PAGES = {
   robux: ['Buy Robux', '/upgrades/robux'],
@@ -81,7 +81,7 @@ export async function showSettings(root, params, alive) {
   try {
     const options = await api('https://apis.roblox.com/user-settings-api/v1/user-settings/settings-and-options');
     if (!alive()) return;
-    const parts = [pageHead('Settings'), section('Theme', '', themePicker())];
+    const parts = [pageHead('Settings'), section('Theme', '', themePicker()), section('Loading screen', '', loaderPicker()), section('In-game UI', '', uiEraPicker())];
     for (const [title, keys] of SETTING_GROUPS) {
       const rows = keys.map(key => options[key] && settingRow(key, options[key])).filter(Boolean);
       if (rows.length) {

@@ -199,8 +199,9 @@ function mountProfile() {
   document.getElementById('layout').prepend(profile);
 }
 
-function transition() {
-  if (!active()) return;
+function transition({ detail: { from, to } }) {
+  if (!active() || from === null) return;
+  if (from.startsWith('#/chat') && to.startsWith('#/chat')) return;
   play('ScreenChange.mp3');
   if (reduced.matches) return;
   document.getElementById('content').animate(
@@ -216,7 +217,7 @@ export function mountXbox() {
   mountSoundToggle();
   mountProfile();
   watchSounds();
-  window.addEventListener('hashchange', transition);
+  window.addEventListener('launcher-page', transition);
   const sync = () => {
     syncBackground();
     syncMusic();

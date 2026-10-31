@@ -8,6 +8,8 @@ const { blake2b } = require('./blake2b');
 const { encodeForRoblox, COMPILE_FLAGS } = require('./luau-bytecode');
 
 const ROOT = path.join(__dirname, '..');
+const { ENGINE_VERSION } = require('../server/config');
+
 const PATCHED_VERSION = 'version-75f1039cb4964863';
 
 const args = process.argv.slice(2);
@@ -21,13 +23,11 @@ const LOGO = path.resolve(argValue('--logo') || path.join(ROOT, 'art', 'new logo
 function findBundle() {
   const given = argValue('--bundle');
   if (given) return path.resolve(given);
-  const base = path.join(ROOT, 'public', 'setup.rbxcdn.com', 'webclient');
-  const dirs = fs.readdirSync(base).filter(d => d.endsWith('-RobloxWebClient'));
-  if (dirs.length !== 1) throw new Error(`expected one engine bundle in ${base}, found ${dirs.length}; pass --bundle <dir>`);
-  return path.join(base, dirs[0]);
+  return path.join(ROOT, 'public', 'engine');
 }
 
 const BUNDLE = findBundle();
+const BUNDLE_VERSION = argValue('--bundle') ? path.basename(BUNDLE) : ENGINE_VERSION;
 const results = [];
 const report = (name, status, detail = '') => results.push({ name, status, detail });
 
@@ -170,7 +170,7 @@ const WORDMARK_BOXES = [
 
 function patchWordmarkSprites() {
   const name = 'Home header wordmark sprites';
-  if (!BUNDLE.includes(PATCHED_VERSION)) return report(name, 'FAILED', `sprite positions were measured on ${PATCHED_VERSION}; re-derive them for this engine`);
+  if (BUNDLE_VERSION !== PATCHED_VERSION) return report(name, 'FAILED', `sprite positions were measured on ${PATCHED_VERSION}; re-derive them for this engine`);
   if (!fs.existsSync(LOGO)) return report(name, 'FAILED', `logo source not found: ${LOGO}`);
   const logo = logoCoverage();
   let changed = 0;

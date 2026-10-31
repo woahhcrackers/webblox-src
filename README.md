@@ -79,7 +79,7 @@ downloads them from `contentdelivery.roblox.com` and `fts.rbxcdn.com`. The serve
 downloading everything a batch lists before the engine asks. The engine also keeps its own
 asset cache in the browser's origin-private file system (`rbx-storage`), so a game you've played
 before loads mostly from disk and barely shows in the Network tab. Built-in content (fonts,
-sky, sounds, UI) is served from the engine bundle in `public/setup.rbxcdn.com/`.
+sky, sounds, UI) is served from the engine bundle in `public/engine/`.
 
 **Home screen.** Roblox compiled the home app's entry points out of this build, and the engine
 exits when there's no place id. [tools/backport](tools/backport) ports those functions from the
@@ -268,11 +268,12 @@ spirv-tools glslang`).
 
 `npm run update-engine` compares WebBlox's engine with Roblox's current web client build
 (`clientsettingscdn.roblox.com/v2/client-version/WebClientApp`). With `--download` it fetches the
-new bundle next to the current one, runs `patch-engine --check` against it and lists the files that
-still name the old version.
+new bundle into `.cache/engine-update/<version>`, runs `patch-engine --check` against it and lists
+the files that still name the old version.
 
 1. Download the new bundle with `npm run update-engine -- --download`.
-2. Update the version in the files it lists, then run `npm run prep`.
+2. Update the version in the files it lists, replace `public/engine` with the new bundle, then run
+   `npm run prep`.
 3. If the build still lacks the home screen, re-derive the backport. Keep the previous
    `WebClient.wasm` next to the new one, run `wasm-tools print` on both, then run the scripts
    in [tools/backport](tools/backport) in this order: `index_funcs.py`, `mkimage.py`,

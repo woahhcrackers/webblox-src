@@ -1,4 +1,4 @@
-import { ROBLOX_LAUNCHER, api, refreshArt, button, card, clearJoin, compact, el, faces, gameArt, icon, image, link, loadFailure, personTile, rememberGame, rowSection, section, sessionId, skeleton, state, thumbnails, userNames } from './core.js';
+import { ROBLOX_LAUNCHER, api, refreshArt, button, card, clearJoin, compact, el, faces, gameArt, gameIcons, hiddenGames, icon, image, joinServer, link, loadFailure, personTile, rememberGame, rowSection, section, sessionId, skeleton, squareCard, state, thumbnails, userNames } from './core.js';
 import { showGame } from './game.js';
 import { showFriends, showGroup, showCommunities, showUser } from './people.js';
 import { showAvatar } from './avatar.js';
@@ -7,17 +7,21 @@ import { showChat, showNotifications } from './social.js';
 import { showAccount, showRobux, showSettings, showWeb, signOut } from './account.js';
 import { refreshThemePreviews, watchTheme } from './themes.js';
 import { mountXbox, renderXboxProfile } from './xbox.js';
+import { mountTileHover } from './tilehover.js';
 
-const ENGINE_FILES = '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/';
+const ENGINE_FILES = '/engine/';
 const HOME_KEY = 'webblox.launcher.home.v4';
 const CHARTS_KEY = 'webblox.launcher.charts.v2';
-const HIDDEN_KEY = 'webblox.launcher.hidden';
+const SHELL_KEY = 'webblox.launcher.shell';
 const TREATMENTS = ['Carousel', 'SortlessGrid', 'FriendCarousel', 'SearchGameGrid'];
 const PAGE_SIZE = 30;
 const ROW_SIZE = 24;
 const IN_GAME = 2;
 const PRESENCE_MS = 30000;
 const COUNTS_MS = 60000;
+const FRIEND_TILE = 112;
+const FRIEND_GAP = 12;
+const EAGER_TILES = 8;
 const NAV = [
   ['home', 'Home', 'house', '#/'],
   ['charts', 'Charts', 'chart-three-vertical-bars', '#/charts'],
@@ -39,18 +43,29 @@ let suggestIndex = -1;
 let shown = PAGE_SIZE;
 const scrollByRoute = {};
 let lastRoute = location.hash;
+let shownRoute = null;
+let shownFriends = '';
+let pendingPage = null;
+let knownFriends = null;
 
-const hiddenGames = () => {
+function saveShell() {
+  const ids = state.friends.map(friend => friend.id);
+  const pick = source => Object.fromEntries(ids.filter(id => source[id]).map(id => [id, source[id]]));
   try {
-    return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY)) || []);
-  } catch {
-    return new Set();
-  }
-};
+    localStorage.setItem(SHELL_KEY, JSON.stringify({ counts: state.counts, friends: state.friends, friendCount: state.friendCount, faces: pick(state.faces), names: pick(state.names) }));
+  } catch {}
+}
 
 async function loadFriends() {
-  const { data } = await api(`https://friends.roblox.com/v1/users/${state.me.id}/friends/online`);
-  const friends = (data || []).map(row => ({
+  const id = state.me.id;
+  const [{ data }, list, count] = await Promise.all([
+    api(`https://friends.roblox.com/v1/users/${id}/friends/online`),
+    knownFriends ? null : api(`https://friends.roblox.com/v1/users/${id}/friends/find?limit=50&userSort=1`).catch(() => null),
+    knownFriends ? null : api(`https://friends.roblox.com/v1/users/${id}/friends/count`).catch(() => null),
+  ]);
+  if (list) knownFriends = (list.PageItems || []).map(friend => friend.id);
+  if (count) state.friendCount = count.count;
+  const online = (data || []).map(row => ({
     id: row.id,
     presence: row.userPresence?.UserPresenceType,
     game: row.userPresence?.lastLocation,
@@ -60,35 +75,105 @@ async function loadFriends() {
     serverId: row.userPresence?.gameInstanceId,
     sortScore: row.sortScore || 0,
   })).sort((a, b) => (b.presence === IN_GAME) - (a.presence === IN_GAME) || b.sortScore - a.sortScore).slice(0, 40);
+  const onlineIds = new Set(online.map(friend => friend.id));
+  const friends = [...online, ...(knownFriends || []).filter(friend => !onlineIds.has(friend)).map(friend => ({ id: friend }))];
   const ids = friends.map(f => f.id);
-  await Promise.all([faces(ids), userNames(ids)]);
+  await Promise.all([faces(ids), userNames(ids), gameIcons(online.filter(f => f.presence === IN_GAME && f.universeId).map(f => f.universeId))]);
   state.friends = friends;
   renderFriends();
+  saveShell();
+}
+
+function friendTile(friend, xbox) {
+  const inGame = friend.presence === IN_GAME && friend.universeId;
+  const name = state.names[friend.id]?.displayName || 'Friend';
+  const open = link('friend', inGame ? `#/game/${friend.universeId}/friend/${friend.id}` : `#/user/${friend.id}`);
+  const face = el('span', 'friend-face');
+  face.append(image(state.faces[friend.id]));
+  if (friend.presence) {
+    const dot = el('span', `friend-dot ${inGame ? 'playing' : 'online'}`);
+    if (inGame && !xbox) dot.append(icon('controller'));
+    face.append(dot);
+  }
+  const text = el('span', 'friend-text');
+  text.append(el('span', 'friend-name', name));
+  if (inGame) {
+    const game = el('span', 'friend-game playing');
+    if (state.icons[friend.universeId]) game.append(image(state.icons[friend.universeId]));
+    game.append(el('span', '', friend.game || 'Playing'));
+    text.append(game);
+  }
+  open.append(face, text);
+  const row = el('div', 'friend-row');
+  row.append(open);
+  const placeId = friend.placeId || friend.rootPlaceId;
+  if (!inGame || !placeId || !friend.serverId) return row;
+  const join = button('friend-join', 'Join');
+  join.setAttribute('aria-label', `Join ${name}`);
+  join.addEventListener('click', () => joinServer(placeId, friend.serverId));
+  if (xbox) {
+    row.append(join);
+    return row;
+  }
+  const pop = el('div', 'friend-pop');
+  if (state.icons[friend.universeId]) pop.append(image(state.icons[friend.universeId]));
+  pop.append(el('span', 'friend-pop-name', friend.game || 'Playing'), join);
+  row.append(pop);
+  return row;
+}
+
+function fitFriends() {
+  const list = document.querySelector('#friends .friend-list');
+  if (!list || document.documentElement.dataset.theme === 'xbox') return;
+  const rows = [...list.children];
+  const phone = matchMedia('(max-width: 640px)').matches;
+  const fit = phone ? rows.length : Math.max(1, Math.floor((list.clientWidth + FRIEND_GAP) / (FRIEND_TILE + FRIEND_GAP)));
+  list.classList.toggle('fills', !phone && rows.length >= fit);
+  rows.forEach((row, index) => {
+    row.hidden = index >= fit;
+    row.classList.toggle('pop-end', index >= fit - 2);
+  });
 }
 
 function renderFriends() {
   const column = document.getElementById('friends');
-  const visible = currentRoute().page === 'home' && state.friends.length > 0;
+  const xbox = document.documentElement.dataset.theme === 'xbox';
+  const friends = xbox ? state.friends.filter(friend => friend.presence) : state.friends;
+  const visible = document.body.dataset.page === 'home' && friends.length > 0;
   column.hidden = !visible;
   layout.classList.toggle('no-friends', !visible);
-  if (!state.friends.length) {
+  const key = JSON.stringify([xbox, state.friendCount, friends.map(friend => [friend, state.names[friend.id]?.displayName, state.faces[friend.id], state.icons[friend.universeId]])]);
+  if (key === shownFriends) return;
+  shownFriends = key;
+  if (!friends.length) {
     column.replaceChildren();
     return;
   }
   const list = el('div', 'friend-list');
-  for (const friend of state.friends) {
-    const inGame = friend.presence === IN_GAME && friend.universeId;
-    const row = link('friend', inGame ? `#/game/${friend.universeId}/friend/${friend.id}` : `#/user/${friend.id}`);
-    const face = el('span', 'friend-face');
-    face.append(image(state.faces[friend.id]), el('span', `friend-dot ${inGame ? 'playing' : 'online'}`));
-    const text = el('span', 'friend-text');
-    text.append(el('span', 'friend-name', state.names[friend.id]?.displayName || 'Friend'), el('span', `friend-game${inGame ? ' playing' : ''}`, inGame ? friend.game || 'Playing' : 'Online'));
-    row.append(face, text);
+  if (!xbox) {
+    const add = link('friend friend-add', '#/friends');
+    const plus = el('span', 'friend-face');
+    plus.append(icon('plus-large'));
+    const label = el('span', 'friend-text');
+    label.append(el('span', 'friend-name', 'Add Friends'));
+    add.append(plus, label);
+    const row = el('div', 'friend-row');
+    row.append(add);
     list.append(row);
   }
-  const heading = el('h2', '', 'Friends online');
-  heading.append(el('small', '', String(state.friends.length)));
-  column.replaceChildren(heading, list);
+  list.append(...friends.map(friend => friendTile(friend, xbox)));
+  if (xbox) {
+    const heading = el('h2', '', 'Friends online');
+    heading.append(el('small', '', String(friends.length)));
+    column.replaceChildren(heading, list);
+  } else {
+    const head = el('div', 'friends-head');
+    const all = link('friends-all', '#/friends', 'See All');
+    all.append(icon('arrow-large-right'));
+    head.append(el('h2', '', `Friends (${state.friendCount ?? friends.length})`), all);
+    column.replaceChildren(head, list);
+    fitFriends();
+  }
   refreshThemePreviews();
 }
 
@@ -103,8 +188,8 @@ function renderRail() {
     const glyph = el('span', 'rail-icon');
     glyph.append(icon(name, id === current));
     const count = state.counts[id];
-    if (count) glyph.append(el('span', 'badge', count > 99 ? '99+' : String(count)));
     item.append(glyph, el('span', 'rail-label', label));
+    if (count) item.append(el('span', 'rail-count', count > 99 ? '99+' : String(count)));
     return item;
   }));
 }
@@ -121,7 +206,7 @@ function renderMe() {
   const bell = link('icon-button', '#/notifications');
   bell.setAttribute('aria-label', state.counts.notifications ? `Notifications, ${state.counts.notifications} unread` : 'Notifications');
   bell.append(icon('bell'));
-  if (state.counts.notifications) bell.append(el('span', 'badge', state.counts.notifications > 99 ? '99+' : String(state.counts.notifications)));
+  if (state.counts.notifications) bell.append(el('span', 'bell-dot'));
   const menu = el('details', 'profile-menu');
   const summary = el('summary');
   summary.setAttribute('aria-label', 'Account menu');
@@ -171,6 +256,7 @@ async function refreshCounts() {
   state.counts = { notifications: (notifications.unreadNotifications || 0) + (messages.count || 0), friends: requests.count || 0, chat: chat.global_unread_message_count || 0 };
   renderRail();
   renderMe();
+  saveShell();
 }
 
 async function loadHome() {
@@ -207,21 +293,40 @@ async function loadHome() {
   return { sorts, suggested };
 }
 
+function settleImages(parts) {
+  const shown = {};
+  content.querySelectorAll('.art[data-universe] img').forEach(node => {
+    (shown[node.src] ||= []).push(node);
+  });
+  for (const part of parts) {
+    part.querySelectorAll('.art[data-universe] img').forEach((node, index) => {
+      if (index < EAGER_TILES) {
+        node.loading = 'eager';
+        node.decoding = 'sync';
+      }
+      const kept = shown[node.src]?.pop();
+      if (kept) node.replaceWith(kept);
+    });
+  }
+}
+
 function renderHome() {
   const home = state.home;
   if (!home) return;
   const hidden = hiddenGames();
   const parts = [];
+  const grids = [];
   for (const sort of home.sorts) {
     const games = sort.ids.map(id => state.games[id]).filter(g => g && !hidden.has(String(g.universeId)));
     if (!sort.grid) {
-      parts.push(rowSection(sort.title, sort.subtitle, games.slice(0, ROW_SIZE).map(card)));
+      const recent = /continue/i.test(sort.title);
+      parts.push(rowSection(sort.title, sort.subtitle, games.slice(0, ROW_SIZE).map(recent ? squareCard : card), undefined, recent ? 'row continue-row' : 'row'));
       continue;
     }
     const grid = el('div', 'grid');
     grid.append(...games.slice(0, shown).map(card));
     const sentinel = el('div', 'sentinel');
-    parts.push(section(sort.title, sort.subtitle, grid), sentinel);
+    grids.push(section(sort.title, sort.subtitle, grid), sentinel);
     if (games.length > shown) {
       const token = routeToken;
       const watcher = new IntersectionObserver(async ([entry]) => {
@@ -238,6 +343,8 @@ function renderHome() {
     }
   }
   if (home.suggested?.length) parts.splice(1, 0, rowSection('People you may know', '', home.suggested.map(id => personTile(id)), null, 'row people-row'));
+  parts.push(...grids);
+  settleImages(parts);
   content.replaceChildren(...parts);
 }
 
@@ -424,7 +531,7 @@ function currentRoute() {
     case 'avatar': return { page: 'avatar', nav: 'avatar', run: showAvatar, params: {} };
     case 'marketplace': return { page: 'market', nav: 'market', run: showMarket, params: {} };
     case 'item': return { page: 'item', nav: 'market', run: showItem, params: { type: second, id: third } };
-    case 'chat': return { page: 'chat', nav: 'chat', run: showChat, params: { id: second } };
+    case 'chat': return { page: 'chat', nav: 'chat', run: showChat, params: { id: second === 'friend' ? `friend:${third}` : second } };
     case 'friends': return { page: 'friends', nav: 'friends', run: showFriends, params: { tab: second } };
     case 'user': return { page: 'user', run: showUser, params: { id: second } };
     case 'communities': return { page: 'communities', nav: 'communities', run: showCommunities, params: {} };
@@ -438,25 +545,46 @@ function currentRoute() {
   }
 }
 
+function showPendingPage() {
+  document.body.classList.remove('page-loading');
+  content.removeAttribute('aria-busy');
+  const show = pendingPage;
+  pendingPage = null;
+  if (show) show();
+}
+
 function route() {
-  scrollByRoute[lastRoute] = window.scrollY;
+  if (!pendingPage) scrollByRoute[lastRoute] = window.scrollY;
+  const from = shownRoute;
   lastRoute = location.hash;
   const token = ++routeToken;
   const alive = () => token === routeToken;
   const current = currentRoute();
   closeSuggestions();
   if (current.page !== 'search') input.value = '';
-  renderFriends();
-  document.body.dataset.page = current.page;
+  const target = location.hash;
+  pendingPage = () => {
+    shownRoute = target;
+    document.body.dataset.page = current.page;
+    renderFriends();
+    const saved = current.page === 'game' ? 0 : scrollByRoute[target] || 0;
+    requestAnimationFrame(() => window.scrollTo(0, saved));
+    window.dispatchEvent(new CustomEvent('launcher-page', { detail: { from, to: target } }));
+  };
   renderRail();
+  const held = content.childElementCount > 0;
+  document.body.classList.remove('page-loading');
   if (current.page === 'home') {
     if (state.home) renderHome();
-    else skeleton(content);
+    else skeleton(content, true);
   } else {
     current.run(content, current.params, alive);
   }
-  const saved = current.page === 'game' ? 0 : scrollByRoute[location.hash] || 0;
-  requestAnimationFrame(() => window.scrollTo(0, saved));
+  if (!held || !document.body.classList.contains('page-loading')) {
+    const loading = document.body.classList.contains('page-loading');
+    showPendingPage();
+    document.body.classList.toggle('page-loading', loading);
+  }
 }
 
 function closeSuggestions() {
@@ -557,10 +685,19 @@ function warmEngine() {
 
 watchTheme();
 mountXbox();
+mountTileHover();
 clearJoin();
 document.querySelectorAll('[data-icon]').forEach(node => node.replaceChildren(icon(node.dataset.icon)));
 
 try {
+  const shell = JSON.parse(localStorage.getItem(SHELL_KEY));
+  if (shell) {
+    state.counts = shell.counts || {};
+    state.friends = shell.friends || [];
+    state.friendCount = shell.friendCount;
+    Object.assign(state.faces, shell.faces);
+    Object.assign(state.names, shell.names);
+  }
   const saved = JSON.parse(localStorage.getItem(HOME_KEY));
   if (saved) {
     state.home = saved.home;
@@ -577,7 +714,12 @@ try {
   if (charts) state.charts = charts;
 } catch {}
 
-new MutationObserver(refreshArt).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+new ResizeObserver(fitFriends).observe(document.getElementById('friends'));
+new MutationObserver(showPendingPage).observe(content, { childList: true });
+new MutationObserver(() => {
+  refreshArt();
+  renderFriends();
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 window.addEventListener('hashchange', route);
 if (!state.me) {
   try {

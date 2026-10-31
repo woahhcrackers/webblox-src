@@ -1,0 +1,152 @@
+import { button, el, icon, link, play, setGameHidden, state, toast } from './core.js';
+
+const SPRING = 2 * Math.PI * 6.5;
+const PANEL_PADDING = 12;
+const EXPAND_SIDE = 4;
+const EXPAND_TOP = 4;
+const ACTION_ROW = 52;
+const EDGE_GAP = 8;
+const REST = 0.001;
+
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const panels = new Map();
+let active = null;
+let frame = 0;
+let last = 0;
+
+function place(entry) {
+  const { card, panel, art, dismiss, details, aspect } = entry;
+  const box = card.querySelector('.art').getBoundingClientRect();
+  const progress = Math.max(0, entry.value);
+  const artWidth = box.width + EXPAND_SIDE * 2 * progress;
+  const width = artWidth + PANEL_PADDING * 2;
+  const left = Math.min(Math.max(EDGE_GAP, box.left - PANEL_PADDING - EXPAND_SIDE * progress), innerWidth - width - EDGE_GAP);
+  const fill = Math.min(1, progress * 3);
+  panel.style.left = `${left + scrollX}px`;
+  panel.style.top = `${box.top + scrollY - PANEL_PADDING - EXPAND_TOP * progress}px`;
+  panel.style.width = `${width}px`;
+  panel.style.height = `${artWidth / aspect + details.offsetHeight + PANEL_PADDING * 2 + (entry.goal ? ACTION_ROW * progress : 0)}px`;
+  panel.style.background = `color-mix(in srgb, var(--raised) ${fill * 100}%, transparent)`;
+  panel.style.boxShadow = `0 2px 18px rgba(0, 0, 0, ${0.45 * progress})`;
+  art.style.width = `${artWidth}px`;
+  art.style.height = `${artWidth / aspect}px`;
+  dismiss.style.opacity = progress;
+}
+
+function remove(entry) {
+  entry.panel.remove();
+  entry.card.classList.remove('tile-hovered');
+  panels.delete(entry.card);
+}
+
+function step(now) {
+  frame = 0;
+  const seconds = Math.min(Math.max(now - last, 0) / 1000, 0.1);
+  last = now;
+  for (const entry of [...panels.values()]) {
+    if (!entry.card.isConnected) {
+      remove(entry);
+      continue;
+    }
+    const offset = entry.value - entry.goal;
+    const drift = entry.velocity + SPRING * offset;
+    const decay = Math.exp(-SPRING * seconds);
+    entry.value = entry.goal + (offset + drift * seconds) * decay;
+    entry.velocity = (drift - SPRING * (offset + drift * seconds)) * decay;
+    if (reduced.matches || (Math.abs(entry.value - entry.goal) < REST && Math.abs(entry.velocity) < REST)) {
+      entry.value = entry.goal;
+      entry.velocity = 0;
+    }
+    if (entry.value === 0 && entry.goal === 0) remove(entry);
+    else place(entry);
+  }
+  if ([...panels.values()].some(entry => entry.value !== entry.goal)) frame = requestAnimationFrame(step);
+}
+
+function animate() {
+  if (frame) return;
+  last = performance.now();
+  frame = requestAnimationFrame(step);
+}
+
+function build(card) {
+  const source = card.querySelector('.art');
+  const universe = source.dataset.universe;
+  const game = state.games[universe];
+  const box = source.getBoundingClientRect();
+  const panel = el('div', `tile-hover${card.closest('.continue-row') ? ' continue-row' : ''}`);
+  const open = link('tile-hover-open', `#/game/${universe}`);
+  const art = el('span', 'tile-hover-art');
+  const picture = el('img');
+  picture.alt = '';
+  picture.decoding = 'sync';
+  picture.src = source.querySelector('img')?.src || '';
+  art.append(picture);
+  const details = el('span', 'tile-hover-details');
+  details.append(...['.card-name', '.card-meta'].map(part => card.querySelector(part)).filter(Boolean).map(part => part.cloneNode(true)));
+  open.append(art, details);
+  open.addEventListener('click', clear);
+  const dismiss = button('tile-hover-dismiss');
+  dismiss.setAttribute('aria-label', 'Not interested');
+  dismiss.append(icon('x'));
+  dismiss.hidden = document.body.dataset.page !== 'home' || Boolean(card.closest('.continue-row'));
+  dismiss.addEventListener('click', () => {
+    setGameHidden(universe, true);
+    clear();
+    document.querySelectorAll(`.art[data-universe="${universe}"]`).forEach(item => item.closest('.card')?.remove());
+    toast('Hidden from your Home page');
+  });
+  panel.append(open, dismiss);
+  if (game?.rootPlaceId) {
+    const start = button('tile-hover-play');
+    start.setAttribute('aria-label', `Play ${game.name || 'game'}`);
+    start.append(icon('play-large', true));
+    start.addEventListener('click', () => play(game.rootPlaceId));
+    panel.append(start);
+  }
+  document.body.append(panel);
+  card.classList.add('tile-hovered');
+  const entry = { card, panel, art, dismiss, details, aspect: box.width / box.height, value: 0, velocity: 0, goal: 0 };
+  panels.set(card, entry);
+  place(entry);
+  return entry;
+}
+
+function setActive(card) {
+  if (active === card) return;
+  if (active && panels.has(active)) {
+    const leaving = panels.get(active);
+    leaving.goal = 0;
+    leaving.panel.classList.add('tile-leaving');
+  }
+  active = card;
+  if (card) {
+    const entry = panels.get(card) || build(card);
+    entry.goal = 1;
+    entry.panel.classList.remove('tile-leaving');
+  }
+  animate();
+}
+
+function clear() {
+  active = null;
+  [...panels.values()].forEach(remove);
+}
+
+export function mountTileHover() {
+  document.addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('.tile-hover')) return;
+    const card = target?.closest('.card');
+    const usable = card?.querySelector('.art') && innerWidth > 640 && document.documentElement.dataset.theme !== 'xbox';
+    setActive(usable ? card : null);
+  });
+  document.documentElement.addEventListener('pointerleave', () => setActive(null));
+  window.addEventListener('scroll', event => {
+    if (event.target !== document) setActive(null);
+  }, { capture: true, passive: true });
+  window.addEventListener('resize', clear);
+  window.addEventListener('hashchange', clear);
+  window.addEventListener('blur', () => setActive(null));
+}

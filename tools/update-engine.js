@@ -13,14 +13,12 @@ const VERSION_URL = 'https://clientsettingscdn.roblox.com/v2/client-version/WebC
 const CORE_FILES = ['/WasmPlayer.js', '/WebClient.js', '/WebClient.wasm', '/WebClient.metadata.json', '/audio-processor-fast.js', '/shaders/shaders_glsles3_web.pack'];
 const VERSION_FILES = [
   'server/config.js',
-  'tools/prep.js',
-  'tools/bench.js',
   'tools/patch-engine.js',
   'public/index.html',
 ];
 const CONCURRENCY = 16;
 
-const bundleDir = version => path.join(path.dirname(ENGINE_DIR), `${version}-RobloxWebClient`);
+const bundleDir = version => path.join(BASE, '.cache', 'engine-update', version);
 const bundleUrl = version => `https://setup.rbxcdn.com/webclient/${version}-RobloxWebClient`;
 
 async function latest() {
@@ -63,15 +61,6 @@ function filesNaming(version) {
       if (fs.readFileSync(path.join(BASE, rel), 'utf8').includes(version)) hits.push(rel);
     } catch {}
   }
-  const chunks = path.join(BASE, 'public', 'play.roblox.com');
-  const walk = dir => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith('.js') && fs.readFileSync(full, 'utf8').includes(version)) hits.push(path.relative(BASE, full));
-    }
-  };
-  try { walk(chunks); } catch {}
   return hits;
 }
 
@@ -118,8 +107,9 @@ async function main() {
   console.log(`  1. Re-derive every patch reported FAILED above (see "Updating the engine" in the README).`);
   console.log(`  2. Change ${current} to ${info.clientVersionUpload} in:`);
   for (const rel of filesNaming(current)) console.log(`       ${rel}`);
-  console.log(`  3. Run \`npm run prep\`, \`npm run patch -- --bundle ${path.relative(BASE, target)}\`, then \`npm run smoke\`.`);
-  console.log(`  4. Delete ${path.relative(BASE, ENGINE_DIR)} once the new build works.`);
+  console.log(`  3. Run \`npm run patch -- --bundle ${path.relative(BASE, target)}\`.`);
+  console.log(`  4. Replace ${path.relative(BASE, ENGINE_DIR)} with ${path.relative(BASE, target)}.`);
+  console.log('  5. Run `npm run prep`, then `npm run smoke`.');
   return 2;
 }
 

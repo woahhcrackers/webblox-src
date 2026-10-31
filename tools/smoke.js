@@ -156,7 +156,7 @@ async function main() {
     const loaded = await waitFor(() => tab.evaluate("(() => { const o = document.getElementById('loading-overlay'); return !o || o.hidden || o.classList.contains('loading-exiting'); })()"), TIMEOUT_S);
     check('loader finishes and the launcher starts', Boolean(loaded));
 
-    const theme = await tab.evaluate(`(() => { const M = window.Module; const H = M && (M.HEAP32 || (M.wasmMemory && new Int32Array(M.wasmMemory.buffer))); return H ? H[${THEME_ADDRESS} >> 2] : null; })()`);
+    const theme = await waitFor(() => tab.evaluate(`(() => { const M = window.Module; const H = M && (M.HEAP32 || (M.wasmMemory && new Int32Array(M.wasmMemory.buffer))); return H ? H[${THEME_ADDRESS} >> 2] : null; })()`), 30);
     check('device theme reaches the engine', theme === 1 || theme === 2, theme === 1 ? 'light' : theme === 2 ? 'dark' : String(theme));
 
     if (signedIn) {

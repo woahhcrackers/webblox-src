@@ -133,7 +133,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WebBlox</title>
-  <link rel="icon" type="image/svg+xml" href="/038e4bd621bee962e64ed84fac16608407267adc/assets/favicon.svg" />
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #18191c; }
@@ -170,21 +170,51 @@
 
     @font-face {
       font-family: 'Builder Sans';
-      src: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Regular.otf') format('opentype');
+      src: url('/assets/loading/BuilderSans-Regular.otf') format('opentype');
       font-weight: 400;
     }
     @font-face {
       font-family: 'Builder Sans';
-      src: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Medium.otf') format('opentype');
+      src: url('/assets/loading/BuilderSans-Medium.otf') format('opentype');
       font-weight: 500;
     }
     @font-face {
       font-family: 'Builder Sans';
-      src: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Bold.otf') format('opentype');
+      src: url('/assets/loading/BuilderSans-Bold.otf') format('opentype');
       font-weight: 700;
     }
   </style>
   <link rel="stylesheet" href="/launcher/roblox-loader.css">
+  <link rel="stylesheet" href="/launcher/tilt-loader.css">
+  <link rel="stylesheet" href="/launcher/loader-2016.css">
+  <link rel="stylesheet" href="/launcher/loader-2020.css">
+  <link rel="stylesheet" href="/launcher/loader-2014.css">
+  <link rel="stylesheet" href="/launcher/loader-client.css">
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const variants = {
+        tilt: ['standard', 'pioneer'],
+        classic: ['web', 'client-2023', 'client-2022'],
+        2014: ['standard'],
+        2016: ['standard', 'console'],
+        2020: ['thumbnail', 'icon', 'white'],
+      };
+      root.dataset.loader = 'tilt';
+      root.dataset.loaderVariant = variants.tilt[0];
+      try {
+        const saved = localStorage.getItem('webblox.launcher.loader');
+        const loader = variants[saved] ? saved : 'tilt';
+        const variant = localStorage.getItem('webblox.launcher.loader' + loader);
+        root.dataset.loader = loader;
+        root.dataset.loaderVariant = variants[loader].includes(variant) ? variant : variants[loader][0];
+        const era = localStorage.getItem('webblox.launcher.uiEra');
+        document.cookie = era && /^[a-z0-9-]+$/.test(era)
+          ? `webblox_ui_era=${era}; Path=/; SameSite=Strict`
+          : 'webblox_ui_era=; Path=/; Max-Age=0; SameSite=Strict';
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <div id="input-container">
@@ -257,6 +287,11 @@
         window.__webbloxExit = () => location.replace(new URLSearchParams(location.search).get('launcher') === 'roblox' ? '/?launcher=roblox' : '/');
       })();
     </script>
+    <script src="/launcher/tilt-loader.js"></script>
+    <script src="/launcher/loader-2016.js"></script>
+    <script src="/launcher/loader-2020.js"></script>
+    <script src="/launcher/loader-2014.js"></script>
+    <script src="/launcher/loader-client.js"></script>
   </div>
 
   <div class="emscripten" hidden>
@@ -338,7 +373,7 @@
         const data = await res.json();
         let local = {};
         try {
-          const own = await fetchWithoutSettings('/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/WebFlags.json', { cache: 'no-cache' });
+          const own = await fetchWithoutSettings('/engine/WebFlags.json', { cache: 'no-cache' });
           if (own.ok) local = (await own.json()).applicationSettings || {};
         } catch (e) {}
         const urlFlags = {};
@@ -512,7 +547,7 @@
       window.robloxWasmHostConfig = {
         server: 'prod',
         useCdnBinary: false,
-        workerStubUrl: '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/stub.js'
+        workerStubUrl: '/engine/stub.js'
       };
 
       var version = 'version-75f1039cb4964863';
@@ -525,7 +560,7 @@
 
       startupStep = 'engine files';
       var script = document.createElement('script');
-      script.src = '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/WasmLoader.js';
+      script.src = '/engine/WasmLoader.js';
       document.body.appendChild(script);
     })();
   </script>
