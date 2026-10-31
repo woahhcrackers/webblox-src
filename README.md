@@ -274,6 +274,21 @@ still name the old version.
    work, and saves a screenshot to `.cache/smoke.png`. Set `CHROME_PATH` if Chrome is not found,
    and pass `--headed` to watch it.
 
+## Updating the launcher
+
+The web bundle no longer ships `UniversalApp.rbxm`, so `UniversalApp.rbxm` and `InExperience.rbxm` both
+come from the latest Windows client. The server checks when it starts and then every hour, and
+`npm run update-launcher` runs the same check by hand.
+
+- A file is only replaced when its checksum in the Windows package changes. The new files are
+  patched in a staging folder and moved into the bundle once every patch applies, so a running
+  server never serves an unpatched file.
+- If a patch no longer fits, the current files stay and the log says so. Re-measure the patch, then run
+  `npm run update-launcher -- --force`.
+- If Windows and the engine are on different releases, the current files stay until they match. `--force`
+  takes the Windows files anyway.
+- An update changes tracked files in `public/`, so it shows up in `git status`.
+
 ## Wisp mode
 
 `?mode=wisp` runs without the Node server. Any static host serving `public/` works. Roblox
@@ -314,7 +329,7 @@ Open issues are in [TODO.md](TODO.md).
 webblox/
 ├── public/                 site root: index.html, sw.js, js/, gen/, the engine bundle
 ├── server/                 Node server: proxy, join, settings, static files, cache
-├── tools/                  patch-engine.js, smoke.js, update-engine.js, prep.js, bench.js, lua/, backport/
+├── tools/                  patch-engine.js, smoke.js, update-engine.js, update-launcher.js, prep.js, bench.js, lua/, backport/
 ├── art/                    logo and loader artwork used by the patch tool
 └── bench/                  benchmark results from tools/bench.js
 ```

@@ -794,15 +794,19 @@ function patchLightingGates() {
   report(name, CHECK ? 'needed' : 'applied', `${todo.length} edit(s) in ${new Set(todo.map(s => s.edit.func)).size} function(s)`);
 }
 
-const steps = [
+const modelSteps = [
+  () => patchModelFile(path.join('ExtraContent', 'models', 'UniversalApp', 'UniversalApp.rbxm')),
+  () => patchModelFile(path.join('ExtraContent', 'models', 'InExperience', 'InExperience.rbxm'), SCRIPT_REPLACEMENTS),
+];
+
+const steps = args.includes('--models-only') ? modelSteps : [
   patchHomeScreenBackport,
   patchSystemTheme,
   patchLightingGates,
   patchTextEncodedTextures,
   patchAuthLogo,
   patchWordmarkSprites,
-  () => patchModelFile(path.join('ExtraContent', 'models', 'UniversalApp', 'UniversalApp.rbxm')),
-  () => patchModelFile(path.join('ExtraContent', 'models', 'InExperience', 'InExperience.rbxm'), SCRIPT_REPLACEMENTS),
+  ...modelSteps,
   patchFlags,
   patchWording,
   patchWebClient,

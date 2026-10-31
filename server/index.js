@@ -8,6 +8,7 @@ const assetFiles = require('./asset-files');
 const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } = require('./proxy');
 const { handleShaderPost, serveShaderList } = require('./shader-list');
 const { isEngineSettingsUrl, handleEngineSettings, isSceneUrl, handleScene, handlePageSettings } = require('./settings');
+const { startLauncherUpdates } = require('./launcher-updates');
 
 const server = http.createServer((req, res) => {
   if (!isTrustedRequest(req)) {
@@ -182,6 +183,7 @@ server.listen(PORT, '127.0.0.1', () => {
   warmStatic();
   pruneEncodedCache();
   warmEncodedAssets();
+  startLauncherUpdates();
 
   setInterval(() => {
     if (proxyStats.hits || proxyStats.misses) {
