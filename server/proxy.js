@@ -7,6 +7,7 @@ const { proxyStats, inflight, CACHEABLE_HOST, BATCH_PATH, USERS_PATH, proxyCache
 const { prefetchLocations, promotePrefetch } = require('./prefetch');
 const { noteBatch, noteAsset } = require('./place-cache');
 const upstream = require('./upstream');
+const { splitEraBatch, eraAssetRequest, readEraAsset } = require('./ui-eras');
 
 const PROXY_PREFIX = '/__proxy__/';
 
@@ -127,6 +128,28 @@ async function recordBatch(client, body, response) {
   try { noteBatch(client, JSON.parse(String(body || '[]')), JSON.parse(text)); } catch {}
 }
 
+const ERA_ASSET_CACHE = 'public, max-age=604800';
+
+function sendEraAsset(res, file) {
+  const { body, mime } = readEraAsset(file);
+  if (ASSET_LOG) console.log(`[ui-era] served ${file}`);
+  res.writeHead(200, { 'Content-Type': mime, 'Content-Length': body.length, 'Cache-Control': ERA_ASSET_CACHE, ...ISOLATION_HEADERS });
+  res.end(body);
+}
+
+function sendEraBatch(res, answers) {
+  const body = Buffer.from(JSON.stringify(answers));
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, ...ISOLATION_HEADERS });
+  res.end(body);
+}
+
+async function mergeEraBatch(res, local, response) {
+  const text = await readText(response);
+  let answers = [];
+  try { answers = JSON.parse(text); } catch {}
+  sendEraBatch(res, local.concat(Array.isArray(answers) ? answers : []));
+}
+
 async function handleProxy(req, res, targetUrl) {
   let url;
   try { url = new URL(targetUrl); } catch {
@@ -137,6 +160,11 @@ async function handleProxy(req, res, targetUrl) {
   if (/(^|\.)localhost$/i.test(url.hostname)) {
     res.writeHead(204, ISOLATION_HEADERS);
     res.end();
+    return;
+  }
+  const eraAsset = req.method === 'GET' ? eraAssetRequest(req, url) : null;
+  if (eraAsset) {
+    sendEraAsset(res, eraAsset);
     return;
   }
   const isRoblox = ROBLOX_HOST.test(url.hostname);
@@ -154,13 +182,27 @@ async function handleProxy(req, res, targetUrl) {
     if (!body.length) body = undefined;
   }
 
+  let eraLocal = null;
+  if (req.method === 'POST' && BATCH_PATH.test(url.pathname)) {
+    const split = splitEraBatch(req, url, body);
+    if (split) {
+      if (!split.rest.length) {
+        sendEraBatch(res, split.local);
+        return;
+      }
+      eraLocal = split.local;
+      body = Buffer.from(JSON.stringify(split.rest));
+    }
+  }
+  const sendResponse = (response, entry, label) => (eraLocal ? mergeEraBatch(res, eraLocal, response) : sendProxied(req, res, response, entry, label));
+
   if (PROXY_LOG) console.log(`[proxy] ${route}`);
 
   const cacheKey = proxyCacheKey(req.method, url, targetUrl, body);
   if (cacheKey) {
     const hit = proxyCacheGet(cacheKey);
     if (hit) {
-      await sendProxied(req, res, hit, hit, 'hit');
+      await sendResponse(hit, hit, 'hit');
       if (isAsset) delivered(client, url, hit, hit);
       if (req.method === 'POST' && BATCH_PATH.test(url.pathname)) recordBatch(client, body, hit);
       if (PROXY_LOG) console.log(`[proxy] ⇒ hit ${route} ${elapsed()}`);
@@ -192,7 +234,7 @@ async function handleProxy(req, res, targetUrl) {
       await pending;
       const shared = proxyCacheGet(cacheKey);
       if (shared) {
-        await sendProxied(req, res, shared, shared, 'coalesced');
+        await sendResponse(shared, shared, 'coalesced');
         if (isAsset) delivered(client, url, shared, shared);
         if (req.method === 'POST' && BATCH_PATH.test(url.pathname)) recordBatch(client, body, shared);
         if (PROXY_LOG) console.log(`[proxy] ⇒ coalesced ${route} ${elapsed()}`);
@@ -249,7 +291,7 @@ async function handleProxy(req, res, targetUrl) {
       }
     }
 
-    await sendProxied(req, res, response, entry, null);
+    await sendResponse(response, entry, null);
     if (isAsset && up.status === 200) delivered(client, url, entry, response);
   } catch (err) {
     console.error('[proxy]', route, '-', err.message);

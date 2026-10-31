@@ -14,6 +14,16 @@ const BUILDS = path.join(ERA_DIR, 'builds.json');
 const ENTRY = 'StarterScript';
 const COMPRESSION_LEVEL = 9;
 const HASH_SIZE = 16;
+const ASSET_HOST = 'assetdelivery.roblox.com';
+const ASSET_ROUTE = /^\/webblox\/era-asset\/([a-z0-9-]+)\/(\d+)$/;
+const ASSET_TYPES = [
+  { magic: 'version', type: 4, mime: 'application/octet-stream' },
+  { magic: '<roblox', type: 10, mime: 'application/octet-stream' },
+  { magic: 'OggS', type: 3, mime: 'audio/ogg' },
+  { magic: 'ID3', type: 3, mime: 'audio/mpeg' },
+  { magic: '\x89PNG', type: 1, mime: 'image/png' },
+];
+const IMAGE_ASSET = { type: 1, mime: 'application/octet-stream' };
 
 function readChunks(data) {
   const chunks = [];
@@ -193,6 +203,63 @@ function eraFile(req, filePath) {
   }
 }
 
+function eraAssetPath(era, id) {
+  const file = path.join(ERA_DIR, era, 'images', String(id));
+  return fs.existsSync(file) ? file : null;
+}
+
+function assetKind(data) {
+  const head = data.toString('latin1', 0, 8);
+  return ASSET_TYPES.find(kind => head.startsWith(kind.magic)) || IMAGE_ASSET;
+}
+
+function splitEraBatch(req, url, body) {
+  const era = requestEra(req);
+  if (!era || url.hostname !== ASSET_HOST || !body) return null;
+  let asked;
+  try {
+    asked = JSON.parse(body.toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(asked)) return null;
+  const local = [];
+  const rest = [];
+  for (const item of asked) {
+    const file = item && item.assetId ? eraAssetPath(era, item.assetId) : null;
+    if (!file) {
+      rest.push(item);
+      continue;
+    }
+    const head = Buffer.alloc(8);
+    const handle = fs.openSync(file, 'r');
+    fs.readSync(handle, head, 0, 8, 0);
+    fs.closeSync(handle);
+    local.push({
+      location: `https://${ASSET_HOST}/webblox/era-asset/${era}/${item.assetId}`,
+      requestId: item.requestId,
+      isArchived: false,
+      assetTypeId: assetKind(head).type,
+      isRecordable: true,
+    });
+  }
+  return local.length ? { local, rest } : null;
+}
+
+function eraAssetRequest(req, url) {
+  if (url.hostname !== ASSET_HOST) return null;
+  const route = url.pathname.match(ASSET_ROUTE);
+  if (route) return eraAssetPath(route[1], route[2]);
+  const era = requestEra(req);
+  const id = url.searchParams.get('id');
+  return era && id && /^\/v1\/asset\/?$/.test(url.pathname) && /^\d+$/.test(id) ? eraAssetPath(era, id) : null;
+}
+
+function readEraAsset(file) {
+  const body = fs.readFileSync(file);
+  return { body, mime: assetKind(body).mime };
+}
+
 const eraTables = new Map();
 
 function eraList() {
@@ -234,4 +301,4 @@ function eraMetadata(req, metadata) {
   return table;
 }
 
-module.exports = { eraFile, eraMetadata, eraAssetAtUrl, requestEra, eraList };
+module.exports = { eraFile, eraMetadata, eraAssetAtUrl, requestEra, eraList, splitEraBatch, eraAssetRequest, readEraAsset };
