@@ -132,7 +132,20 @@ function itemTile(wardrobe, id, name, typeId, art) {
   return node;
 }
 
-function inventoryPanel(wardrobe, entries) {
+async function fetchInventory(typeId, cursor = '') {
+  const result = await api(`https://inventory.roblox.com/v2/users/${state.me.id}/inventory/${typeId}?limit=50&sortOrder=Desc${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+  const items = result.data || [];
+  const art = await thumbnails(items.map(item => ({ key: String(item.assetId), request: { targetId: item.assetId, type: 'Asset', size: '150x150' } }))).catch(() => ({}));
+  return { typeId, items, art, next: result.nextPageCursor || '' };
+}
+
+async function fetchOutfits() {
+  const { data = [] } = await api(`https://avatar.roblox.com/v1/users/${state.me.id}/outfits?page=1&itemsPerPage=50&isEditable=true`);
+  const art = await thumbnails(data.map(outfit => ({ key: String(outfit.id), request: { targetId: outfit.id, type: 'Outfit', size: '150x150' } }))).catch(() => ({}));
+  return { data, art };
+}
+
+function inventoryPanel(wardrobe, entries, seed = null) {
   const box = el('div', 'tab-body inventory');
   const picker = el('div', 'chips');
   const grid = el('div', 'item-grid');
@@ -150,12 +163,12 @@ function inventoryPanel(wardrobe, entries) {
     status.textContent = 'Loading';
     let cursor = '';
     const page = async () => {
-      const result = await api(`https://inventory.roblox.com/v2/users/${state.me.id}/inventory/${typeId}?limit=50&sortOrder=Desc${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
-      const items = result.data || [];
-      const art = await thumbnails(items.map(item => ({ key: String(item.assetId), request: { targetId: item.assetId, type: 'Asset', size: '150x150' } }))).catch(() => ({}));
+      const ready = seed?.typeId === typeId && !cursor ? seed : null;
+      seed = null;
+      const { items, art, next } = ready || await fetchInventory(typeId, cursor);
       if (active !== typeId) return false;
       grid.append(...items.map(item => itemTile(wardrobe, item.assetId, item.assetName, typeId, art[item.assetId])));
-      cursor = result.nextPageCursor || '';
+      cursor = next;
       status.textContent = grid.children.length ? '' : `You don't own any ${name.toLowerCase()} yet.`;
       return Boolean(cursor);
     };
@@ -175,41 +188,76 @@ function inventoryPanel(wardrobe, entries) {
   return box;
 }
 
-function outfitsPanel(wardrobe, view) {
+function equipHint() {
+  const hint = el('div', 'xa-hint');
+  hint.hidden = true;
+  const glyph = el('img');
+  glyph.src = '/launcher/xbox/shell/XButton.png';
+  glyph.alt = '';
+  const text = el('span');
+  hint.append(glyph, text);
+  let current = null;
+  const paint = target => {
+    current = target?.closest?.('.item-tile') || null;
+    hint.hidden = !current;
+    if (!current) return;
+    text.textContent = current.dataset.asset ? (current.getAttribute('aria-pressed') === 'true' ? 'Remove' : 'Equip') : 'Swap Avatar';
+  };
+  hint.watch = panel => {
+    panel.addEventListener('pointerover', event => paint(event.target));
+    panel.addEventListener('pointerleave', () => paint(document.activeElement));
+    panel.addEventListener('focusin', event => paint(event.target));
+    panel.addEventListener('click', () => paint(current));
+    const onKey = event => {
+      if (!panel.isConnected) {
+        window.removeEventListener('keydown', onKey);
+        return;
+      }
+      if (event.key.toLowerCase() !== 'x' || event.target.matches?.('input, textarea, select') || !current) return;
+      current.click();
+      paint(current);
+    };
+    window.addEventListener('keydown', onKey);
+  };
+  return hint;
+}
+
+function outfitsPanel(wardrobe, view, seed = null) {
   const box = el('div', 'tab-body inventory');
   const grid = el('div', 'item-grid');
   const status = el('p', 'section-note', 'Loading');
   box.append(grid, status);
-  (async () => {
-    try {
-      const { data = [] } = await api(`https://avatar.roblox.com/v1/users/${state.me.id}/outfits?page=1&itemsPerPage=50&isEditable=true`);
-      const art = await thumbnails(data.map(outfit => ({ key: String(outfit.id), request: { targetId: outfit.id, type: 'Outfit', size: '150x150' } }))).catch(() => ({}));
-      for (const outfit of data) {
-        const node = button('item-tile');
-        node.setAttribute('aria-label', `Wear outfit ${outfit.name}`);
-        const frame = el('span', 'item-image');
-        frame.append(image(art[outfit.id], '', true));
-        node.append(frame, el('span', 'item-name', outfit.name));
-        node.addEventListener('click', async () => {
-          node.disabled = true;
-          try {
-            await api(`https://avatar.roblox.com/v1/outfits/${outfit.id}/wear`, {});
-            toast(`Wearing ${outfit.name}`);
-            await wardrobe.reload();
-            view.refresh();
-          } catch (err) {
-            failed("That outfit didn't apply.", err);
-          }
-          node.disabled = false;
-        });
-        grid.append(node);
-      }
-      status.textContent = data.length ? '' : 'You have no saved outfits yet.';
-    } catch (err) {
-      status.textContent = "Outfits didn't load. Try again in a moment.";
-      console.warn('[launcher] outfits failed:', err.message);
+  const fill = ({ data, art }) => {
+    for (const outfit of data) {
+      const node = button('item-tile');
+      node.setAttribute('aria-label', `Wear outfit ${outfit.name}`);
+      const frame = el('span', 'item-image');
+      frame.append(image(art[outfit.id], '', true));
+      node.append(frame, el('span', 'item-name', outfit.name));
+      node.addEventListener('click', async () => {
+        node.disabled = true;
+        try {
+          await api(`https://avatar.roblox.com/v1/outfits/${outfit.id}/wear`, {});
+          toast(`Wearing ${outfit.name}`);
+          await wardrobe.reload();
+          view.refresh();
+        } catch (err) {
+          failed("That outfit didn't apply.", err);
+        }
+        node.disabled = false;
+      });
+      grid.append(node);
     }
-  })();
+    status.textContent = data.length ? '' : 'You have no saved outfits yet.';
+  };
+  if (seed) {
+    fill(seed);
+    return box;
+  }
+  fetchOutfits().then(fill).catch(err => {
+    status.textContent = "Outfits didn't load. Try again in a moment.";
+    console.warn('[launcher] outfits failed:', err.message);
+  });
   return box;
 }
 
@@ -297,30 +345,55 @@ export async function showAvatar(root, params, alive) {
       thumbnails([{ key: 'me', request: { targetId: state.me.id, type: 'Avatar', size: '720x720' } }]).catch(() => ({})),
     ]);
     if (!alive()) return;
+    const types = new Set((rules.wearableAssetTypes || []).map(type => type.id));
+    const firstType = CATEGORIES.accessories.find(([, typeId]) => types.has(typeId))?.[1];
+    const xbox = document.documentElement.dataset.theme === 'xbox';
+    const [firstItems, outfits] = await Promise.all([
+      firstType ? fetchInventory(firstType).catch(() => null) : null,
+      xbox ? fetchOutfits().catch(() => null) : null,
+    ]);
+    if (!alive()) return;
     const avatarUrl = `https://thumbnails.roblox.com/v1/users/avatar-3d?userId=${state.me.id}`;
     const view = previewStage({
       src: body.me,
       alt: 'Your avatar',
+      room: true,
+      extras: xbox ? [el('div', 'xa-glow xa-glow-base'), el('div', 'xa-glow xa-glow-top')] : [],
       source3d: (previous, viewer) => viewer.thumbnail3d(avatarUrl, previous),
       source2d: async () => (await thumbnails([{ key: 'me', request: { targetId: state.me.id, type: 'Avatar', size: '720x720' } }]).catch(() => ({}))).me,
       redraw: () => api(REDRAW_URL, {}),
     });
     const wardrobe = createWardrobe(avatar, rules, view);
     const stage = el('div', 'avatar-stage');
+    if (xbox) stage.append(el('h2', 'xa-name', state.me.name || ''));
     stage.append(view.node, wearingTray(wardrobe));
     const head = el('header', 'avatar-head');
     const shop = link('text-action', '#/marketplace');
     shop.append(icon('shopping-basket'), 'Marketplace');
     head.append(el('h1', '', 'Avatar'), shop);
     const panel = el('div', 'avatar-panel');
-    panel.append(head, tabs([
-      ['Accessories', () => inventoryPanel(wardrobe, CATEGORIES.accessories)],
+    const entries = [
+      ['Accessories', () => inventoryPanel(wardrobe, CATEGORIES.accessories, firstItems)],
       ['Clothing', () => inventoryPanel(wardrobe, CATEGORIES.clothing)],
       ['Head and body', () => inventoryPanel(wardrobe, CATEGORIES.head)],
       ['Animations', () => inventoryPanel(wardrobe, CATEGORIES.animations)],
       ['Outfits', () => outfitsPanel(wardrobe, view)],
       ['Body', () => bodyPanel(avatar, rules, view)],
-    ]));
+    ];
+    if (xbox) {
+      const collection = el('section', 'xa-collection');
+      const titles = el('header', 'xa-collection-head');
+      titles.append(el('h2', '', 'My Collection'), shop);
+      collection.append(titles, outfitsPanel(wardrobe, view, outfits));
+      const hasOutfits = outfits?.data.length > 0;
+      collection.hidden = !hasOutfits;
+      panel.classList.toggle('has-collection', hasOutfits);
+      const hint = equipHint();
+      panel.append(collection, tabs(entries.filter(([name]) => name !== 'Outfits')), hint);
+      hint.watch(panel);
+    } else {
+      panel.append(head, tabs(entries));
+    }
     const layout = el('div', 'avatar-layout');
     layout.append(stage, panel);
     root.replaceChildren(layout);

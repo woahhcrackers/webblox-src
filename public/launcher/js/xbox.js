@@ -7,6 +7,7 @@ const MUSIC_FADE = 1;
 const MOVE_GAP_MS = 60;
 const SELECTABLE = 'a, button, select, input, summary, label.theme-card';
 const PURCHASE = /bought|purchased/i;
+const PAGE_NAMES = { '': 'Home', '#/': 'Home', '#/charts': 'Charts', '#/avatar': 'Avatar', '#/marketplace': 'Marketplace', '#/chat': 'Chat', '#/friends': 'Friends', '#/communities': 'Communities', '#/settings': 'Settings' };
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const active = () => document.documentElement.dataset.theme === 'xbox';
@@ -18,6 +19,7 @@ let musicLoading = false;
 let unlocked = false;
 let lastSelection = null;
 let lastMove = 0;
+let previousHash = null;
 const buffers = {};
 
 function soundEnabled() {
@@ -210,7 +212,12 @@ function transition({ detail: { from, to } }) {
   );
 }
 
+export const previousPageName = () => PAGE_NAMES[previousHash] || 'Back';
+
 export function mountXbox() {
+  window.addEventListener('hashchange', event => {
+    previousHash = new URL(event.oldURL).hash;
+  });
   backdrop = el('div', 'xbox-bg');
   backdrop.setAttribute('aria-hidden', 'true');
   document.body.prepend(backdrop);

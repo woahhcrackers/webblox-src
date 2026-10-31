@@ -1,5 +1,6 @@
 import { api, button, card, compact, confirmDialog, el, faces, failed, gameArt, hiddenGames, icon, image, joinPrivate, joinServer, link, loadFailure, longDate, play, rememberGame, robloxUrl, rowSection, send, setGameHidden, skeleton, state, tabs, thumbnails, toast, userNames } from './core.js';
 import { sendToUser } from './social.js';
+import { renderXboxGame } from './xbox-game.js';
 
 const IMAGE_WAIT_MS = 400;
 
@@ -332,6 +333,10 @@ function moreActions(info) {
 }
 
 function render(root, game, loaded, related) {
+  if (loaded && document.documentElement.dataset.theme === 'xbox') {
+    renderXboxGame(root, game, loaded, related, { storeTab, serversTab, eventsTab, inviteDialog });
+    return;
+  }
   const page = el('div', 'game-page');
   const back = button('back');
   back.append(icon('chevron-large-left'), 'Back');
