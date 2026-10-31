@@ -226,6 +226,7 @@ export function setGameHidden(id, hide) {
 }
 
 const SQUARE_THEMES = new Set(['xbox']);
+export const wantsRoom = () => /^(Classic|xbox)/.test(document.documentElement.dataset.theme || '');
 const ICON_BATCH_MS = 30;
 const ICONS_KEY = 'webblox.launcher.icons';
 const SAVED_ICONS = 400;
