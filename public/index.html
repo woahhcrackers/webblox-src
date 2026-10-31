@@ -52,6 +52,12 @@
         else console.warn('[local] ?mode=node needs the Node server; serving from a static host, so wisp it is');
       }
       window.WEBLOX_MODE = mode;
+      var opened = new URLSearchParams(location.search);
+      if (mode === 'wisp' && !opened.has('placeId') && !opened.has('launcher') && !opened.has('flag')) {
+        window.stop();
+        location.replace('/launcher/' + location.search + location.hash);
+        return;
+      }
       var framePrefix = mode === 'node' ? '/__proxy__/' : '/__frame__/';
       window.__webbloxWebViewUrl = function (url) {
         return /^https?:\/\//i.test(url) ? location.origin + framePrefix + url : url;
@@ -284,7 +290,14 @@
           ? location.origin + '/__proxy__/' + url
           : url;
 
-        window.__webbloxExit = () => location.replace(new URLSearchParams(location.search).get('launcher') === 'roblox' ? '/?launcher=roblox' : '/');
+        window.__webbloxExit = () => {
+          const current = new URLSearchParams(location.search);
+          const next = new URLSearchParams();
+          if (current.get('launcher') === 'roblox') next.set('launcher', 'roblox');
+          for (const name of ['mode', 'wisp']) if (current.has(name)) next.set(name, current.get(name));
+          const query = next.toString();
+          location.replace(query ? '/?' + query : '/');
+        };
       })();
     </script>
     <script src="/launcher/tilt-loader.js"></script>
@@ -538,6 +551,7 @@
           if (wispOverride && /^wss?:\/\//i.test(wispOverride)) window.COBALT_WISP_URLS = [wispOverride];
           if (window.CobaltIframe) window.CobaltIframe.wispUrl = (window.COBALT_WISP_URLS || [])[0];
           await loadScript('/js/upstream.js');
+          await window.webbloxSessionReady;
         } catch (err) {
           console.error('[local] wisp transport failed to load:', err);
           return;

@@ -653,7 +653,7 @@ function serveLauncher(req, res) {
       return;
     }
     res.writeHead(200, headers);
-    res.end(page);
+    res.end(injectServerMarker(page));
   });
 }
 

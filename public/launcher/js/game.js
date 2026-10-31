@@ -373,6 +373,7 @@ function render(root, game, loaded, related) {
     side.append(join);
   }
   if (loaded?.status?.isPlayable === false) {
+    console.warn('[launcher] not playable:', loaded.status.playabilityStatus);
     start.disabled = true;
     start.replaceChildren("Can't play");
     side.append(el('p', 'reason', loaded.status.unplayableDisplayText || "This game isn't available to your account right now."));

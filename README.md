@@ -135,6 +135,7 @@ URL options:
 | `PROXY_LOG=1` | Log every proxied request. Failed requests are always logged. |
 | `ASSET_LOG=1` | Log asset ids Roblox refuses. `GET /__assets` lists them. |
 | `SAVE_ASSETS=1` | Save every game's asset files to `game-cache/`, sorted by game. See [Cache by game](#cache-by-game). |
+| `UPSTREAM_H2=0` | Talk to Roblox over HTTP/1.1 instead of HTTP/2. |
 
 ## Cache by game
 
@@ -305,8 +306,12 @@ come from the latest Windows client. The server checks when it starts and then e
 
 ## Wisp mode
 
-`?mode=wisp` runs without the Node server. Any static host serving `public/` works. Roblox
-requests then go through a public wisp relay listed in `public/cobalt/wisps.js` (or the one
+`?mode=wisp` runs without the Node server, and opens the WebBlox launcher at `/launcher/`. To try
+it locally, open `http://localhost:3000/?mode=wisp` or use Settings > Connection in the launcher. On a
+static host serving `public/`, the root URL is enough, because a static host always uses wisp. It has
+to be https or localhost, since it needs a service worker. The first request asks for your
+`.ROBLOSECURITY` value. The in-game UI picker is hidden here because old UI builds come from the
+Node server. Roblox requests then go through a public wisp relay listed in `public/cobalt/wisps.js` (or the one
 given with `?wisp=`), and your session is stored in the browser's `localStorage`. Cobalt's epoxy
 transport does TLS inside the browser, so the relay carries encrypted traffic: it sees which hosts
 you connect to and how much, not your requests or cookie. You still trust the relay with that

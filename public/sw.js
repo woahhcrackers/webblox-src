@@ -86,6 +86,9 @@ if (NODE_MODE) {
 // ---------------------------------------------------------------------------
 if (!NODE_MODE) {
   const WEBCLIENT = '/engine/';
+  const LAUNCHER_PATH = '/launcher/';
+  const PAGE_WATCH_MS = 1000;
+  const ENGINE_PARAMS = ['placeId', 'launcher', 'flag'];
   const ISOLATION = {
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Embedder-Policy': 'require-corp',
@@ -140,25 +143,44 @@ if (!NODE_MODE) {
     if (!/^https?:/.test(request.url)) return;
     const url = new URL(request.url);
     if (url.origin !== self.location.origin) {
-      event.respondWith(relay(request));
+      event.respondWith(crossOrigin(request, event.clientId));
       return;
     }
-    event.respondWith(serveLocal(request, url));
+    event.respondWith(serveLocal(request, url, event.clientId));
   });
 
-  async function serveLocal(request, url) {
+  async function crossOrigin(request, clientId) {
+    if (request.destination === 'image') {
+      const client = clientId && await self.clients.get(clientId);
+      if (client && new URL(client.url).pathname.startsWith(LAUNCHER_PATH)) {
+        try {
+          return await fetch(request.url, { mode: 'cors', credentials: 'omit' });
+        } catch {}
+      }
+    }
+    return relay(request, request.url, clientId);
+  }
+
+  async function serveLocal(request, url, clientId) {
     const pathname = decodeURIComponent(url.pathname);
     const from = target => fetch(target, { headers: request.headers }).then(isolate);
 
-    if (pathname.startsWith(FRAME_PREFIX)) return frame(request, url);
+    if (pathname.startsWith(FRAME_PREFIX)) return frame(request, url, clientId);
     if (pathname.startsWith(PROXY_PREFIX)) {
       const target = url.href.slice(self.location.origin.length + PROXY_PREFIX.length);
-      return SETTINGS_URL.test(target) ? settingsReply(target).then(isolate) : relay(request, target);
+      return SETTINGS_URL.test(target) ? settingsReply(target).then(isolate) : relay(request, target, clientId);
     }
     if (pathname.startsWith('/perf-collect/')) {
       return isolate(new Response('{}', { headers: { 'Content-Type': 'application/json' } }));
     }
+    if (pathname === '/' && !ENGINE_PARAMS.some(name => url.searchParams.has(name))) {
+      return Response.redirect(`${LAUNCHER_PATH}${url.search}`, 302);
+    }
     if (pathname === '/' || pathname === '/games/start') return from('/index.html');
+    if (request.mode === 'navigate' && pathname.startsWith(LAUNCHER_PATH)) {
+      const page = await fetch(url.href);
+      return new Response(page.body, { status: page.status, statusText: page.statusText, headers: page.headers });
+    }
 
     if (pathname.startsWith(WEBCLIENT)) {
       const served = (await loadRoutes())[pathname.slice(WEBCLIENT.length)];
@@ -172,7 +194,9 @@ if (!NODE_MODE) {
 
   // Cobalt's wisp client only works on a page, so every cross-origin request is handed to
   // the open window (js/upstream.js).
-  async function topPage() {
+  async function topPage(clientId) {
+    const own = clientId && await self.clients.get(clientId);
+    if (own && own.frameType === 'top-level') return own;
     for (let i = 0; i < 50; i++) {
       const pages = await self.clients.matchAll({ type: 'window' });
       const page = pages.find(p => p.frameType === 'top-level');
@@ -182,12 +206,18 @@ if (!NODE_MODE) {
     throw new Error('no window to relay through');
   }
 
-  async function upstream(url, method, headers, body) {
-    const page = await topPage();
+  async function upstream(url, method, headers, body, clientId) {
+    const page = await topPage(clientId);
     const reply = await new Promise((resolve, reject) => {
       const ch = new MessageChannel();
-      const timer = setTimeout(() => reject(new Error('upstream timed out')), 120000);
-      ch.port1.onmessage = e => { clearTimeout(timer); resolve(e.data); };
+      const stop = () => { clearTimeout(timer); clearInterval(watch); };
+      const timer = setTimeout(() => { stop(); reject(new Error('upstream timed out')); }, 120000);
+      const watch = setInterval(async () => {
+        if (await self.clients.get(page.id)) return;
+        stop();
+        reject(new Error('the page closed'));
+      }, PAGE_WATCH_MS);
+      ch.port1.onmessage = e => { stop(); resolve(e.data); };
       page.postMessage(
         { type: 'webblox-fetch', url, method, headers, body },
         body && body.byteLength ? [ch.port2, body] : [ch.port2]
@@ -197,13 +227,13 @@ if (!NODE_MODE) {
     return reply;
   }
 
-  async function frame(request, url) {
+  async function frame(request, url, clientId) {
     const target = url.href.slice(self.location.origin.length + FRAME_PREFIX.length);
     try {
       const headers = {};
       for (const [k, v] of request.headers) headers[k] = v;
       headers['user-agent'] = navigator.userAgent + IN_APP_UA;
-      const reply = await upstream(target, 'GET', headers, null);
+      const reply = await upstream(target, 'GET', headers, null, clientId);
       const out = new Headers(reply.headers);
       for (const name of FRAME_BLOCKING_HEADERS) out.delete(name);
       let body = reply.body;
@@ -220,14 +250,14 @@ if (!NODE_MODE) {
     }
   }
 
-  async function relay(request, target = request.url) {
+  async function relay(request, target, clientId) {
     try {
       const hit = await cachedAsset(request, target);
       if (hit) return isolate(hit);
       const headers = {};
       for (const [k, v] of request.headers) headers[k] = v;
       const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
-      const reply = await upstream(target, request.method, headers, body);
+      const reply = await upstream(target, request.method, headers, body, clientId);
       const empty = [101, 204, 205, 304].includes(reply.status);
       return isolate(new Response(empty ? null : reply.body, {
         status: reply.status, statusText: reply.statusText, headers: reply.headers,

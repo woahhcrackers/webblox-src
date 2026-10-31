@@ -5,13 +5,14 @@ const { eraAssetAtUrl } = require('./ui-eras');
 const { serveLauncher, sendFile, serveMetadata, serveUiEra, serveUiEras, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, warmStatic, METADATA_FILE, assetStats, fileCacheMB } = require('./static');
 const { proxyStats, inflight, residentMB, proxyCache } = require('./proxy-cache');
 const placeCache = require('./place-cache');
+const upstream = require('./upstream');
 const assetFiles = require('./asset-files');
 const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } = require('./proxy');
 const { handleShaderPost, serveShaderList } = require('./shader-list');
 const { isEngineSettingsUrl, handleEngineSettings, isSceneUrl, handleScene, handlePageSettings } = require('./settings');
 const { startLauncherUpdates } = require('./launcher-updates');
 
-const ENGINE_PARAMS = ['placeId', 'launcher', 'flag', 'mode', 'wisp'];
+const ENGINE_PARAMS = ['placeId', 'launcher', 'flag'];
 
 const server = http.createServer((req, res) => {
   if (!isTrustedRequest(req)) {
@@ -83,6 +84,16 @@ const server = http.createServer((req, res) => {
   }
 
   if (urlPath === '/' && !ENGINE_PARAMS.some(name => url.searchParams.has(name))) {
+    if (url.searchParams.get('mode') === 'wisp') {
+      res.writeHead(302, { Location: `/launcher/${url.search}`, 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    serveLauncher(req, res);
+    return;
+  }
+
+  if (urlPath === '/launcher/' || urlPath === '/launcher/index.html') {
     serveLauncher(req, res);
     return;
   }
@@ -206,6 +217,7 @@ server.listen(PORT, '127.0.0.1', () => {
   pruneEncodedCache();
   warmEncodedAssets();
   startLauncherUpdates();
+  upstream.startWarming();
 
   setInterval(() => {
     if (proxyStats.hits || proxyStats.misses) {

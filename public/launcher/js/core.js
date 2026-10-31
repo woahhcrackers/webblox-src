@@ -3,7 +3,21 @@ import { ICONS } from './icons.js';
 export const state = { me: null, home: null, charts: null, art: {}, icons: {}, games: {}, counts: {}, faces: {}, names: {}, friends: [] };
 export const sessionId = crypto.randomUUID();
 
-export const ROBLOX_LAUNCHER = '/?launcher=roblox';
+const pageParams = new URLSearchParams(location.search);
+export const wispMode = window.WEBLOX_MODE === 'wisp';
+export const withMode = path => {
+  const url = new URL(path, location.origin);
+  for (const name of ['mode', 'wisp']) if (pageParams.has(name)) url.searchParams.set(name, pageParams.get(name));
+  return url.pathname + url.search;
+};
+export const forgetWispSession = () => {
+  try {
+    localStorage.removeItem('cobalt-cookies');
+  } catch {}
+  location.replace(location.pathname + location.search);
+};
+
+export const ROBLOX_LAUNCHER = withMode('/?launcher=roblox');
 const JOIN_COOKIE = 'launcher_join';
 const IMAGE_CHUNK = 100;
 
@@ -139,7 +153,7 @@ export function leaveFor(url) {
   document.body.append(el('div', 'leaving'));
   location.href = url;
 }
-export const play = placeId => leaveFor(`/?placeId=${placeId}`);
+export const play = placeId => leaveFor(withMode(`/?placeId=${placeId}`));
 function joinWith(placeId, kind, value) {
   document.cookie = `${JOIN_COOKIE}=${placeId}:${kind}:${value}; Path=/; Max-Age=120; SameSite=Strict`;
   play(placeId);
@@ -391,12 +405,18 @@ export function message(root, title, text, action) {
 
 export function loadFailure(root, err, retry) {
   if (err?.status === 401) {
+    if (wispMode) {
+      const signIn = button('play', 'Sign in');
+      signIn.addEventListener('click', forgetWispSession);
+      message(root, 'Your session ended', 'Roblox no longer accepts the saved session. Sign in again with a new one.', signIn);
+      return;
+    }
     message(root, 'Sign in to continue', 'WebBlox needs a Roblox session to load this page.', link('play', ROBLOX_LAUNCHER, 'Sign in'));
     return;
   }
   const again = button('more', 'Try again');
   again.addEventListener('click', retry);
-  message(root, "Couldn't load this page", 'Check that the WebBlox server is running, then try again.', again);
+  message(root, "Couldn't load this page", wispMode ? 'Check your connection and the Wisp relay, then try again.' : 'Check that the WebBlox server is running, then try again.', again);
   console.warn('[launcher] page failed:', err?.message);
 }
 

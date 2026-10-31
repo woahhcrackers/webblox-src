@@ -157,8 +157,11 @@ it ever fails to grow. Add texture/asset eviction only if a leak is measured.
 
 **Network / proxy** — **dedupe done** (single-flight per cache key: measured 40 concurrent
 duplicate requests → 1 upstream call) and **immutable CDN GETs are now browser-cacheable**
-(`max-age=604800` for `rbxcdn.com`). Still open: log the real cache hit rate over a full
-session and review per-host TTLs.
+(`max-age=604800` for `rbxcdn.com`). **Upstream HTTP/2 done:** warm sessions to the main hosts, a reused CSRF
+token, short caches for steady APIs and non-avatar thumbnails, and telemetry answered without waiting. Replaying a
+game page's 11 API calls (median of 4 runs): first page 763 to 416 ms, new game 384 to 290 ms and 435 to 305 ms,
+revisit 366 to 174 ms. Large assets are unchanged (6.6 MB: 568 to 714 ms on HTTP/1.1, 608 to 822 ms on HTTP/2).
+Still open: log the real cache hit rate over a full session and review per-host TTLs.
 
 **Rule:** every item lands with a before/after number in the README, otherwise it does not
 land.
