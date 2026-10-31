@@ -31,52 +31,104 @@ const VARIANTS = {
   ],
 };
 const THEME_KEY = 'webblox.launcher.theme';
-const DEFAULT_THEME = 'dark';
-const THEMES = [
-  ['system', 'Match system'],
-  ['dark', 'Dark'],
+const MODE_KEY = 'webblox.launcher.themeMode';
+const DEFAULT_THEME = 'Default';
+const DEFAULT_MODE = 'dark';
+const MODES = [
+  ['system', 'System'],
   ['light', 'Light'],
-  ['midnight', 'Midnight'],
-  ['ocean', 'Ocean'],
-  ['grape', 'Grape'],
-  ['emerald', 'Emerald'],
-  ['rose', 'Rose'],
-  ['xbox', 'Xbox'],
+  ['dark', 'Dark'],
 ];
+const THEME_GROUPS = [
+  ['', [
+    ['Default', 'Default'],
+    ['xbox', 'Xbox'],
+  ]],
+  ['Dynamic', [
+    ['CosmicDust', 'Cosmic Dust'],
+    ['PolarFreeze', 'Polar Freeze'],
+    ['SuperCharge', 'Super Charge'],
+    ['ElectricLime', 'Electric Lime'],
+    ['LavaGlow', 'Lava Glow'],
+    ['StarBurst', 'Star Burst'],
+    ['PixelPop', 'Pixel Pop'],
+  ]],
+  ['Calm', [
+    ['NebulaDrift', 'Nebula Drift'],
+    ['NitroFrost', 'Nitro Frost'],
+    ['CircuitRush', 'Circuit Rush'],
+    ['KineticEnergy', 'Kinetic Energy'],
+    ['InfernoBlast', 'Inferno Blast'],
+    ['HyperPlum', 'Hyper Plum'],
+    ['QuantumPulse', 'Quantum Pulse'],
+  ]],
+  ['Special', [
+    ['Classic', 'Classic'],
+    ['Halloween2026', 'The Hollow'],
+  ]],
+];
+const THEME_IDS = THEME_GROUPS.flatMap(([, themes]) => themes.map(([id]) => id));
+const FIXED_MODE = new Set(['xbox', 'Halloween2026']);
 const systemLight = matchMedia('(prefers-color-scheme: light)');
-const resolve = theme => (theme === 'system' ? (systemLight.matches ? 'light' : 'dark') : theme);
 
 function savedTheme() {
   try {
     const value = localStorage.getItem(THEME_KEY);
-    return THEMES.some(([id]) => id === value) ? value : DEFAULT_THEME;
+    return THEME_IDS.includes(value) ? value : DEFAULT_THEME;
   } catch {
     return DEFAULT_THEME;
   }
+}
+
+function savedMode() {
+  try {
+    const value = localStorage.getItem(MODE_KEY);
+    return MODES.some(([id]) => id === value) ? value : DEFAULT_MODE;
+  } catch {
+    return DEFAULT_MODE;
+  }
+}
+
+function resolve(theme) {
+  if (theme === 'xbox') return theme;
+  if (theme === 'Halloween2026') return `${theme}-dark`;
+  const mode = savedMode();
+  if (mode === 'system') return `${theme}-${systemLight.matches ? 'light' : 'dark'}`;
+  return `${theme}-${mode}`;
 }
 
 function applyTheme() {
   document.documentElement.dataset.theme = resolve(savedTheme());
 }
 
+function paintThemePreviews() {
+  document.querySelectorAll('.theme-grid').forEach(group => {
+    group.querySelectorAll('.theme-card').forEach(card => {
+      card.querySelector('.theme-preview').replaceWith(themePreview(resolve(card.querySelector('input').value)));
+    });
+    loadPreviewIcons(group);
+  });
+}
+
+function themeChanged() {
+  applyTheme();
+  paintThemePreviews();
+}
+
 export function watchTheme() {
   applyTheme();
-  systemLight.addEventListener('change', applyTheme);
+  systemLight.addEventListener('change', themeChanged);
   window.addEventListener('storage', event => {
-    if (event.key === THEME_KEY) applyTheme();
+    if (event.key === THEME_KEY || event.key === MODE_KEY) themeChanged();
   });
 }
 
 let shownPreviews = '';
 
 export function refreshThemePreviews() {
-  const group = document.querySelector('.theme-grid');
-  if (!group || previewKey() === shownPreviews) return;
+  if (!document.querySelector('.theme-grid') || previewKey() === shownPreviews) return;
   shownPreviews = previewKey();
-  group.querySelectorAll('.theme-card').forEach(card => {
-    card.querySelector('.theme-preview').replaceWith(themePreview(resolve(card.querySelector('input').value)));
-  });
-  loadPreviewIcons(group);
+  paintThemePreviews();
   paintLoaderPreviews();
 }
 
@@ -236,28 +288,62 @@ export function uiEraPicker() {
   return wrapper;
 }
 
-export function themePicker() {
-  const group = el('div', 'theme-grid');
-  group.setAttribute('role', 'radiogroup');
-  group.setAttribute('aria-label', 'Theme');
-  const current = savedTheme();
-  for (const [id, name] of THEMES) {
-    const card = el('label', 'theme-card');
+function modePicker() {
+  const field = el('fieldset', 'theme-mode');
+  field.append(el('legend', '', 'Mode'));
+  const options = el('div', 'theme-mode-options');
+  const current = savedMode();
+  for (const [id, name] of MODES) {
+    const option = el('label', 'theme-mode-option');
     const input = el('input');
     input.type = 'radio';
-    input.name = 'launcher-theme';
+    input.name = 'launcher-theme-mode';
     input.value = id;
     input.checked = id === current;
     input.addEventListener('change', () => {
       try {
-        localStorage.setItem(THEME_KEY, id);
+        localStorage.setItem(MODE_KEY, id);
       } catch {}
-      applyTheme();
+      themeChanged();
     });
-    card.append(input, themePreview(resolve(id)), el('span', 'theme-name', name));
-    group.append(card);
+    option.append(input, name);
+    options.append(option);
+  }
+  field.append(options);
+  field.disabled = FIXED_MODE.has(savedTheme());
+  return field;
+}
+
+export function themePicker() {
+  const wrapper = el('div');
+  const modes = modePicker();
+  wrapper.append(modes);
+  const current = savedTheme();
+  for (const [title, themes] of THEME_GROUPS) {
+    if (title) wrapper.append(el('h3', 'theme-group-title', title));
+    const group = el('div', 'theme-grid');
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', title || 'Theme');
+    for (const [id, name] of themes) {
+      const card = el('label', 'theme-card');
+      const input = el('input');
+      input.type = 'radio';
+      input.name = 'launcher-theme';
+      input.value = id;
+      input.checked = id === current;
+      input.addEventListener('change', () => {
+        try {
+          localStorage.setItem(THEME_KEY, id);
+        } catch {}
+        modes.disabled = FIXED_MODE.has(id);
+        applyTheme();
+      });
+      card.append(input, themePreview(resolve(id)), el('span', 'theme-name', name));
+      group.append(card);
+    }
+    loadPreviewIcons(group);
+    wrapper.append(group);
   }
   shownPreviews = previewKey();
-  loadPreviewIcons(group);
-  return group;
+  return wrapper;
 }
