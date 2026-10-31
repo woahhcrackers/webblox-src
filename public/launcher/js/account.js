@@ -1,4 +1,5 @@
 import { ROBLOX_LAUNCHER, api, button, compact, confirmDialog, el, failed, faces, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, section, send, skeleton, state, tabs, toast, userNames } from './core.js';
+import { themePicker } from './themes.js';
 
 const WEB_PAGES = {
   robux: ['Buy Robux', '/upgrades/robux'],
@@ -26,7 +27,7 @@ const LABELS = {
   phoneNumberDiscoverability: 'Find me by phone number',
   friendSuggestions: 'Friend suggestions',
   contentAgeRestriction: 'Content maturity',
-  themeType: 'Roblox theme',
+  themeType: 'Roblox app theme',
 };
 
 const friendly = value => String(value).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/Plus$/, '+');
@@ -80,7 +81,7 @@ export async function showSettings(root, params, alive) {
   try {
     const options = await api('https://apis.roblox.com/user-settings-api/v1/user-settings/settings-and-options');
     if (!alive()) return;
-    const parts = [pageHead('Settings', 'These save to your Roblox account right away.')];
+    const parts = [pageHead('Settings'), section('Theme', '', themePicker())];
     for (const [title, keys] of SETTING_GROUPS) {
       const rows = keys.map(key => options[key] && settingRow(key, options[key])).filter(Boolean);
       if (rows.length) {
@@ -89,9 +90,7 @@ export async function showSettings(root, params, alive) {
         parts.push(section(title, '', list));
       }
     }
-    parts.push(section('More on Roblox', 'These open Roblox’s own pages.', webLinks(['settings', 'security', 'privacy', 'parental', 'billing'])));
-    const graphics = el('p', 'section-note', 'Graphics settings live in the in-game menu. Press Esc while playing.');
-    parts.push(section('Graphics', '', graphics));
+    parts.push(section('More on Roblox', '', webLinks(['settings', 'security', 'privacy', 'parental', 'billing'])));
     const classic = el('div', 'list-rows');
     const classicRow = link('list-row', ROBLOX_LAUNCHER);
     const classicText = el('span', 'list-text');
@@ -316,7 +315,7 @@ export async function showAccount(root, params, alive) {
         stack.append(names, about);
         return stack;
       })()),
-      section('Security and password', 'These open Roblox’s own pages.', webLinks(['security', 'privacy'])),
+      section('Security and password', '', webLinks(['security', 'privacy'])),
       section('Blocked people', blockedIds.length ? '' : 'You haven’t blocked anyone.', blockedList),
       section('Session', '', session),
     );

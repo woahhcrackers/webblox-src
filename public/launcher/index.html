@@ -8,6 +8,13 @@
   <link rel="preload" href="/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Regular.otf" as="font" type="font/otf" crossorigin>
   <link rel="preload" href="/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Bold.otf" as="font" type="font/otf" crossorigin>
   <link rel="preconnect" href="https://tr.rbxcdn.com">
+  <script>
+    try {
+      var theme = localStorage.getItem('webblox.launcher.theme');
+      if (theme === 'system') theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      if (theme) document.documentElement.dataset.theme = theme;
+    } catch (e) {}
+  </script>
   <link rel="stylesheet" href="/launcher/style.css">
   <script type="module" src="/launcher/js/app.js"></script>
 </head>

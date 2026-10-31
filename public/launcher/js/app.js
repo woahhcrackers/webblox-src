@@ -5,6 +5,7 @@ import { showAvatar } from './avatar.js';
 import { showItem, showMarket } from './market.js';
 import { showChat, showNotifications } from './social.js';
 import { showAccount, showRobux, showSettings, showWeb, signOut } from './account.js';
+import { watchTheme } from './themes.js';
 
 const ENGINE_FILES = '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/';
 const HOME_KEY = 'webblox.launcher.home.v4';
@@ -549,6 +550,7 @@ function warmEngine() {
   else setTimeout(load, 1500);
 }
 
+watchTheme();
 clearJoin();
 document.querySelectorAll('[data-icon]').forEach(node => node.replaceChildren(icon(node.dataset.icon)));
 
