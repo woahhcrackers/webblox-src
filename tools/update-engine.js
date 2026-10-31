@@ -104,7 +104,7 @@ async function main() {
   console.log(report.trimEnd());
 
   console.log('\nNext steps:');
-  console.log(`  1. Re-derive every patch reported FAILED above (see "Updating the engine" in the README).`);
+  console.log(`  1. Re-derive every patch reported FAILED above (see "Updating the engine" in docs/maintaining.md).`);
   console.log(`  2. Change ${current} to ${info.clientVersionUpload} in:`);
   for (const rel of filesNaming(current)) console.log(`       ${rel}`);
   console.log(`  3. Run \`npm run patch -- --bundle ${path.relative(BASE, target)}\`.`);

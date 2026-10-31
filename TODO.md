@@ -22,7 +22,7 @@ the console; log the web join's real `gameFqdn` for that place to see the new pa
 
 ### 21. Re-derive the home screen backport on each engine update
 `tools/backport` only applies to the exact `WebClient.wasm` it was built from. Each new engine
-build needs the scripts re-run (README, "Home screen backport") until Roblox ships the home
+build needs the scripts re-run (docs/maintaining.md, "Updating the engine") until Roblox ships the home
 screen in the web client again.
 
 ## Open — rendering
@@ -341,4 +341,4 @@ no cache bleed.
 - Wisp mode sends the session cookie and every Roblox request through a public relay; node
   mode does not. The two are not interchangeable in trust terms.
 - No guarantee that a future engine build keeps the patched `WasmPlayer.js`/`WebFlags.json`
-  contract; see "Changing the engine build" in the README.
+  contract; see "Updating the engine" in docs/maintaining.md.
