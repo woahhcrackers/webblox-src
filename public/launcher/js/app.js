@@ -142,7 +142,7 @@ function renderMe() {
     panel.append(item);
   }
   const classic = link('menu-item', ROBLOX_LAUNCHER);
-  classic.append(icon('nine-dots-grid'), 'Roblox launcher');
+  classic.append(icon('tilt', true), 'Roblox launcher');
   panel.append(classic);
   const out = button('menu-item menu-sign-out', '');
   out.append(icon('door-open-arrow-to-bottom-right'), 'Sign out');
