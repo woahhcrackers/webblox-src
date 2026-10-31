@@ -5,12 +5,8 @@
   </picture>
 </h1>
 
-WebBlox runs Roblox's web client (`WebClient.wasm`) on your own machine, so you can play Roblox
-experiences in Chrome without installing the player. It has its own launcher, and it adds graphics
-settings to the in-game menu.
-
-This is an unofficial, experimental project. It is not affiliated with Roblox, and using it may
-break Roblox's terms of service.
+WebBlox is a modified version of Roblox's official WASM client that lets you play any Roblox game
+that the Windows client can play. It also includes a launcher.
 
 ## Quick start
 
