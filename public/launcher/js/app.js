@@ -1,11 +1,12 @@
-import { ROBLOX_LAUNCHER, api, button, card, clearJoin, compact, el, faces, gameArt, icon, image, link, loadFailure, personTile, rememberGame, rowSection, section, sessionId, skeleton, state, thumbnails, userNames } from './core.js';
+import { ROBLOX_LAUNCHER, api, refreshArt, button, card, clearJoin, compact, el, faces, gameArt, icon, image, link, loadFailure, personTile, rememberGame, rowSection, section, sessionId, skeleton, state, thumbnails, userNames } from './core.js';
 import { showGame } from './game.js';
 import { showFriends, showGroup, showCommunities, showUser } from './people.js';
 import { showAvatar } from './avatar.js';
 import { showItem, showMarket } from './market.js';
 import { showChat, showNotifications } from './social.js';
 import { showAccount, showRobux, showSettings, showWeb, signOut } from './account.js';
-import { watchTheme } from './themes.js';
+import { refreshThemePreviews, watchTheme } from './themes.js';
+import { mountXbox, renderXboxProfile } from './xbox.js';
 
 const ENGINE_FILES = '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/';
 const HOME_KEY = 'webblox.launcher.home.v4';
@@ -88,6 +89,7 @@ function renderFriends() {
   const heading = el('h2', '', 'Friends online');
   heading.append(el('small', '', String(state.friends.length)));
   column.replaceChildren(heading, list);
+  refreshThemePreviews();
 }
 
 function renderRail() {
@@ -110,6 +112,8 @@ function renderRail() {
 function renderMe() {
   const area = document.getElementById('me');
   if (!state.me) return;
+  renderXboxProfile();
+  refreshThemePreviews();
   const robux = link('robux', '#/robux');
   robux.setAttribute('aria-label', state.robux === undefined ? 'Robux' : `${compact(state.robux)} Robux`);
   robux.append(icon('robux'));
@@ -248,7 +252,7 @@ async function refreshHome() {
     try {
       const games = {};
       for (const sort of home.sorts) for (const id of sort.ids) games[id] = state.games[id];
-      localStorage.setItem(HOME_KEY, JSON.stringify({ home, games, art: state.art, me: state.me, robux: state.robux, faces: state.faces, names: state.names }));
+      localStorage.setItem(HOME_KEY, JSON.stringify({ home, games, art: state.art, icons: state.icons, me: state.me, robux: state.robux, faces: state.faces, names: state.names }));
     } catch {}
     if (currentRoute().page === 'home') renderHome();
   } catch (err) {
@@ -426,9 +430,9 @@ function currentRoute() {
     case 'communities': return { page: 'communities', nav: 'communities', run: showCommunities, params: {} };
     case 'group': return { page: 'group', nav: 'communities', run: showGroup, params: { id: second } };
     case 'notifications': return { page: 'notifications', run: showNotifications, params: { tab: second } };
-    case 'settings': return { page: 'settings', run: showSettings, params: {} };
-    case 'robux': return { page: 'robux', run: showRobux, params: {} };
-    case 'account': return { page: 'account', run: showAccount, params: {} };
+    case 'settings': return { page: 'settings', nav: 'settings', run: showSettings, params: {} };
+    case 'robux': return { page: 'robux', nav: 'robux', run: showRobux, params: {} };
+    case 'account': return { page: 'account', nav: 'account', run: showAccount, params: {} };
     case 'web': return { page: 'web', run: showWeb, params: { key: second } };
     default: return { page: 'home', nav: 'home' };
   }
@@ -443,6 +447,7 @@ function route() {
   closeSuggestions();
   if (current.page !== 'search') input.value = '';
   renderFriends();
+  document.body.dataset.page = current.page;
   renderRail();
   if (current.page === 'home') {
     if (state.home) renderHome();
@@ -551,6 +556,7 @@ function warmEngine() {
 }
 
 watchTheme();
+mountXbox();
 clearJoin();
 document.querySelectorAll('[data-icon]').forEach(node => node.replaceChildren(icon(node.dataset.icon)));
 
@@ -561,6 +567,7 @@ try {
     state.me = saved.me;
     state.robux = saved.robux;
     Object.assign(state.art, saved.art);
+    Object.assign(state.icons, saved.icons);
     Object.assign(state.faces, saved.faces);
     Object.assign(state.names, saved.names);
     Object.values(saved.games || {}).forEach(rememberGame);
@@ -570,6 +577,7 @@ try {
   if (charts) state.charts = charts;
 } catch {}
 
+new MutationObserver(refreshArt).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 window.addEventListener('hashchange', route);
 if (!state.me) {
   try {

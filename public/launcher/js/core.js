@@ -1,6 +1,6 @@
 import { ICONS } from './icons.js';
 
-export const state = { me: null, home: null, charts: null, art: {}, games: {}, counts: {}, faces: {}, names: {}, friends: [] };
+export const state = { me: null, home: null, charts: null, art: {}, icons: {}, games: {}, counts: {}, faces: {}, names: {}, friends: [] };
 export const sessionId = crypto.randomUUID();
 
 export const ROBLOX_LAUNCHER = '/?launcher=roblox';
@@ -206,12 +206,51 @@ function gameMeta(game) {
   return meta;
 }
 
+const SQUARE_THEMES = new Set(['xbox']);
+const ICON_BATCH_MS = 30;
+const wantedIcons = new Set();
+const failedIcons = new Set();
+let iconTimer = null;
+
+function paintArt(frame) {
+  const id = frame.dataset.universe;
+  const square = SQUARE_THEMES.has(document.documentElement.dataset.theme);
+  if (square && !state.icons[id] && !failedIcons.has(id)) {
+    wantedIcons.add(id);
+    iconTimer = iconTimer || setTimeout(loadIcons, ICON_BATCH_MS);
+    frame.replaceChildren();
+    return;
+  }
+  const src = square ? state.icons[id] || state.art[id] : state.art[id];
+  const current = frame.firstElementChild;
+  if (!src) frame.replaceChildren();
+  else if (current) current.src = src;
+  else frame.append(image(src, '', true));
+}
+
+export function refreshArt() {
+  document.querySelectorAll('.art[data-universe]').forEach(paintArt);
+}
+
+async function loadIcons() {
+  iconTimer = null;
+  const ids = [...wantedIcons];
+  wantedIcons.clear();
+  const found = await thumbnails(ids.map(id => ({ key: id, request: { targetId: Number(id), type: 'GameIcon', size: '512x512' } }))).catch(() => ({}));
+  for (const id of ids) {
+    if (found[id]) state.icons[id] = found[id];
+    else failedIcons.add(id);
+  }
+  refreshArt();
+}
+
 export function card(game) {
   rememberGame(game);
   const node = el('article', 'card');
   const open = link('card-open', `#/game/${game.universeId}`);
   const frame = el('span', 'art');
-  if (state.art[game.universeId]) frame.append(image(state.art[game.universeId], '', true));
+  frame.dataset.universe = game.universeId;
+  paintArt(frame);
   open.append(frame, el('span', 'card-name', game.name), gameMeta(game));
   node.append(open);
   if (game.rootPlaceId) {

@@ -3,8 +3,6 @@
 @font-face { font-family: 'Builder Sans'; src: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Bold.otf') format('opentype'); font-weight: 700; font-display: swap; }
 
 :root {
-  --action: #335fff;
-  --action-hover: #2a50e0;
   --gutter: 24px;
   --gap: 16px;
   --top: 64px;
@@ -15,6 +13,8 @@
 
 :root, [data-theme='dark'] {
   color-scheme: dark;
+  --action: #335fff;
+  --action-hover: #2a50e0;
   --bg: #111216;
   --raised: #1b1d22;
   --hover: #272a30;
@@ -34,6 +34,8 @@
 
 [data-theme='light'] {
   color-scheme: light;
+  --action: #335fff;
+  --action-hover: #2a50e0;
   --bg: #ffffff;
   --raised: #f0f1f4;
   --hover: #e3e5ea;
@@ -53,6 +55,8 @@
 
 [data-theme='midnight'] {
   color-scheme: dark;
+  --action: #335fff;
+  --action-hover: #2a50e0;
   --bg: #000000;
   --raised: #131316;
   --hover: #212226;
@@ -72,6 +76,8 @@
 
 [data-theme='ocean'] {
   color-scheme: dark;
+  --action: #335fff;
+  --action-hover: #2a50e0;
   --bg: #0a1626;
   --raised: #13243b;
   --hover: #1c3250;
@@ -91,6 +97,8 @@
 
 [data-theme='grape'] {
   color-scheme: dark;
+  --action: #335fff;
+  --action-hover: #2a50e0;
   --bg: #150f22;
   --raised: #221936;
   --hover: #30254a;
@@ -110,6 +118,8 @@
 
 [data-theme='emerald'] {
   color-scheme: dark;
+  --action: #335fff;
+  --action-hover: #2a50e0;
   --bg: #08170f;
   --raised: #10261a;
   --hover: #193626;
@@ -129,6 +139,8 @@
 
 [data-theme='rose'] {
   color-scheme: light;
+  --action: #335fff;
+  --action-hover: #2a50e0;
   --bg: #fff7f9;
   --raised: #fde9ef;
   --hover: #fadbe5;
@@ -144,6 +156,27 @@
   --stage-b: #f9a8c4;
   --stage-c: #f08fb2;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27 width=%2732%27 height=%2732%27%3E%3Cpath fill=%27%236d4553%27 d=%27M15.2929 22.7071C15.6834 23.0976 16.3166 23.0976 16.7071 22.7071L26.7071 12.7071C27.0976 12.3166 27.0976 11.6834 26.7071 11.2929C26.3166 10.9024 25.6834 10.9024 25.2929 11.2929L16 20.5858L6.70711 11.2929C6.31658 10.9024 5.68342 10.9024 5.29289 11.2929C4.90237 11.6834 4.90237 12.3166 5.29289 12.7071L15.2929 22.7071Z%27/%3E%3C/svg%3E");
+}
+
+[data-theme='xbox'] {
+  color-scheme: dark;
+  --action: #028a41;
+  --action-hover: #3fc679;
+  --bg: #0d1c26;
+  --raised: #1a394c;
+  --hover: #2d6080;
+  --line: #54636d;
+  --line-strong: #6a7881;
+  --text: #ffffff;
+  --muted: #b8b8b8;
+  --blue: #32b5ff;
+  --online: #3fc679;
+  --on-online: #131313;
+  --danger: #f09a9a;
+  --stage-a: rgba(50, 181, 255, 0.34);
+  --stage-b: rgba(45, 96, 128, 0.22);
+  --stage-c: rgba(45, 96, 128, 0);
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27 width=%2732%27 height=%2732%27%3E%3Cpath fill=%27%23ffffff%27 d=%27M15.2929 22.7071C15.6834 23.0976 16.3166 23.0976 16.7071 22.7071L26.7071 12.7071C27.0976 12.3166 27.0976 11.6834 26.7071 11.2929C26.3166 10.9024 25.6834 10.9024 25.2929 11.2929L16 20.5858L6.70711 11.2929C6.31658 10.9024 5.68342 10.9024 5.29289 11.2929C4.90237 11.6834 4.90237 12.3166 5.29289 12.7071L15.2929 22.7071Z%27/%3E%3C/svg%3E");
 }
 
 * { box-sizing: border-box; }
@@ -1313,33 +1346,19 @@ a.list-row:hover, .message-row summary:hover { background: var(--raised); }
 
 .message-body { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 14px 8px 20px; border-bottom: 1px solid var(--line); }
 
-.theme-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; max-width: 760px; }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 20px 18px; }
 
-.theme-card { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; cursor: pointer; }
+.theme-card { --ring: var(--text); --ring-line: var(--line-strong); --ring-gap: var(--bg); position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; cursor: pointer; }
 
 .theme-card input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
 
-.theme-preview { display: flex; flex-direction: column; gap: 8px; aspect-ratio: 8 / 5; padding: 8px; overflow: hidden; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 10px; transition: box-shadow 120ms ease-out; }
+.theme-preview { container-type: inline-size; position: relative; display: block; aspect-ratio: 8 / 5; overflow: hidden; font: 400 16px / 1.2 'Builder Sans', system-ui, sans-serif; letter-spacing: 0; text-transform: none; color: var(--text); background: var(--bg); border-radius: 8px; box-shadow: 0 0 0 1px var(--ring-line); transition: box-shadow 120ms ease-out; pointer-events: none; }
 
-.theme-top { display: flex; align-items: center; gap: 6px; }
+.theme-card:hover .theme-preview { box-shadow: 0 0 0 2px var(--ring-line); }
 
-.theme-logo { width: 24%; height: 7px; background: var(--text); border-radius: 2px; }
+.theme-card:has(input:checked) .theme-preview { box-shadow: 0 0 0 2px var(--ring-gap), 0 0 0 4px var(--ring); }
 
-.theme-search { flex: 1; height: 10px; background: var(--raised); border-radius: 3px; }
-
-.theme-tiles { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 6px; min-height: 0; }
-
-.theme-tile { background: var(--raised); border-radius: 4px; }
-
-.theme-tile:first-child { grid-row: span 2; }
-
-.theme-play { background: var(--action); border-radius: 4px; }
-
-.theme-card:hover .theme-preview { box-shadow: 0 0 0 2px var(--line-strong); }
-
-.theme-card:has(input:checked) .theme-preview { box-shadow: 0 0 0 2px var(--action); }
-
-.theme-card:has(input:focus-visible) .theme-preview { outline: 2px solid var(--text); outline-offset: 3px; }
+.theme-card:has(input:focus-visible) .theme-preview { outline: 2px solid var(--ring); outline-offset: 5px; }
 
 .theme-name { font-weight: 500; }
 
@@ -1598,3 +1617,529 @@ a.list-row:hover, .message-row summary:hover { background: var(--raised); }
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+.xbox-bg, .xbox-sound, .xbox-profile { display: none; }
+
+@font-face { font-family: 'Source Sans'; src: url('/launcher/fonts/SourceSans-300.woff2') format('woff2'); font-weight: 300; font-display: swap; }
+@font-face { font-family: 'Source Sans'; src: url('/launcher/fonts/SourceSans-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Source Sans'; src: url('/launcher/fonts/SourceSans-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+
+html[data-theme='xbox'] { --top: 0px; --gutter: clamp(16px, 3.33vw, 64px); --gap: 10px; --sel: clamp(12px, 0.99vw, 19px); }
+
+html[data-theme='xbox'] body {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  font-family: 'Source Sans', 'Segoe UI', sans-serif;
+  font-size: 18px;
+  background: transparent;
+}
+
+html[data-theme='xbox'] ::selection { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] :focus-visible { outline: 3px solid #ffffff; outline-offset: 0; box-shadow: 0 0 8px 4px rgba(0, 160, 255, 0.8); }
+
+html[data-theme='xbox'] h1, html[data-theme='xbox'] h2, html[data-theme='xbox'] h3 { font-family: inherit; }
+
+html[data-theme='xbox'] .xbox-bg { position: fixed; inset: 0; z-index: -1; display: block; background: #0d1c26 url('/launcher/xbox/poster.jpg') center / cover no-repeat; pointer-events: none; }
+
+html[data-theme='xbox'] .xbox-bg video { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+html[data-theme='xbox'] .xbox-bg::after { content: ''; position: absolute; inset: 0; background: rgba(13, 28, 38, 0.4); }
+
+html[data-theme='xbox'] .top { position: static; grid-template-columns: auto minmax(0, 1fr) auto; gap: 24px; height: auto; padding: clamp(14px, 2.4vh, 26px) var(--gutter) 0; background: none; border: 0; }
+
+html[data-theme='xbox'] .logo { width: clamp(130px, 12vw, 232px); color: #ffffff; }
+
+html[data-theme='xbox'] .find { justify-self: end; max-width: 400px; }
+
+html[data-theme='xbox'] .find-icon { color: #ffffff; }
+
+html[data-theme='xbox'] .find input { height: 42px; color: #ffffff; background: rgba(255, 255, 255, 0.25); border: 0; border-radius: 0; }
+
+html[data-theme='xbox'] .find input::placeholder { color: #ffffff; }
+
+html[data-theme='xbox'] .find input:hover { background: rgba(255, 255, 255, 0.32); }
+
+html[data-theme='xbox'] .find input:focus-visible { background: rgba(255, 255, 255, 0.32); outline: 3px solid #ffffff; outline-offset: 0; box-shadow: 0 0 8px 4px rgba(0, 160, 255, 0.8); }
+
+html[data-theme='xbox'] .suggestions { background: #1a394c; border: 0; border-radius: 0; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6); }
+
+html[data-theme='xbox'] .suggestion { border-radius: 0; }
+
+html[data-theme='xbox'] .suggestion:hover, html[data-theme='xbox'] .suggestion[aria-selected='true'] { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .suggestion:hover svg, html[data-theme='xbox'] .suggestion[aria-selected='true'] svg { color: #131313; }
+
+html[data-theme='xbox'] .me { gap: 12px; }
+
+html[data-theme='xbox'] .robux { font-size: 24px; font-weight: 400; color: #3fc679; border-radius: 0; transition: none; }
+
+html[data-theme='xbox'] .robux:hover, html[data-theme='xbox'] .icon-button:hover { background: rgba(255, 255, 255, 0.14); }
+
+html[data-theme='xbox'] .icon-button { border-radius: 0; transition: none; }
+
+html[data-theme='xbox'] .face { width: 42px; height: 42px; background: #274552; border-radius: 0; }
+
+html[data-theme='xbox'] .rail {
+  position: static;
+  grid-column: 1;
+  flex-flow: row nowrap;
+  gap: clamp(14px, 1.56vw, 30px);
+  width: auto;
+  height: auto;
+  padding: clamp(10px, 2vh, 22px) var(--gutter) clamp(12px, 2.2vh, 24px);
+  overflow-x: auto;
+  overscroll-behavior-x: none;
+  scrollbar-width: none;
+  background: none;
+  border: 0;
+}
+
+html[data-theme='xbox'] .rail::-webkit-scrollbar { display: none; }
+
+html[data-theme='xbox'] .rail-item { position: relative; flex: none; gap: 6px; min-height: 0; padding: 0 0 7px; font-size: clamp(24px, 2.85vw, 60px); font-weight: 300; line-height: 1.1; text-transform: uppercase; color: #5cb8f2; background: none; border-radius: 0; transition: none; }
+
+html[data-theme='xbox'] .rail-item:hover, html[data-theme='xbox'] .rail-item:focus-visible { color: #ffffff; background: none; outline: 0; }
+
+html[data-theme='xbox'] .rail-item[aria-current='page'] { color: #ffffff; background: none; }
+
+html[data-theme='xbox'] .rail-item:hover::after, html[data-theme='xbox'] .rail-item:focus-visible::after { content: ''; position: absolute; right: 0; bottom: 0; left: 0; height: 4px; background: #32b5ff; }
+
+html[data-theme='xbox'] .rail-label { position: static; display: block; width: auto; height: auto; overflow: visible; clip-path: none; white-space: nowrap; transform-origin: center; }
+
+html[data-theme='xbox'] .rail-item:active .rail-label { transform: scale(0.8); }
+
+html[data-theme='xbox'] .rail-icon { order: 2; align-self: flex-start; width: auto; height: auto; }
+
+html[data-theme='xbox'] .rail-icon svg { display: none; }
+
+html[data-theme='xbox'] .rail-icon .badge { position: static; display: block; min-width: 0; height: auto; padding: 0 6px; font-size: 15px; font-weight: 700; line-height: 21px; }
+
+html[data-theme='xbox'] .layout { grid-column: 1; padding: 0 var(--gutter); }
+
+html[data-theme='xbox'] .content { gap: 30px; padding: 0 0 88px; }
+
+@media (min-width: 1101px) {
+  html[data-theme='xbox'] body[data-page='home'] .layout, html[data-theme='xbox'] body[data-page='home'] .layout.no-friends { grid-template-columns: clamp(260px, 23.4vw, 450px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: clamp(20px, 2.6vw, 50px); }
+
+  html[data-theme='xbox'] body[data-page='home'] .xbox-profile { display: block; grid-column: 1; grid-row: 1; margin-bottom: 18px; }
+
+  html[data-theme='xbox'] body[data-page='home'] .friends-column { grid-column: 1; grid-row: 2; }
+
+  html[data-theme='xbox'] body[data-page='home'] .content { grid-column: 2; grid-row: 1 / span 2; }
+}
+
+html[data-theme='xbox'] .xbox-profile-name, html[data-theme='xbox'] .friends-column h2, html[data-theme='xbox'] .section h2, html[data-theme='xbox'] .page-head h1, html[data-theme='xbox'] .search-title, html[data-theme='xbox'] .web-head h1 { font-size: clamp(20px, 1.46vw, 28px); font-weight: 400; line-height: 1.25; text-transform: uppercase; }
+
+html[data-theme='xbox'] .xbox-profile-name { min-height: 1.25em; margin: 0 0 8px; }
+
+html[data-theme='xbox'] .xbox-profile-link { position: relative; display: block; aspect-ratio: 3 / 2; background: #274552; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); }
+
+html[data-theme='xbox'] .xbox-profile-link img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+
+html[data-theme='xbox'] .friends-column { position: static; height: auto; padding: 0; overflow: visible; border: 0; }
+
+html[data-theme='xbox'] .friends-column h2 { margin: 0 0 8px; }
+
+html[data-theme='xbox'] .friends-column small { font-size: 18px; color: #ffffff; }
+
+html[data-theme='xbox'] .friend-list { gap: 10px; }
+
+html[data-theme='xbox'] .friend { grid-template-columns: 72px minmax(0, 1fr); gap: 14px; min-height: 0; padding: 0; background: rgba(255, 255, 255, 0.125); border-radius: 0; transition: none; }
+
+html[data-theme='xbox'] .friend:hover { background: rgba(255, 255, 255, 0.25); }
+
+html[data-theme='xbox'] .friend-face, html[data-theme='xbox'] .friend-face img { width: 72px; height: 72px; }
+
+html[data-theme='xbox'] .friend-face img { background: #274552; border-radius: 0; }
+
+html[data-theme='xbox'] .friend-dot { display: none; }
+
+html[data-theme='xbox'] .friend-name { font-size: 21px; font-weight: 400; }
+
+html[data-theme='xbox'] .friend-game { font-size: 17px; color: #e6e6e6; }
+
+html[data-theme='xbox'] .section-head { min-height: 0; margin-bottom: 10px; }
+
+html[data-theme='xbox'] .section-note { color: #e6e6e6; }
+
+html[data-theme='xbox'] .row-controls { gap: 4px; }
+
+html[data-theme='xbox'] .arrow { width: 36px; height: 30px; color: #ffffff; background: #4e5460; border: 0; border-radius: 0; }
+
+html[data-theme='xbox'] .arrow:hover:not(:disabled) { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .arrow:disabled { opacity: 0.45; }
+
+html[data-theme='xbox'] .row { gap: 10px; margin: -8px; padding: 8px; overflow-y: hidden; scroll-padding: 8px; scroll-snap-type: none; }
+
+html[data-theme='xbox'] .grid { gap: 10px; }
+
+html[data-theme='xbox'] .art { aspect-ratio: 1; background: #000000; border-radius: 0; }
+
+html[data-theme='xbox'] .card-open:hover .art img { transform: none; }
+
+html[data-theme='xbox'] .card-open { position: relative; overflow: hidden; background: #000000; border-radius: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); }
+
+html[data-theme='xbox'] .card-name {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  max-width: 100%;
+  max-height: 75%;
+  margin: 0;
+  padding: 6px 12px 11px 14px;
+  font-size: clamp(17px, 1.15vw, 22px);
+  font-weight: 400;
+  line-height: 1.2;
+  white-space: normal;
+  color: #ffffff;
+  background: rgba(0, 0, 0, 0.72);
+  transform: translateY(calc(100% + 5px));
+  transition: transform 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+html[data-theme='xbox'] .card:hover .card-name, html[data-theme='xbox'] .card-open:focus-visible .card-name { transform: none; }
+
+html[data-theme='xbox'] .card-meta { display: none; }
+
+html[data-theme='xbox'] .card-play { top: 11px; right: 11px; width: 40px; height: 40px; color: #ffffff; border-radius: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); transform: none; transition: opacity 120ms ease-out; }
+
+html[data-theme='xbox'] .card-play:hover { color: #131313; }
+
+html[data-theme='xbox'] body[data-page='home'] .content:has(> .section > .grid) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.27fr); align-items: start; gap: 28px clamp(20px, 2.6vw, 50px); }
+
+html[data-theme='xbox'] body[data-page='home'] .content:not(:has(> .section > .grid)) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); align-items: start; gap: 28px clamp(20px, 2.6vw, 50px); }
+
+html[data-theme='xbox'] body[data-page='home'] .content > .section { grid-column: 1; min-width: 0; }
+
+html[data-theme='xbox'] body[data-page='home'] .content > .section:has(> .grid), html[data-theme='xbox'] body[data-page='home'] .content > .sentinel { grid-column: 2; grid-row: 1 / span 40; }
+
+html[data-theme='xbox'] body[data-page='home'] .content > .sentinel { align-self: end; }
+
+html[data-theme='xbox'] body[data-page='home'] .content > .section:has(> .people-row) { grid-column: 1; }
+
+html[data-theme='xbox'] body[data-page='home'] .content > .section > .row:not(.people-row) { grid-auto-flow: column; grid-template-rows: repeat(2, auto); grid-auto-columns: calc((100% - 10px) / 2); }
+
+html[data-theme='xbox'] body[data-page='home'] .content > .section > .people-row { grid-auto-columns: calc((100% - 20px) / 3); }
+
+html[data-theme='xbox'] body[data-page='home'] .content > .section > .grid { --cols: 3; }
+
+@container (min-width: 1150px) { html[data-theme='xbox'] body[data-page='home'] .content > .section > .grid { --cols: 4; } }
+
+@container (min-width: 640px) { html[data-theme='xbox'] .row, html[data-theme='xbox'] .grid { --cols: 4; } }
+@container (min-width: 860px) { html[data-theme='xbox'] .row, html[data-theme='xbox'] .grid { --cols: 5; } }
+@container (min-width: 1100px) { html[data-theme='xbox'] .row, html[data-theme='xbox'] .grid { --cols: 6; } }
+@container (min-width: 1500px) { html[data-theme='xbox'] .row, html[data-theme='xbox'] .grid { --cols: 7; } }
+
+html[data-theme='xbox'] .person { border-radius: 0; }
+
+html[data-theme='xbox'] .person:hover { background: rgba(255, 255, 255, 0.14); }
+
+html[data-theme='xbox'] .play, html[data-theme='xbox'] .join, html[data-theme='xbox'] .buy, html[data-theme='xbox'] .more, html[data-theme='xbox'] .action, html[data-theme='xbox'] .chip, html[data-theme='xbox'] .avatar-try, html[data-theme='xbox'] .danger { font-weight: 400; border-radius: 0; transition: none; }
+
+html[data-theme='xbox'] .play, html[data-theme='xbox'] .join, html[data-theme='xbox'] .buy { color: #ffffff; background: var(--action); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); }
+
+html[data-theme='xbox'] .play:hover:not(:disabled), html[data-theme='xbox'] .join:hover, html[data-theme='xbox'] .buy:hover { color: #131313; background: var(--action-hover); }
+
+html[data-theme='xbox'] .play:active:not(:disabled), html[data-theme='xbox'] .more:active { transform: none; }
+
+html[data-theme='xbox'] .play.big, html[data-theme='xbox'] .more.big { min-height: 60px; font-size: 24px; }
+
+html[data-theme='xbox'] .play:disabled { color: #e6e6e6; background: #4e5460; }
+
+html[data-theme='xbox'] .more, html[data-theme='xbox'] .action, html[data-theme='xbox'] .chip, html[data-theme='xbox'] .avatar-try { color: #ffffff; background: #4e5460; border: 0; }
+
+html[data-theme='xbox'] .more:hover, html[data-theme='xbox'] .action:hover:not(:disabled), html[data-theme='xbox'] .chip:hover, html[data-theme='xbox'] .avatar-try:hover, html[data-theme='xbox'] .action[aria-pressed='true'], html[data-theme='xbox'] .chip[aria-pressed='true'], html[data-theme='xbox'] .avatar-try[aria-pressed='true'] { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .text-action { color: #ffffff; border-radius: 0; }
+
+html[data-theme='xbox'] .text-action:hover { color: #32b5ff; background: none; }
+
+html[data-theme='xbox'] .back { gap: 8px; padding: 0 8px 0 0; color: #ffffff; background: none; border-radius: 0; }
+
+html[data-theme='xbox'] .back:hover { color: #32b5ff; background: none; }
+
+html[data-theme='xbox'] .xbox-sound { position: fixed; right: var(--gutter); bottom: 14px; z-index: 6; display: block; min-height: 40px; padding: 4px 14px; font-size: 19px; color: #ffffff; background: rgba(13, 28, 38, 0.92); border: 0; }
+
+html[data-theme='xbox'] .xbox-sound:hover { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .xbox-sound[aria-pressed='false'] { color: #e6e6e6; }
+
+html[data-theme='xbox'] .game-top { grid-template-columns: minmax(0, 1.25fr) minmax(280px, 1fr); }
+
+html[data-theme='xbox'] .gallery-main, html[data-theme='xbox'] .gallery-thumb { border-radius: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); }
+
+html[data-theme='xbox'] .gallery-thumb[aria-pressed='true'] { box-shadow: 0 0 0 3px #32b5ff; }
+
+html[data-theme='xbox'] .content h1 { font-weight: 300; }
+
+html[data-theme='xbox'] .game-side h1 { font-size: clamp(34px, 3.75vw, 72px); font-weight: 300; line-height: 1.05; }
+
+html[data-theme='xbox'] .tab-bar { gap: clamp(14px, 1.56vw, 30px); border-bottom: 1px solid #54636d; }
+
+html[data-theme='xbox'] .tab { padding: 6px 0; font-size: 22px; font-weight: 300; text-transform: uppercase; color: #5cb8f2; border-bottom: 4px solid transparent; border-radius: 0; }
+
+html[data-theme='xbox'] .tab:hover { color: #ffffff; border-bottom-color: #32b5ff; }
+
+html[data-theme='xbox'] .tab[aria-selected='true'], html[data-theme='xbox'] a.tab[aria-current='page'] { color: #ffffff; border-bottom-color: transparent; }
+
+html[data-theme='xbox'] .tab[aria-selected='true']:hover, html[data-theme='xbox'] a.tab[aria-current='page']:hover { border-bottom-color: #32b5ff; }
+
+html[data-theme='xbox'] select, html[data-theme='xbox'] .filter-search, html[data-theme='xbox'] .edit-form input, html[data-theme='xbox'] .edit-form textarea, html[data-theme='xbox'] .composer input { color: #ffffff; background-color: rgba(255, 255, 255, 0.25); border: 0; border-radius: 0; }
+
+html[data-theme='xbox'] .filter-search::placeholder, html[data-theme='xbox'] .composer input::placeholder, html[data-theme='xbox'] .edit-form input::placeholder, html[data-theme='xbox'] .edit-form textarea::placeholder { color: #ffffff; }
+
+html[data-theme='xbox'] select option { color: #ffffff; background: #1a394c; }
+
+html[data-theme='xbox'] .menu-panel, html[data-theme='xbox'] .dialog { background: #1a394c; border: 0; border-radius: 0; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6); }
+
+html[data-theme='xbox'] .dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+
+html[data-theme='xbox'] .dialog .more { background: #4e5460; }
+
+html[data-theme='xbox'] .dialog .more:hover { background: #32b5ff; }
+
+html[data-theme='xbox'] .dialog-row { border-radius: 0; }
+
+html[data-theme='xbox'] .menu-item { border-radius: 0; }
+
+html[data-theme='xbox'] .menu-item:hover, html[data-theme='xbox'] .menu-head:hover { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .menu-item:hover svg, html[data-theme='xbox'] .menu-head:hover * { color: #131313; }
+
+html[data-theme='xbox'] .toast { color: #ffffff; background: #1a394c; border-radius: 0; }
+
+html[data-theme='xbox'] .toast.bad { color: #ffffff; background: #8a2f2f; }
+
+html[data-theme='xbox'] .list-row, html[data-theme='xbox'] .message-row summary { border-radius: 0; }
+
+html[data-theme='xbox'] a.list-row:hover, html[data-theme='xbox'] .message-row summary:hover { background: rgba(255, 255, 255, 0.14); }
+
+html[data-theme='xbox'] .item-details { padding: 2px 14px; background: rgba(13, 28, 38, 0.6); border: 0; }
+
+html[data-theme='xbox'] .item-tile { position: relative; gap: 0; background: rgba(13, 28, 38, 0.78); border-radius: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); }
+
+html[data-theme='xbox'] .item-image { background: #274552; border-radius: 0; }
+
+html[data-theme='xbox'] .item-tile:hover .item-image { background: #274552; }
+
+html[data-theme='xbox'] .item-tile[aria-pressed='true'] .item-image { background: #2d6080; box-shadow: none; }
+
+html[data-theme='xbox'] .worn-mark { color: #131313; background: #32b5ff; border-radius: 0; }
+
+html[data-theme='xbox'] .item-name { padding: 7px 10px 2px; font-size: 17px; font-weight: 400; }
+
+html[data-theme='xbox'] .item-tile small { padding: 0 10px 8px; font-size: 17px; color: #3fc679; }
+
+html[data-theme='xbox'] .item-grid { gap: 12px; }
+
+html[data-theme='xbox'] .avatar-stage { top: 10px; height: calc(100dvh - 20px); border: 0; border-radius: 0; }
+
+html[data-theme='xbox'] .avatar-frame { border-radius: 0; }
+
+html[data-theme='xbox'] .wearing { border-top: 1px solid #54636d; }
+
+html[data-theme='xbox'] .worn-tile { background: #274552; border-radius: 0; }
+
+html[data-theme='xbox'] .avatar-modes { background: rgba(13, 28, 38, 0.72); border-radius: 0; }
+
+html[data-theme='xbox'] .avatar-mode { color: #ffffff; border-radius: 0; }
+
+html[data-theme='xbox'] .avatar-mode[aria-pressed='true'] { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .chat-layout { height: calc(100dvh - 200px); background: rgba(13, 28, 38, 0.72); border: 0; border-radius: 0; }
+
+html[data-theme='xbox'] .conversation-list { border-right: 1px solid #54636d; }
+
+html[data-theme='xbox'] .conversation { border-radius: 0; }
+
+html[data-theme='xbox'] .bubble { background: #1a394c; border-radius: 0; }
+
+html[data-theme='xbox'] .bubble.mine { border-radius: 0; }
+
+html[data-theme='xbox'] .price-plot { background: rgba(13, 28, 38, 0.6); border-radius: 0; }
+
+html[data-theme='xbox'] html[data-theme='xbox'] .card, html[data-theme='xbox'] .item-tile, html[data-theme='xbox'] .friend, html[data-theme='xbox'] .person, html[data-theme='xbox'] a.list-row, html[data-theme='xbox'] .xbox-profile-link, html[data-theme='xbox'] .gallery-thumb, html[data-theme='xbox'] .play, html[data-theme='xbox'] .join, html[data-theme='xbox'] .buy, html[data-theme='xbox'] .more, html[data-theme='xbox'] .action, html[data-theme='xbox'] .avatar-try { position: relative; }
+
+html[data-theme='xbox'] .card-open:focus-visible, html[data-theme='xbox'] .item-tile:focus-visible, html[data-theme='xbox'] .friend:focus-visible, html[data-theme='xbox'] .person:focus-visible, html[data-theme='xbox'] a.list-row:focus-visible, html[data-theme='xbox'] .xbox-profile-link:focus-visible, html[data-theme='xbox'] .gallery-thumb:focus-visible, html[data-theme='xbox'] .play:focus-visible, html[data-theme='xbox'] .join:focus-visible, html[data-theme='xbox'] .buy:focus-visible, html[data-theme='xbox'] .more:focus-visible, html[data-theme='xbox'] .action:focus-visible, html[data-theme='xbox'] .avatar-try:focus-visible { outline: 0; box-shadow: none; }
+
+html[data-theme='xbox'] .card:hover, html[data-theme='xbox'] .card:focus-within { z-index: 2; }
+
+html[data-theme='xbox'] .gallery-thumb { overflow: visible; }
+
+html[data-theme='xbox'] .gallery-strip { margin: -8px; padding: 10px; }
+
+html[data-theme='xbox'] .card:has(.card-open:focus-visible)::after, html[data-theme='xbox'] .item-tile:focus-visible::after, html[data-theme='xbox'] .friend:focus-visible::after, html[data-theme='xbox'] .person:focus-visible::after, html[data-theme='xbox'] a.list-row:focus-visible::after, html[data-theme='xbox'] .xbox-profile-link:focus-visible::after, html[data-theme='xbox'] .gallery-thumb:focus-visible::after { content: ''; position: absolute; z-index: 4; border: var(--sel) solid transparent; border-image: url('/launcher/xbox/selection.png') 19 stretch; pointer-events: none; inset: calc(var(--sel) * -7 / 19); }
+
+html[data-theme='xbox'] .play:focus-visible::after, html[data-theme='xbox'] .join:focus-visible::after, html[data-theme='xbox'] .buy:focus-visible::after, html[data-theme='xbox'] .more:focus-visible::after, html[data-theme='xbox'] .action:focus-visible::after, html[data-theme='xbox'] .avatar-try:focus-visible::after { content: ''; position: absolute; z-index: 4; border: var(--sel) solid transparent; border-image: url('/launcher/xbox/selection.png') 19 stretch; pointer-events: none; inset: calc(var(--sel) * -16 / 19); }
+
+@media (hover: hover) {
+  html[data-theme='xbox'] .card:hover::after, html[data-theme='xbox'] .item-tile:hover::after, html[data-theme='xbox'] .friend:hover::after, html[data-theme='xbox'] .person:hover::after, html[data-theme='xbox'] a.list-row:hover::after, html[data-theme='xbox'] .xbox-profile-link:hover::after, html[data-theme='xbox'] .gallery-thumb:hover::after { content: ''; position: absolute; z-index: 4; border: var(--sel) solid transparent; border-image: url('/launcher/xbox/selection.png') 19 stretch; pointer-events: none; inset: calc(var(--sel) * -7 / 19); }
+
+  html[data-theme='xbox'] .play:hover:not(:disabled)::after, html[data-theme='xbox'] .join:hover:not(:disabled)::after, html[data-theme='xbox'] .buy:hover:not(:disabled)::after, html[data-theme='xbox'] .more:hover:not(:disabled)::after, html[data-theme='xbox'] .action:hover:not(:disabled)::after, html[data-theme='xbox'] .avatar-try:hover:not(:disabled)::after { content: ''; position: absolute; z-index: 4; border: var(--sel) solid transparent; border-image: url('/launcher/xbox/selection.png') 19 stretch; pointer-events: none; inset: calc(var(--sel) * -16 / 19); }
+}
+
+@media (hover: none) {
+  html[data-theme='xbox'] .card-name { transform: none; }
+}
+
+@media (max-width: 1100px) {
+  html[data-theme='xbox'] .friend { grid-template-columns: 1fr; width: 88px; padding: 0 0 4px; }
+
+  html[data-theme='xbox'] .friend-face, html[data-theme='xbox'] .friend-face img { width: 88px; height: 88px; }
+
+  html[data-theme='xbox'] .friend-name { padding: 0 4px; font-size: 17px; }
+
+  html[data-theme='xbox'] .friend-game { padding: 0 4px; font-size: 15px; }
+
+  html[data-theme='xbox'] .friends-column { margin-bottom: 20px; }
+
+  html[data-theme='xbox'] .friends-column h2 { margin: 0 0 8px; }
+
+  html[data-theme='xbox'] .friend-list { padding: 0; }
+}
+
+@media (max-width: 640px) {
+  html[data-theme='xbox'] body { display: block; }
+
+  html[data-theme='xbox'] .top { grid-template-columns: 1fr auto; grid-template-rows: auto auto; gap: 10px; padding: 10px 16px 0; }
+
+  html[data-theme='xbox'] .logo { width: 120px; }
+
+  html[data-theme='xbox'] .me { gap: 2px; }
+
+  html[data-theme='xbox'] .robux { font-size: 20px; }
+
+  html[data-theme='xbox'] .find { justify-self: stretch; max-width: none; }
+
+  html[data-theme='xbox'] .rail { position: static; display: flex; gap: 18px; padding: 12px 16px; background: none; border: 0; }
+
+  html[data-theme='xbox'] .rail-item { flex: none; flex-direction: row; min-width: 0; min-height: 0; padding: 0 0 5px; font-size: 26px; }
+
+  html[data-theme='xbox'] .rail-item[data-nav='market'], html[data-theme='xbox'] .rail-item[data-nav='communities'] { display: flex; }
+
+  html[data-theme='xbox'] .xbox-sound { right: 10px; bottom: 10px; min-height: 36px; font-size: 16px; }
+
+  html[data-theme='xbox'] .content { gap: 24px; padding: 0 0 72px; }
+
+  html[data-theme='xbox'] body[data-page='home'] .content:has(> .section > .grid), html[data-theme='xbox'] body[data-page='home'] .content:not(:has(> .section > .grid)) { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+
+  html[data-theme='xbox'] body[data-page='home'] .content > .section:has(> .grid), html[data-theme='xbox'] body[data-page='home'] .content > .sentinel { grid-column: 1; grid-row: auto; }
+
+  html[data-theme='xbox'] body[data-page='home'] .content > .section > .grid { --cols: 2; }
+
+  html[data-theme='xbox'] .game-side h1 { font-size: 34px; }
+
+  html[data-theme='xbox'] .avatar-stage { height: auto; }
+
+  html[data-theme='xbox'] .chat-layout { height: calc(100dvh - 240px); }
+
+  html[data-theme='xbox'] .toasts { bottom: 64px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme='xbox'] .card-name { transition: none; }
+
+  html[data-theme='xbox'] .rail-item:active .rail-label { transform: none; }
+}
+
+.tp, .tp * { box-sizing: border-box; }
+
+.tp { position: absolute; inset: 0; display: grid; grid-template-columns: 15cqw minmax(0, 1fr) 17cqw; grid-template-rows: 8cqw minmax(0, 1fr); font-size: 2.2cqw; }
+
+.tp span { display: block; }
+
+.tp svg { display: block; flex: none; width: 1.15em; height: 1.15em; }
+
+.tp img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.tp-bar { grid-column: 1 / -1; display: grid !important; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3cqw; padding: 0 2.4cqw; border-bottom: 0.3cqw solid var(--line); }
+
+.tp-logo { width: 15cqw; aspect-ratio: 2418 / 366; color: var(--text); background: currentColor; -webkit-mask: url('/launcher/logo.png') center / 100% 100% no-repeat; mask: url('/launcher/logo.png') center / 100% 100% no-repeat; }
+
+.tp-search { justify-self: center; display: flex !important; align-items: center; gap: 1cqw; width: 66%; height: 4.6cqw; padding: 0 1.4cqw; overflow: hidden; font-size: 1.8cqw; white-space: nowrap; color: var(--muted); background: var(--raised); border-radius: 1.4cqw; }
+
+.tp-me { display: flex !important; align-items: center; gap: 1.1cqw; color: var(--text); }
+
+.tp-robux { display: flex !important; align-items: center; gap: 0.4cqw; font-size: 1.9cqw; }
+
+.tp-face { flex: none; width: 4.6cqw; height: 4.6cqw; overflow: hidden; background: var(--hover); border-radius: 50%; }
+
+.tp-rail { display: flex !important; flex-direction: column; gap: 0.5cqw; padding: 1.6cqw 1.2cqw; border-right: 0.3cqw solid var(--line); }
+
+.tp-nav { display: flex !important; align-items: center; gap: 0.9cqw; padding: 0.9cqw; overflow: hidden; font-size: 1.75cqw; white-space: nowrap; color: var(--muted); border-radius: 1cqw; }
+
+.tp-nav.on { color: var(--text); background: var(--hover); }
+
+.tp-main { display: flex !important; flex-direction: column; gap: 2cqw; min-width: 0; padding: 2.2cqw 2.4cqw; overflow: hidden; }
+
+.tp-section { min-width: 0; }
+
+.tp-title { margin-bottom: 1cqw; font-size: 2.6cqw; font-weight: 700; white-space: nowrap; }
+
+.tp-row { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.4cqw; }
+
+.tp-card { position: relative; min-width: 0; }
+
+.tp-art { aspect-ratio: 16 / 9; overflow: hidden; background: var(--raised); border-radius: 1cqw; }
+
+.tp-name { margin-top: 0.6cqw; overflow: hidden; font-size: 1.85cqw; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+
+.tp-stats { display: flex !important; align-items: center; gap: 0.4cqw; margin-top: 0.1cqw; font-size: 1.6cqw; color: var(--muted); }
+
+.tp-play { position: absolute; top: 0.8cqw; right: 0.8cqw; display: grid !important; place-items: center; width: 4.4cqw; height: 4.4cqw; color: #ffffff; background: var(--action); border-radius: 50%; }
+
+.tp-friends { display: flex !important; flex-direction: column; gap: 1.2cqw; padding: 2.2cqw 1.4cqw; overflow: hidden; border-left: 0.3cqw solid var(--line); }
+
+.tp-friends .tp-title { margin-bottom: 0.2cqw; font-size: 2.1cqw; }
+
+.tp-friend { display: grid !important; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0.8cqw; }
+
+.tp-friend-text { min-width: 0; }
+
+.tp-friend-name, .tp-friend-status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.tp-friend-name { font-size: 1.7cqw; font-weight: 500; }
+
+.tp-friend-status { font-size: 1.4cqw; color: var(--muted); }
+
+.theme-preview[data-theme='xbox'] { background: #0d1c26 url('/launcher/xbox/poster.jpg') center / cover no-repeat; }
+
+.theme-preview[data-theme='xbox'] .tp { grid-template-columns: 26cqw minmax(0, 1fr); grid-template-rows: 7.4cqw 7.4cqw minmax(0, 1fr); column-gap: 2.6cqw; padding: 0 3cqw; font-family: 'Source Sans', 'Segoe UI', sans-serif; background: rgba(13, 28, 38, 0.4); }
+
+.theme-preview[data-theme='xbox'] .tp-bar { grid-column: 1 / -1; padding: 0; border: 0; }
+
+.theme-preview[data-theme='xbox'] .tp-logo { color: #ffffff; }
+
+.theme-preview[data-theme='xbox'] .tp-search { justify-self: end; width: 44%; height: 4.2cqw; color: #ffffff; background: rgba(255, 255, 255, 0.25); border-radius: 0; }
+
+.theme-preview[data-theme='xbox'] .tp-robux { color: #3fc679; }
+
+.theme-preview[data-theme='xbox'] .tp-face { border-radius: 0; background: #274552; }
+
+.theme-preview[data-theme='xbox'] .tp-tabs { grid-column: 1 / -1; display: flex !important; align-items: center; gap: 2.4cqw; overflow: hidden; font-size: 5.2cqw; font-weight: 300; line-height: 1; text-transform: uppercase; white-space: nowrap; color: #5cb8f2; }
+
+.theme-preview[data-theme='xbox'] .tp-tabs .on { color: #ffffff; }
+
+.theme-preview[data-theme='xbox'] .tp-side { min-width: 0; overflow: hidden; }
+
+.theme-preview[data-theme='xbox'] .tp-title { margin-bottom: 0.7cqw; font-size: 1.9cqw; font-weight: 400; text-transform: uppercase; }
+
+.theme-preview[data-theme='xbox'] .tp-profile { aspect-ratio: 3 / 2; margin-bottom: 1.2cqw; overflow: hidden; background: #274552; }
+
+.theme-preview[data-theme='xbox'] .tp-profile img { object-fit: contain; }
+
+.theme-preview[data-theme='xbox'] .tp-friend { gap: 0.8cqw; margin-bottom: 0.7cqw; background: rgba(255, 255, 255, 0.125); }
+
+.theme-preview[data-theme='xbox'] .tp-friend .tp-face { width: 5cqw; height: 5cqw; }
+
+.theme-preview[data-theme='xbox'] .tp-blocks { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(0, 2.27fr); gap: 2cqw; min-width: 0; }
+
+.theme-preview[data-theme='xbox'] .tp-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8cqw; }
+
+.theme-preview[data-theme='xbox'] .tp-blocks .tp-section:last-child .tp-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.theme-preview[data-theme='xbox'] .tp-art { aspect-ratio: 1; background: #000000; border-radius: 0; }
+
+.theme-preview[data-theme='xbox'] .tp-card.selected::after { content: ''; position: absolute; inset: -0.45cqw; border: 1.2cqw solid transparent; border-image: url('/launcher/xbox/selection.png') 19 stretch; }

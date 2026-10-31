@@ -1,4 +1,5 @@
 import { el } from './core.js';
+import { loadPreviewIcons, previewKey, themePreview } from './previews.js';
 
 const THEME_KEY = 'webblox.launcher.theme';
 const DEFAULT_THEME = 'dark';
@@ -11,6 +12,7 @@ const THEMES = [
   ['grape', 'Grape'],
   ['emerald', 'Emerald'],
   ['rose', 'Rose'],
+  ['xbox', 'Xbox'],
 ];
 const systemLight = matchMedia('(prefers-color-scheme: light)');
 const resolve = theme => (theme === 'system' ? (systemLight.matches ? 'light' : 'dark') : theme);
@@ -36,15 +38,16 @@ export function watchTheme() {
   });
 }
 
-function preview(theme) {
-  const box = el('span', 'theme-preview');
-  box.dataset.theme = resolve(theme);
-  const top = el('span', 'theme-top');
-  top.append(el('span', 'theme-logo'), el('span', 'theme-search'));
-  const tiles = el('span', 'theme-tiles');
-  tiles.append(el('span', 'theme-tile'), el('span', 'theme-tile'), el('span', 'theme-play'));
-  box.append(top, tiles);
-  return box;
+let shownPreviews = '';
+
+export function refreshThemePreviews() {
+  const group = document.querySelector('.theme-grid');
+  if (!group || previewKey() === shownPreviews) return;
+  shownPreviews = previewKey();
+  group.querySelectorAll('.theme-card').forEach(card => {
+    card.querySelector('.theme-preview').replaceWith(themePreview(resolve(card.querySelector('input').value)));
+  });
+  loadPreviewIcons(group);
 }
 
 export function themePicker() {
@@ -65,8 +68,10 @@ export function themePicker() {
       } catch {}
       applyTheme();
     });
-    card.append(input, preview(id), el('span', 'theme-name', name));
+    card.append(input, themePreview(resolve(id)), el('span', 'theme-name', name));
     group.append(card);
   }
+  shownPreviews = previewKey();
+  loadPreviewIcons(group);
   return group;
 }
