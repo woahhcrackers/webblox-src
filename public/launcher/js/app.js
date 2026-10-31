@@ -17,6 +17,7 @@ const TREATMENTS = ['Carousel', 'SortlessGrid', 'FriendCarousel', 'SearchGameGri
 const PAGE_SIZE = 30;
 const ROW_SIZE = 24;
 const IN_GAME = 2;
+const PRESENCE_CODES = { Offline: 0, Online: 1, InGame: IN_GAME, InStudio: 3 };
 const PRESENCE_MS = 30000;
 const COUNTS_MS = 60000;
 const FRIEND_TILE = 112;
@@ -67,7 +68,7 @@ async function loadFriends() {
   if (count) state.friendCount = count.count;
   const online = (data || []).map(row => ({
     id: row.id,
-    presence: row.userPresence?.UserPresenceType,
+    presence: PRESENCE_CODES[row.userPresence?.UserPresenceType] ?? row.userPresence?.UserPresenceType,
     game: row.userPresence?.lastLocation,
     universeId: row.userPresence?.universeId,
     rootPlaceId: row.userPresence?.rootPlaceId,
@@ -91,7 +92,7 @@ function friendTile(friend, xbox) {
   const face = el('span', 'friend-face');
   face.append(image(state.faces[friend.id]));
   if (friend.presence) {
-    const dot = el('span', `friend-dot ${inGame ? 'playing' : 'online'}`);
+    const dot = el('span', `friend-dot ${friend.presence === IN_GAME ? 'playing' : 'online'}`);
     if (inGame && !xbox) dot.append(icon('controller'));
     face.append(dot);
   }
