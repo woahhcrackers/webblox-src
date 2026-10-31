@@ -457,6 +457,12 @@ const REQUIRED_FLAGS = {
   FFlagSmoothClusterUseTextureArrays: 'True',
   FFlagRenderLightIndexTexture2D: 'False',
   FIntGLESUboBufferPaddingBytes: '16384',
+  FIntTextureCompositorActiveJobs: '4',
+  DFIntTextureCompositorActiveJobs: '4',
+  FIntAvatarGPUTextureSize: '256',
+  DFIntAvatarGPUTextureSize: '256',
+  FIntMeshPartDetailLevel: '0',
+  DFIntMeshPartDetailLevel: '0',
 };
 
 function patchFlags() {
