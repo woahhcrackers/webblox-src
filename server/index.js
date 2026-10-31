@@ -9,6 +9,7 @@ const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } =
 const { handleShaderPost, serveShaderList } = require('./shader-list');
 const { isEngineSettingsUrl, handleEngineSettings, isSceneUrl, handleScene, handlePageSettings } = require('./settings');
 const { startLauncherUpdates } = require('./launcher-updates');
+const executor = require('./executor');
 
 const ENGINE_PARAMS = ['placeId', 'launcher', 'flag', 'mode', 'wisp'];
 
@@ -40,6 +41,27 @@ const server = http.createServer((req, res) => {
     }
     if (isSceneUrl(targetUrl)) {
       handleScene(req, res, targetUrl);
+      return;
+    }
+    if (/^https:\/\/apis\.roblox\.com\/webblox\/lua-/.test(targetUrl)) {
+      const tag = new URL(targetUrl).pathname.replace('/webblox/', '');
+      const qs = new URL(targetUrl).search;
+      console.log(`[lua] ${tag}${qs}`);
+      res.writeHead(200, { 'Content-Type': 'text/plain', ...ISOLATION_HEADERS });
+      res.end('ok');
+      return;
+    }
+    if (/^https:\/\/apis\.roblox\.com\/webblox\/executor\/output/.test(targetUrl)) {
+      const d = new URL(targetUrl).searchParams.get('d');
+      if (d) {
+        try {
+          const data = JSON.parse(d);
+          executor.addOutput(data.id, data.ok, data.msg);
+          console.log(`[executor] #${data.id}: ${data.ok ? 'ok' : 'err'} — ${data.msg}`);
+        } catch {}
+      }
+      res.writeHead(200, { 'Content-Type': 'text/plain', ...ISOLATION_HEADERS });
+      res.end('ok');
       return;
     }
     // handleProxy awaits now, so a rejection must not become an unhandled one and take the
@@ -117,6 +139,31 @@ const server = http.createServer((req, res) => {
       cpuMs: (({ user, system }) => Math.round((user + system) / 1000))(process.cpuUsage()),
       uptimeS: Math.round(process.uptime()),
     }));
+    return;
+  }
+
+  if (urlPath === '/__executor/submit' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
+    req.on('end', async () => {
+      try {
+        const { code } = JSON.parse(body);
+        const result = await executor.submit(code);
+        res.writeHead(200, { 'Content-Type': 'application/json', ...ISOLATION_HEADERS });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        console.error('[executor] submit error:', err.message);
+        res.writeHead(400, ISOLATION_HEADERS);
+        res.end('Bad request');
+      }
+    });
+    return;
+  }
+
+  if (urlPath === '/__executor/output' && req.method === 'GET') {
+    const since = Number(url.searchParams.get('since')) || 0;
+    res.writeHead(200, { 'Content-Type': 'application/json', ...ISOLATION_HEADERS });
+    res.end(JSON.stringify(executor.getOutputsSince(since)));
     return;
   }
 
