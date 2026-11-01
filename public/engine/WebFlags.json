@@ -11,6 +11,7 @@
         "FIntTM2NotSupportedUserMask": "1049238",
         "FFlagSmoothClusterUseTextureArrays": "True",
         "FFlagRenderLightIndexTexture2D": "False",
-        "FIntGLESUboBufferPaddingBytes": "16384"
+        "FIntGLESUboBufferPaddingBytes": "16384",
+        "DFFlagRenderShadowMapInvertChartProcessingOrder": "True"
     }
 }

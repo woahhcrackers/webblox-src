@@ -73,6 +73,7 @@ These live in `WebFlags.json`.
 | `DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance` raised | More asset batches resolve at once. |
 | `FFlagSmoothClusterUseTextureArrays=True` | Terrain uses 512 px texture arrays like the desktop client, not the 256 px atlas. |
 | `FFlagRenderLightIndexTexture2D=False` | The light index texture is the 3D one the shader variants expect. |
+| `DFFlagRenderShadowMapInvertChartProcessingOrder=True` | Sorts shadow tile jobs the way the Windows and Mac clients do. Roblox doesn't send this flag to the web client, whose default is off. |
 
 ### Page fixes
 
