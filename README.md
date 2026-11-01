@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-WebBlox is a modified version of Roblox's official WASM client that lets you play any Roblox game
+WebBlox is a modified version of Roblox's official WebAssembly client that lets you play any Roblox game
 that the Windows client can play. It also includes a launcher.
 
 ## Quick start
