@@ -84,7 +84,9 @@ These live in `WebFlags.json`.
 - [gl-origin.js](../public/js/gl-origin.js) converts sub-rectangle viewports and scissors on depth-only
   framebuffers to GL's bottom-left origin. The engine renders shadow cascades into tiles of one depth
   texture with top-left coordinates. Without this, the near cascades read empty texels and cast no
-  shadows.
+  shadows. It also sets the star size. The engine draws stars 2 pixels wide in the 3D buffer, which runs
+  at half density on a high-DPI screen, so the page shrinks them to keep them 2 screen pixels wide, with
+  a minimum of 1 buffer pixel.
 - [light-grid.js](../public/js/light-grid.js) fills the local light grid. On desktop a compute pass sorts
   point, spot and surface lights into screen tiles and depth slices. WebGL has no compute, so the page
   does the same on the CPU from the engine's own light list and froxel transform, and only when a light
@@ -123,6 +125,8 @@ client's Vulkan pack from the same release. The tool does the following:
 - replaces both terrain families with the texture-array versions
 - repairs Roblox's own web variants that WebGL rejects (an unsigned uniform index, and the EVSM blur's
   read flip)
+- removes the Y flip from `ShadowEvsmClearVS`. It gets the same tile rects as the EVSM copy passes, which
+  don't flip, so on WebGL it cleared the mirrored tile and left the empty tile's old contents in place
 - sizes uniform arrays to the buffers the web engine binds (the shadowed light block is 84 vectors here,
   not 256), since WebGL refuses to draw with an undersized buffer
 

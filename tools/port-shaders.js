@@ -189,7 +189,9 @@ function addHelper(glsl, helper) {
 }
 
 function webOrigin(name, glsl) {
-  return name === 'ShadowEvsmPassThroughFlippedVS' ? glsl.replace(/\bCB1\[11\]\.y - /, '1.0 - ') : glsl;
+  if (name === 'ShadowEvsmPassThroughFlippedVS') return glsl.replace(/\bCB1\[11\]\.y - /, '1.0 - ');
+  if (name === 'ShadowEvsmClearVS') return glsl.replace('vec2(2.0, -2.0)', 'vec2(2.0)').replace('vec2(-1.0, 1.0)', 'vec2(-1.0)');
+  return glsl;
 }
 
 function signedIndices(glsl) {

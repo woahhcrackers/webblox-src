@@ -332,6 +332,14 @@
       if (settings.resolution === FULL_RESOLUTION) return dpr >= 2 ? 1.99 / dpr : 1;
       return settings.ui === 'standard' && dpr > 1 ? 1 / dpr : 1;
     };
+    const starWidth = settings => {
+      const dpr = window.devicePixelRatio || 1;
+      const forced = parseFloat(new URLSearchParams(location.search).get('renderScale'));
+      const ratio = dpr * (forced > 0 ? forced : interfaceScale(settings));
+      const scene = ratio >= 2 ? ratio / 2 : ratio;
+      const dynamic = settings.resolution > 0 && settings.resolution < 100 ? settings.resolution / 100 : 1;
+      return Math.max(1, 2 * scene * dynamic / dpr);
+    };
     const VIEW_DISTANCE_FLAGS = [
       null,
       { DFIntFRMFinalDistanceMaxStuds: '2000', DFIntFRMFinalDistanceMultiplyHundredths: '250' },
@@ -412,8 +420,10 @@
           url.searchParams.delete('renderScale');
           history.replaceState(null, '', url);
         }
-        const scale = interfaceScale(loadSettings());
+        const settings = loadSettings();
+        const scale = interfaceScale(settings);
         if (!url.searchParams.has('renderScale') && scale < 1) window.__webbloxRenderScale = String(+scale.toFixed(4));
+        window.__webbloxStarWidth = starWidth(settings);
       } catch (err) {
         console.warn('[local] renderScale adjustment failed:', err);
       }
