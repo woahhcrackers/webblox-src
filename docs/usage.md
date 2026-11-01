@@ -21,7 +21,7 @@ them at once.
 | Preset | Quality | 3D resolution | Interface | View distance | Frame cap | Mesh detail | Anti-aliasing | Grass |
 |---|---|---|---|---|---|---|---|---|
 | Performance | Level 1 | 75% | Standard | Default | 60 | Lowest | Off | Off |
-| Balanced | Automatic | 100% | Sharp | Default | 60 | Default | Off | On |
+| Balanced | Level 1 | 100% | Sharp | Default | 60 | Default | Off | On |
 | Quality | Level 10 | Full | Sharp | Very Far | 60 | High | 4x | On |
 
 - 3D Resolution scales only the 3D scene. The engine draws menus and text separately, so they stay
@@ -38,7 +38,7 @@ WebBlox sets the engine's texture budget from the device's memory instead of the
 
 The frame cap changes immediately. The patched main loop runs one engine step per display frame, so
 the cap sets how often the engine renders. The other settings apply on the next join. The browser
-saves all of them.
+saves all of them. New setups start on Balanced, and a setup still on Automatic moves to Level 1 once.
 
 ## URL options
 

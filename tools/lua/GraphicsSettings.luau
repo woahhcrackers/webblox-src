@@ -9,10 +9,11 @@ local Localization = require(CorePackages.Workspace.Packages.InExperienceLocales
 local UserGameSettings = UserSettings():GetService("UserGameSettings")
 
 local ENDPOINT = "https://apis.roblox.com/webblox/settings"
+local DEFAULT_QUALITY = 1
 
 local PRESETS = {
 	{ name = "Performance", fps = 60, resolution = 75, mesh = 0, msaa = "1", grass = false, ui = "standard", distance = 0, quality = 1 },
-	{ name = "Balanced", fps = 60, resolution = 100, mesh = -1, msaa = "1", grass = true, ui = "sharp", distance = 0, quality = 0 },
+	{ name = "Balanced", fps = 60, resolution = 100, mesh = -1, msaa = "1", grass = true, ui = "sharp", distance = 0, quality = 1 },
 	{ name = "Quality", fps = 60, resolution = 200, mesh = 3, msaa = "4", grass = true, ui = "sharp", distance = 2, quality = 10 },
 }
 
@@ -166,6 +167,18 @@ local function addGraphicsRows(page)
 		end)
 	end
 
+	local savedQuality = settings.quality
+	if type(savedQuality) ~= "number" or savedQuality < 0 then
+		savedQuality = qualityLevel() == 0 and DEFAULT_QUALITY or qualityLevel()
+	end
+	if savedQuality ~= qualityLevel() then
+		setQuality(savedQuality)
+	end
+	if savedQuality ~= settings.quality then
+		settings.quality = savedQuality
+		task.spawn(request, { quality = savedQuality })
+	end
+
 	local presetNames = {}
 	for _, preset in ipairs(PRESETS) do
 		table.insert(presetNames, preset.name)
@@ -225,7 +238,14 @@ local function addGraphicsRows(page)
 		end)
 	end
 
-	UserGameSettings:GetPropertyChangedSignal("SavedQualityLevel"):Connect(refreshPreset)
+	UserGameSettings:GetPropertyChangedSignal("SavedQualityLevel"):Connect(function()
+		refreshPreset()
+		local level = qualityLevel()
+		if level ~= settings.quality then
+			settings.quality = level
+			task.spawn(request, { quality = level })
+		end
+	end)
 
 	if page.FramerateCapFrame then
 		page.FramerateCapFrame.Visible = false
