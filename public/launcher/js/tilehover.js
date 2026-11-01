@@ -7,6 +7,7 @@ const EXPAND_TOP = 4;
 const ACTION_ROW = 52;
 const EDGE_GAP = 8;
 const REST = 0.001;
+const SWIPE_HOLD = 200;
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const panels = new Map();
@@ -57,10 +58,14 @@ function step(now) {
       entry.value = entry.goal;
       entry.velocity = 0;
     }
-    if (entry.value === 0 && entry.goal === 0) remove(entry);
-    else place(entry);
+    if (entry.value !== 0 || entry.goal !== 0) place(entry);
+    else if (now >= entry.swipeUntil) remove(entry);
+    else {
+      entry.panel.style.visibility = 'hidden';
+      entry.card.classList.remove('tile-hovered');
+    }
   }
-  if ([...panels.values()].some(entry => entry.value !== entry.goal)) frame = requestAnimationFrame(step);
+  if ([...panels.values()].some(entry => entry.value !== entry.goal || entry.swipeUntil > now)) frame = requestAnimationFrame(step);
 }
 
 function animate() {
@@ -106,7 +111,15 @@ function build(card) {
   }
   document.body.append(panel);
   card.classList.add('tile-hovered');
-  const entry = { card, panel, art, dismiss, details, aspect: box.width / box.height, value: 0, velocity: 0, goal: 0 };
+  const entry = { card, panel, art, dismiss, details, aspect: box.width / box.height, value: 0, velocity: 0, goal: 0, swipeUntil: 0 };
+  panel.addEventListener('wheel', event => {
+    const row = card.closest('.row');
+    if (!row || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+    event.preventDefault();
+    row.scrollLeft += event.deltaX;
+    entry.swipeUntil = performance.now() + SWIPE_HOLD;
+    animate();
+  }, { passive: false });
   panels.set(card, entry);
   place(entry);
   return entry;
@@ -124,6 +137,8 @@ function setActive(card) {
     const entry = panels.get(card) || build(card);
     entry.goal = 1;
     entry.panel.classList.remove('tile-leaving');
+    entry.panel.style.visibility = '';
+    card.classList.add('tile-hovered');
   }
   animate();
 }

@@ -419,6 +419,10 @@ img { display: block; }
   scrollbar-width: none;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .row { scroll-snap-type: none; }
+}
+
 .row::-webkit-scrollbar { display: none; }
 
 .row > * { scroll-snap-align: start; }

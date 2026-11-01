@@ -340,13 +340,23 @@ export function section(title, note, body, controls, href) {
   return node;
 }
 
+function nearestCardEdge(row, target) {
+  const cards = [...row.children];
+  if (!cards.length) return target;
+  const origin = cards[0].offsetLeft;
+  return cards.reduce((best, card) => {
+    const edge = card.offsetLeft - origin;
+    return Math.abs(edge - target) < Math.abs(best - target) ? edge : best;
+  }, 0);
+}
+
 export function rowControls(row) {
   const controls = el('div', 'row-controls');
   const arrow = (name, label, direction) => {
     const node = button('arrow');
     node.setAttribute('aria-label', `${label} in this row`);
     node.append(icon(name));
-    node.addEventListener('click', () => row.scrollBy({ left: direction * row.clientWidth * 0.9, behavior: 'smooth' }));
+    node.addEventListener('click', () => row.scrollTo({ left: nearestCardEdge(row, row.scrollLeft + direction * row.clientWidth * 0.9), behavior: 'smooth' }));
     return node;
   };
   const back = arrow('chevron-large-left', 'Back', -1);
@@ -357,6 +367,11 @@ export function rowControls(row) {
     controls.hidden = back.disabled && next.disabled;
   };
   row.addEventListener('scroll', update, { passive: true });
+  row.addEventListener('wheel', event => {
+    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+    event.preventDefault();
+    row.scrollLeft += event.deltaX;
+  }, { passive: false });
   new ResizeObserver(update).observe(row);
   controls.append(back, next);
   return controls;
