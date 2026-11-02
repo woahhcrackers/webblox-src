@@ -1,6 +1,8 @@
 (() => {
   'use strict';
 
+  if (window.__webbloxWebGPU) return;
+
   const proto = WebGL2RenderingContext.prototype;
   const GL = {
     FRAMEBUFFER: 0x8D40,
@@ -26,9 +28,22 @@
   const original = {};
   for (const name of ['activeTexture', 'bindTexture', 'texStorage2D', 'texImage2D', 'bindRenderbuffer', 'renderbufferStorage',
                       'renderbufferStorageMultisample', 'bindFramebuffer', 'framebufferTexture2D', 'framebufferTextureLayer',
-                      'framebufferRenderbuffer', 'viewport', 'scissor']) {
+                      'framebufferRenderbuffer', 'viewport', 'scissor', 'shaderSource']) {
     original[name] = proto[name];
   }
+
+  const STAR_POINT = /gl_PointSize = 2\.0;/;
+  const STAR_QUAD = /\(CB0\[50\]\.xy \* 2\.0\)/;
+  const sizeStars = source => {
+    const width = window.__webbloxStarWidth;
+    if (window.__webbloxWebGPU || !(width > 0) || width === 2 || typeof source !== 'string' || !/\bgl_Position\b/.test(source) || !/\bTEXCOORD0\b/.test(source)) return source;
+    const size = width.toFixed(3);
+    return source.replace(STAR_POINT, `gl_PointSize = ${size};`).replace(STAR_QUAD, `(CB0[50].xy * ${size})`);
+  };
+
+  proto.shaderSource = function (shader, source) {
+    return original.shaderSource.call(this, shader, sizeStars(source));
+  };
 
   const attachmentInfo = fb => {
     let info = fb.__webbloxAttachments;

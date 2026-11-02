@@ -5,14 +5,14 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 const { encodePng } = require('../../tools/png');
 const { readLevel, decode, textureRole, applyRole } = require('./lib/ktx2');
-const { PLAY_DIR, BUILD_ID } = require('../../server/config');
+const { ASSETS_DIR } = require('../../server/config');
 const lib = require('./lib/library');
 const rig = require('./lib/rig');
 
 const PORT = Number(process.env.VIEWER_PORT) || 3200;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const TEX_DIR = path.join(lib.VIEWER_DIR, 'tex');
-const BRAND_DIR = path.join(PLAY_DIR, BUILD_ID, 'assets');
+const BRAND_DIR = ASSETS_DIR;
 const ICON_DIR = path.join(lib.VIEWER_DIR, 'icons');
 const BRAND_FILES = {
   'BuilderSans-Regular.otf': path.join('loading', 'BuilderSans-Regular.otf'),

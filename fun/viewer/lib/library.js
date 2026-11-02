@@ -376,7 +376,7 @@ function library(placeId) {
   const scene = readScene(placeId);
   const groups = new Map();
   for (const asset of assets.values()) {
-    if (!asset.file) continue;
+    if (!asset.file || !fs.existsSync(absolute(asset.file))) continue;
     const ext = path.posix.extname(asset.file).slice(1).toLowerCase();
     const category = categoryOf(ext, asset.file);
     const uid = `${category}:${asset.id || hashOf(asset.key)}`;

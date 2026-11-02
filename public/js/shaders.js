@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  if (new URLSearchParams(location.search).get('warm') === '0') return;
+  if (window.__webbloxWebGPU || new URLSearchParams(location.search).get('warm') === '0') return;
 
   const DB_NAME = 'webblox-shaders';
   const STORE = 'programs';

@@ -1,9 +1,23 @@
 import { ICONS } from './icons.js';
 
-export const state = { me: null, home: null, charts: null, art: {}, games: {}, counts: {}, faces: {}, names: {}, friends: [] };
+export const state = { me: null, home: null, charts: null, art: {}, icons: {}, games: {}, counts: {}, faces: {}, names: {}, friends: [] };
 export const sessionId = crypto.randomUUID();
 
-export const ROBLOX_LAUNCHER = '/?launcher=roblox';
+const pageParams = new URLSearchParams(location.search);
+export const wispMode = window.WEBLOX_MODE === 'wisp';
+export const withMode = path => {
+  const url = new URL(path, location.origin);
+  for (const name of ['mode', 'wisp']) if (pageParams.has(name)) url.searchParams.set(name, pageParams.get(name));
+  return url.pathname + url.search;
+};
+export const forgetWispSession = () => {
+  try {
+    localStorage.removeItem('cobalt-cookies');
+  } catch {}
+  location.replace(location.pathname + location.search);
+};
+
+export const ROBLOX_LAUNCHER = withMode('/?launcher=roblox');
 const JOIN_COOKIE = 'launcher_join';
 const IMAGE_CHUNK = 100;
 
@@ -139,7 +153,7 @@ export function leaveFor(url) {
   document.body.append(el('div', 'leaving'));
   location.href = url;
 }
-export const play = placeId => leaveFor(`/?placeId=${placeId}`);
+export const play = placeId => leaveFor(withMode(`/?placeId=${placeId}`));
 function joinWith(placeId, kind, value) {
   document.cookie = `${JOIN_COOKIE}=${placeId}:${kind}:${value}; Path=/; Max-Age=120; SameSite=Strict`;
   play(placeId);
@@ -206,12 +220,92 @@ function gameMeta(game) {
   return meta;
 }
 
-export function card(game) {
+const HIDDEN_KEY = 'webblox.launcher.hidden';
+
+export const hiddenGames = () => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY)) || []);
+  } catch {
+    return new Set();
+  }
+};
+
+export function setGameHidden(id, hide) {
+  const hidden = hiddenGames();
+  if (hide) hidden.add(String(id));
+  else hidden.delete(String(id));
+  try {
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden]));
+  } catch {}
+}
+
+const SQUARE_THEMES = new Set(['xbox']);
+export const wantsRoom = () => /^(Classic|xbox)/.test(document.documentElement.dataset.theme || '');
+const ICON_BATCH_MS = 30;
+const ICONS_KEY = 'webblox.launcher.icons';
+const SAVED_ICONS = 400;
+const wantedIcons = new Set();
+const failedIcons = new Set();
+let iconTimer = null;
+
+try {
+  Object.assign(state.icons, JSON.parse(localStorage.getItem(ICONS_KEY)));
+} catch {}
+
+function saveIcons() {
+  try {
+    localStorage.setItem(ICONS_KEY, JSON.stringify(Object.fromEntries(Object.entries(state.icons).slice(-SAVED_ICONS))));
+  } catch {}
+}
+
+function paintArt(frame) {
+  const id = frame.dataset.universe;
+  const square = frame.dataset.square === 'true' || SQUARE_THEMES.has(document.documentElement.dataset.theme);
+  if (square && !state.icons[id] && !failedIcons.has(id)) {
+    wantedIcons.add(id);
+    iconTimer = iconTimer || setTimeout(loadIcons, ICON_BATCH_MS);
+    frame.replaceChildren();
+    return;
+  }
+  const src = square ? state.icons[id] || state.art[id] : state.art[id];
+  const current = frame.firstElementChild;
+  if (!src) frame.replaceChildren();
+  else if (current) current.src = src;
+  else frame.append(image(src, '', true));
+}
+
+export function refreshArt() {
+  document.querySelectorAll('.art[data-universe]').forEach(paintArt);
+}
+
+async function loadIcons() {
+  iconTimer = null;
+  const ids = [...wantedIcons];
+  wantedIcons.clear();
+  const found = await thumbnails(ids.map(id => ({ key: id, request: { targetId: Number(id), type: 'GameIcon', size: '512x512' } }))).catch(() => ({}));
+  for (const id of ids) {
+    if (found[id]) state.icons[id] = found[id];
+    else failedIcons.add(id);
+  }
+  saveIcons();
+  refreshArt();
+}
+
+export async function gameIcons(ids) {
+  const needed = [...new Set(ids.map(String))].filter(id => !state.icons[id]);
+  if (!needed.length) return;
+  Object.assign(state.icons, await thumbnails(needed.map(id => ({ key: id, request: { targetId: Number(id), type: 'GameIcon', size: '150x150' } }))).catch(() => ({})));
+  saveIcons();
+}
+
+function gameCard(game, square) {
   rememberGame(game);
   const node = el('article', 'card');
   const open = link('card-open', `#/game/${game.universeId}`);
   const frame = el('span', 'art');
-  if (state.art[game.universeId]) frame.append(image(state.art[game.universeId], '', true));
+  frame.dataset.universe = game.universeId;
+  if (square) frame.dataset.square = 'true';
+  paintArt(frame);
   open.append(frame, el('span', 'card-name', game.name), gameMeta(game));
   node.append(open);
   if (game.rootPlaceId) {
@@ -223,6 +317,10 @@ export function card(game) {
   }
   return node;
 }
+
+export const card = game => gameCard(game, false);
+
+export const squareCard = game => gameCard(game, true);
 
 export function section(title, note, body, controls, href) {
   const node = el('section', 'section');
@@ -242,13 +340,23 @@ export function section(title, note, body, controls, href) {
   return node;
 }
 
+function nearestCardEdge(row, target) {
+  const cards = [...row.children];
+  if (!cards.length) return target;
+  const origin = cards[0].offsetLeft;
+  return cards.reduce((best, card) => {
+    const edge = card.offsetLeft - origin;
+    return Math.abs(edge - target) < Math.abs(best - target) ? edge : best;
+  }, 0);
+}
+
 export function rowControls(row) {
   const controls = el('div', 'row-controls');
   const arrow = (name, label, direction) => {
     const node = button('arrow');
     node.setAttribute('aria-label', `${label} in this row`);
     node.append(icon(name));
-    node.addEventListener('click', () => row.scrollBy({ left: direction * row.clientWidth * 0.9, behavior: 'smooth' }));
+    node.addEventListener('click', () => row.scrollTo({ left: nearestCardEdge(row, row.scrollLeft + direction * row.clientWidth * 0.9), behavior: 'smooth' }));
     return node;
   };
   const back = arrow('chevron-large-left', 'Back', -1);
@@ -259,6 +367,11 @@ export function rowControls(row) {
     controls.hidden = back.disabled && next.disabled;
   };
   row.addEventListener('scroll', update, { passive: true });
+  row.addEventListener('wheel', event => {
+    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+    event.preventDefault();
+    row.scrollLeft += event.deltaX;
+  }, { passive: false });
   new ResizeObserver(update).observe(row);
   controls.append(back, next);
   return controls;
@@ -278,7 +391,10 @@ export function personTile(id, sub) {
   return node;
 }
 
-export function skeleton(root) {
+export function skeleton(root, placeholder = false) {
+  document.body.classList.add('page-loading');
+  root.setAttribute('aria-busy', 'true');
+  if (!placeholder || root.childElementCount) return;
   const grid = el('div', 'grid');
   for (let i = 0; i < 12; i++) {
     const item = el('div', 'skeleton');
@@ -286,7 +402,6 @@ export function skeleton(root) {
     grid.append(item);
   }
   const wrap = el('div', 'section');
-  wrap.setAttribute('aria-busy', 'true');
   wrap.setAttribute('aria-label', 'Loading');
   wrap.append(grid);
   root.replaceChildren(wrap);
@@ -305,12 +420,18 @@ export function message(root, title, text, action) {
 
 export function loadFailure(root, err, retry) {
   if (err?.status === 401) {
+    if (wispMode) {
+      const signIn = button('play', 'Sign in');
+      signIn.addEventListener('click', forgetWispSession);
+      message(root, 'Your session ended', 'Roblox no longer accepts the saved session. Sign in again with a new one.', signIn);
+      return;
+    }
     message(root, 'Sign in to continue', 'WebBlox needs a Roblox session to load this page.', link('play', ROBLOX_LAUNCHER, 'Sign in'));
     return;
   }
   const again = button('more', 'Try again');
   again.addEventListener('click', retry);
-  message(root, "Couldn't load this page", 'Check that the WebBlox server is running, then try again.', again);
+  message(root, "Couldn't load this page", wispMode ? 'Check your connection and the Wisp relay, then try again.' : 'Check that the WebBlox server is running, then try again.', again);
   console.warn('[launcher] page failed:', err?.message);
 }
 

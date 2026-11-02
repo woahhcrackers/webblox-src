@@ -25,9 +25,33 @@ const CACHEABLE_HOST = /(^|\.)(rbxcdn\.com|assetdelivery\.roblox\.com|contentdel
 const PROXY_CACHE_ALL = process.env.PROXY_CACHE_ALL === '1';
 const BATCH_PATH = /\/v1\/assets\/batch$/;
 const USERS_PATH = /\/v1\/users$/;
+const THUMBNAIL_BATCH = /^thumbnails\.roblox\.com\/v1\/batch$/;
+const PERSONAL_THUMBNAIL = /Avatar|Outfit/;
+const THUMBNAIL_TTL_MS = 5 * 60 * 1000;
+const STEADY_API = [
+  [/^avatar\.roblox\.com\/v1\/avatar-rules$/, 60 * 60 * 1000],
+  [/^catalog\.roblox\.com\/v1\/(categories|subcategories)$/, 60 * 60 * 1000],
+  [/^games\.roblox\.com\/v2\/games\/\d+\/media$/, 10 * 60 * 1000],
+  [/^games\.roblox\.com\/v1\/games\/recommendations\/game\/\d+$/, 5 * 60 * 1000],
+  [/^catalog\.roblox\.com\/v2\/recommendations\/assets$/, 5 * 60 * 1000],
+  [/^voice\.roblox\.com\/v1\/settings\/universe\/\d+$/, 5 * 60 * 1000],
+  [/^apis\.roblox\.com\/virtual-events\/v1\/universes\/\d+\/virtual-events$/, 5 * 60 * 1000],
+];
+
+function steadyApiTtl(method, url) {
+  if (method !== 'GET') return 0;
+  const route = url.hostname + url.pathname;
+  return STEADY_API.find(([pattern]) => pattern.test(route))?.[1] || 0;
+}
+
+function isThumbnailBatch(method, url, body) {
+  return method === 'POST' && THUMBNAIL_BATCH.test(url.hostname + url.pathname) && !PERSONAL_THUMBNAIL.test(String(body || ''));
+}
 
 function proxyCacheKey(method, url, targetUrl, body) {
+  if (steadyApiTtl(method, url)) return `G ${targetUrl}`;
   if (!PROXY_CACHE_ALL && !CACHEABLE_HOST.test(url.hostname)) return null;
+  if (isThumbnailBatch(method, url, body)) return `P ${targetUrl} ${crypto.createHash('sha1').update(body || Buffer.alloc(0)).digest('hex')}`;
   if (method === 'GET' || method === 'HEAD') return `G ${targetUrl}`;
   // Batch lookups answer with short-lived signed URLs; the user lookup is a pure function of
   // the requested id list, and the engine re-requests it on every join (which earns a 429).
@@ -172,6 +196,9 @@ module.exports = {
   CACHEABLE_HOST,
   BATCH_PATH,
   USERS_PATH,
+  THUMBNAIL_TTL_MS,
+  steadyApiTtl,
+  isThumbnailBatch,
   proxyCacheKey,
   proxyCacheTtl,
   proxyCacheGet,

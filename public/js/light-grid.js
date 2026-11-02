@@ -3,7 +3,7 @@
 
   if (new URLSearchParams(location.search).get('lightgrid') === '0') return;
 
-  const proto = WebGL2RenderingContext.prototype;
+  const proto = window.__webbloxWebGPU ? {} : WebGL2RenderingContext.prototype;
   const GL = {
     UNIFORM_BUFFER: 0x8A11,
     TEXTURE_3D: 0x806F,
@@ -35,6 +35,8 @@
   const FROXEL_ROW = 54;
   const GLOBALS_BINDING = 0;
   const LIGHTS_BINDING = 6;
+  const CHUNK_SHIFT = 10;
+  const INDEX_CAPACITY = 256;
 
   const contexts = new WeakMap();
   const ctx = gl => {
@@ -128,6 +130,7 @@
     const buffer = target === GL.UNIFORM_BUFFER && ctx(this).uniform;
     if (buffer) {
       buffer.__webbloxVersion = (buffer.__webbloxVersion || 0) + 1;
+      buffer.__webbloxChunks = null;
       if (typeof sizeOrData === 'number') buffer.__webbloxShadow = new Uint8Array(sizeOrData);
       else {
         const bytes = bytesOf(sizeOrData, srcOffset, length);
@@ -140,9 +143,13 @@
   proto.bufferSubData = function (target, dstOffset, data, srcOffset, length) {
     const buffer = target === GL.UNIFORM_BUFFER && ctx(this).uniform;
     if (buffer && buffer.__webbloxShadow) {
-      buffer.__webbloxVersion = (buffer.__webbloxVersion || 0) + 1;
       const bytes = bytesOf(data, srcOffset, length);
-      if (bytes && dstOffset + bytes.length <= buffer.__webbloxShadow.length) buffer.__webbloxShadow.set(bytes, dstOffset);
+      if (bytes && dstOffset + bytes.length <= buffer.__webbloxShadow.length) {
+        buffer.__webbloxShadow.set(bytes, dstOffset);
+        const chunks = buffer.__webbloxChunks || (buffer.__webbloxChunks = new Uint32Array((buffer.__webbloxShadow.length >> CHUNK_SHIFT) + 1));
+        const last = (dstOffset + bytes.length - 1) >> CHUNK_SHIFT;
+        for (let chunk = dstOffset >> CHUNK_SHIFT; chunk <= last; chunk++) chunks[chunk]++;
+      } else buffer.__webbloxVersion = (buffer.__webbloxVersion || 0) + 1;
     }
     return original.bufferSubData.apply(this, arguments);
   };
@@ -195,6 +202,62 @@
   const sliceStart = z => (z === 0 ? SLICE_NEAR : 10 * Math.pow(1.5, z - 1));
   const sliceEnd = z => 10 * Math.pow(1.5, z);
 
+  const sphere = new Float64Array(4);
+
+  const boundLight = (lights, base, range, out) => {
+    const x = lights[base], y = lights[base + 1], z = lights[base + 2];
+    const sizeA = Math.abs(lights[base + 15]), sizeB = Math.abs(lights[base + 19]);
+    const cosine = lights[base + 11];
+    if (sizeA > 1e-3 || sizeB > 1e-3) {
+      out[0] = x; out[1] = y; out[2] = z; out[3] = range + Math.hypot(sizeA, sizeB);
+      return;
+    }
+    if (cosine > 0 && cosine < 1) {
+      const dx = lights[base + 8], dy = lights[base + 9], dz = lights[base + 10];
+      const length = Math.hypot(dx, dy, dz);
+      if (length > 0.5) {
+        const along = cosine >= Math.SQRT1_2 ? range / (2 * cosine) : range * cosine;
+        const radius = cosine >= Math.SQRT1_2 ? along : range * Math.sqrt(1 - cosine * cosine);
+        out[0] = x + dx / length * along;
+        out[1] = y + dy / length * along;
+        out[2] = z + dz / length * along;
+        out[3] = radius * 1.001;
+        return;
+      }
+    }
+    out[0] = x; out[1] = y; out[2] = z; out[3] = range;
+  };
+
+  const tilePlanes = (froxel, row, count, store) => {
+    const key = row === 0 ? 'planesX' : 'planesY';
+    const planes = store[key] && store[key].length === (count + 1) * 4 ? store[key] : (store[key] = new Float64Array((count + 1) * 4));
+    for (let i = 0; i <= count; i++) {
+      const a = froxel[row] - i * froxel[12];
+      const b = froxel[row + 1] - i * froxel[13];
+      const c = froxel[row + 2] - i * froxel[14];
+      const d = froxel[row + 3] - i * froxel[15];
+      const length = Math.hypot(a, b, c) || 1;
+      planes[i * 4] = a / length;
+      planes[i * 4 + 1] = b / length;
+      planes[i * 4 + 2] = c / length;
+      planes[i * 4 + 3] = d / length;
+    }
+    return planes;
+  };
+
+  const reach = (planes, index, cx, cy, cz, radius, depth, near, far, vx, vy, vz, sign) => {
+    const at = index * 4;
+    const a = planes[at], b = planes[at + 1], c = planes[at + 2];
+    const distance = a * cx + b * cy + c * cz + planes[at + 3];
+    const tilt = a * vx + b * vy + c * vz;
+    const wanted = depth + sign * radius * tilt;
+    const t = wanted < near ? near : wanted > far ? far : wanted;
+    const offset = t - depth;
+    const disk = radius * radius - offset * offset;
+    const lateral = disk > 0 ? Math.sqrt(disk) * Math.sqrt(Math.max(0, 1 - tilt * tilt)) : 0;
+    return distance + offset * tilt + sign * lateral;
+  };
+
   const cull = (froxel, lights, count, width, height, slices, maxDepth) => {
     const plane = width * height;
     const cells = plane * slices;
@@ -210,36 +273,34 @@
     counts.fill(0);
     const viewLength = Math.hypot(froxel[12], froxel[13], froxel[14]) || 1;
     const vx = froxel[12] / viewLength, vy = froxel[13] / viewLength, vz = froxel[14] / viewLength;
-    const tilesPerUnitX = Math.hypot(froxel[0], froxel[1], froxel[2]);
-    const tilesPerUnitY = Math.hypot(froxel[4], froxel[5], froxel[6]);
+    const planesX = tilePlanes(froxel, 0, width, scratch);
+    const planesY = tilePlanes(froxel, 4, height, scratch);
     const sliceOf = w => Math.min(slices - 1, Math.max(0, Math.floor(Math.log2(Math.max(w, 1e-6) * 0.1) * 1.709511280059814453125 + 1)));
     for (let i = 0; i < count; i++) {
       const base = i * LIGHT_STRIDE * 4;
-      const x = lights[base], y = lights[base + 1], z = lights[base + 2];
       const range = effectiveRange(lights, base);
       if (!(range > 0)) continue;
-      const depth = (froxel[12] * x + froxel[13] * y + froxel[14] * z + froxel[15]) / viewLength;
-      if (depth + range <= SLICE_NEAR) continue;
-      const zLo = sliceOf(Math.max(SLICE_NEAR, depth - range)), zHi = sliceOf(depth + range);
+      boundLight(lights, base, range, sphere);
+      const cx = sphere[0], cy = sphere[1], cz = sphere[2], radius = sphere[3];
+      const depth = (froxel[12] * cx + froxel[13] * cy + froxel[14] * cz + froxel[15]) / viewLength;
+      if (depth + radius <= SLICE_NEAR) continue;
+      const lightDepth = (froxel[12] * lights[base] + froxel[13] * lights[base + 1] + froxel[14] * lights[base + 2] + froxel[15]) / viewLength;
+      const zLo = sliceOf(Math.max(SLICE_NEAR, depth - radius)), zHi = sliceOf(depth + radius);
       for (let sz = zLo; sz <= zHi; sz++) {
-        const near = sliceStart(sz), far = sliceEnd(sz);
-        const nearest = Math.min(Math.max(depth, near), far);
-        const offset = nearest - depth;
-        const radius2 = range * range - offset * offset;
-        if (radius2 < 0) continue;
-        const qx = x + offset * vx, qy = y + offset * vy, qz = z + offset * vz;
-        const sx = (froxel[0] * qx + froxel[1] * qy + froxel[2] * qz + froxel[3]) / nearest;
-        const sy = (froxel[4] * qx + froxel[5] * qy + froxel[6] * qz + froxel[7]) / nearest;
-        const radius = Math.sqrt(radius2);
-        const scale = Math.max(near, SLICE_NEAR);
-        const rx = radius * tilesPerUnitX / scale + 1;
-        const ry = radius * tilesPerUnitY / scale + 1;
-        const xLo = Math.max(0, Math.floor(sx - rx)), xHi = Math.min(width - 1, Math.floor(sx + rx));
-        const yLo = Math.max(0, Math.floor(sy - ry)), yHi = Math.min(height - 1, Math.floor(sy + ry));
-        if (xLo > xHi || yLo > yHi) continue;
+        const near = Math.max(sliceStart(sz), depth - radius);
+        const far = sz === slices - 1 ? depth + radius : Math.min(sliceEnd(sz), depth + radius);
+        if (near > far) continue;
+        let xLo = 0, xHi = width - 1, yLo = 0, yHi = height - 1;
+        while (xLo <= xHi && reach(planesX, xLo + 1, cx, cy, cz, radius, depth, near, far, vx, vy, vz, -1) > 0) xLo++;
+        while (xHi >= xLo && reach(planesX, xHi, cx, cy, cz, radius, depth, near, far, vx, vy, vz, 1) < 0) xHi--;
+        if (xLo > xHi) continue;
+        while (yLo <= yHi && reach(planesY, yLo + 1, cx, cy, cz, radius, depth, near, far, vx, vy, vz, -1) > 0) yLo++;
+        while (yHi >= yLo && reach(planesY, yHi, cx, cy, cz, radius, depth, near, far, vx, vy, vz, 1) < 0) yHi--;
+        if (yLo > yHi) continue;
         const span = (i * slices + sz) * 4;
         spans[span] = xLo; spans[span + 1] = xHi; spans[span + 2] = yLo; spans[span + 3] = yHi;
-        scores[i * slices + sz] = strength(lights, base, Math.abs(offset));
+        const nearestToLight = Math.min(Math.max(lightDepth, sliceStart(sz)), sliceEnd(sz));
+        scores[i * slices + sz] = strength(lights, base, Math.abs(nearestToLight - lightDepth));
         order.push(i * slices + sz);
         for (let ty = yLo; ty <= yHi; ty++) {
           const row = sz * plane + ty * width;
@@ -249,11 +310,13 @@
     }
     cursor.fill(0);
     let used = 0;
+    let overflow = false;
     for (let sz = 0; sz < slices; sz++) {
       const layer = sz * plane;
       for (let i = 0; i < plane; i++) {
         const offset = cursor[i];
         const n = Math.min(counts[layer + i], MAX_PER_CELL, CELL_LIGHTS, maxDepth - offset);
+        if (n < counts[layer + i]) overflow = true;
         grid[layer + i] = n | (offset << 12);
         counts[layer + i] = offset;
         cursor[i] = offset + n;
@@ -263,7 +326,7 @@
     const depth = Math.max(1, used);
     if (!scratch.index || scratch.index.length < plane * depth) scratch.index = new Int16Array(plane * Math.max(depth, 16));
     const index = scratch.index;
-    order.sort((a, b) => scores[b] - scores[a]);
+    if (overflow) order.sort((a, b) => scores[b] - scores[a]);
     for (const id of order) {
       const i = (id / slices) | 0, sz = id - i * slices;
       const span = id * 4;
@@ -327,7 +390,8 @@
     const previous = c.units.get(GRID_UNIT) || null;
     if (!c.ring || c.ring.width !== gs.width || c.ring.height !== gs.height || c.ring.slices !== gs.depth || c.ring.capacity !== is.depth) {
       c.ring = { width: gs.width, height: gs.height, slices: gs.depth, capacity: is.depth, next: 0, active: null, slots: [] };
-      for (let i = 0; i < RING; i++) c.ring.slots.push({ grid: makeTexture(gl, gs), index: makeTexture(gl, is) });
+      const indexStorage = { ...is, depth: Math.max(is.depth, INDEX_CAPACITY) };
+      for (let i = 0; i < RING; i++) c.ring.slots.push({ grid: makeTexture(gl, gs), index: makeTexture(gl, indexStorage) });
     }
     const slot = c.ring.slots[c.ring.next];
     c.ring.next = (c.ring.next + 1) % RING;
@@ -378,7 +442,74 @@
     const bits = new Int32Array(lights.buffer, lights.byteOffset, lights.length);
     let count = 0;
     while (count < MAX_LIGHTS && realLight(lights, bits, count * LIGHT_STRIDE * 4)) count++;
-    return count;
+    return withoutStaleTail(bits, count);
+  };
+
+  const slotSeen = new Uint8Array(MAX_SHADOW_SLOT + 1);
+  const hashHeads = new Int16Array(1024);
+  const hashNext = new Int16Array(MAX_LIGHTS);
+  const repeats = new Uint8Array(MAX_LIGHTS);
+
+  const sameLight = (bits, a, b) => {
+    const stride = LIGHT_STRIDE * 4;
+    const left = a * stride, right = b * stride;
+    for (let k = 0; k < stride; k++) if (k !== 7 && bits[left + k] !== bits[right + k]) return false;
+    return true;
+  };
+
+  const withoutStaleTail = (bits, count) => {
+    const stride = LIGHT_STRIDE * 4;
+    slotSeen.fill(0);
+    hashHeads.fill(-1);
+    let limit = count;
+    for (let i = 0; i < count; i++) {
+      const base = i * stride;
+      const slot = bits[base + 7];
+      if (slot >= 0) {
+        if (slotSeen[slot]) {
+          limit = i;
+          break;
+        }
+        slotSeen[slot] = 1;
+      }
+      let hash = 17;
+      for (let k = 0; k < stride; k++) if (k !== 7) hash = Math.imul(hash, 31) + bits[base + k] | 0;
+      const bucket = (hash ^ (hash >>> 16)) & 1023;
+      repeats[i] = 0;
+      for (let other = hashHeads[bucket]; other >= 0; other = hashNext[other]) {
+        if (sameLight(bits, i, other)) {
+          repeats[i] = 1;
+          break;
+        }
+      }
+      hashNext[i] = hashHeads[bucket];
+      hashHeads[bucket] = i;
+    }
+    let repeated = 0;
+    for (let i = limit - 1; i >= 0; i--) {
+      if (!repeats[i]) continue;
+      repeated++;
+    }
+    let seen = 0;
+    let best = limit;
+    for (let i = 0; i < limit; i++) {
+      if (!repeats[i]) continue;
+      if ((repeated - seen) * 2 >= limit - i) {
+        best = i;
+        break;
+      }
+      seen++;
+    }
+    return best;
+  };
+
+  const rangeVersion = (buffer, offset, size) => {
+    let version = buffer.__webbloxVersion || 0;
+    const chunks = buffer.__webbloxChunks;
+    if (!chunks) return version;
+    const last = Math.min((offset + size - 1) >> CHUNK_SHIFT, chunks.length - 1);
+    for (let chunk = offset >> CHUNK_SHIFT; chunk <= last; chunk++) version += chunks[chunk];
+    return version;
   };
 
   const prepare = gl => {
@@ -388,8 +519,10 @@
     const lightBinding = c.bindings.get(LIGHTS_BINDING);
     if (!globals || !lightBinding || !globals.buffer || !lightBinding.buffer) return;
     const inputs = c.inputs;
-    if (inputs && inputs[0] === globals.buffer && inputs[1] === globals.buffer.__webbloxVersion && inputs[2] === globals.offset &&
-        inputs[3] === lightBinding.buffer && inputs[4] === lightBinding.buffer.__webbloxVersion && inputs[5] === lightBinding.offset) return;
+    const globalsVersion = rangeVersion(globals.buffer, globals.offset + FROXEL_ROW * 16, 64);
+    const lightsVersion = rangeVersion(lightBinding.buffer, lightBinding.offset, MAX_LIGHTS * LIGHT_STRIDE * 16);
+    if (inputs && inputs[0] === globals.buffer && inputs[1] === globalsVersion && inputs[2] === globals.offset &&
+        inputs[3] === lightBinding.buffer && inputs[4] === lightsVersion && inputs[5] === lightBinding.offset) return;
     const grid = c.units.get(GRID_UNIT);
     const indexTex = c.units.get(INDEX_UNIT);
     const gs = grid && grid.__webbloxStorage;
@@ -398,12 +531,14 @@
     const froxel = floatsAt(c, GLOBALS_BINDING, FROXEL_ROW, 4);
     const lights = floatsAt(c, LIGHTS_BINDING, 0, MAX_LIGHTS * LIGHT_STRIDE);
     if (!froxel || !lights || (froxel[15] === 0 && froxel[12] === 0)) return;
-    c.inputs = [globals.buffer, globals.buffer.__webbloxVersion, globals.offset, lightBinding.buffer, lightBinding.buffer.__webbloxVersion, lightBinding.offset];
+    c.inputs = [globals.buffer, globalsVersion, globals.offset, lightBinding.buffer, lightsVersion, lightBinding.offset];
     const count = lightCount(lights);
     if (c.ring && c.ring.active && sameInputs(froxel, lights, count)) return;
     if (!(c.ring && c.ring.active)) sameInputs(froxel, lights, count);
-    upload(gl, c, gs, is, cull(froxel, lights, count, gs.width, gs.height, gs.depth, is.depth));
+    upload(gl, c, gs, is, cull(froxel, lights, count, gs.width, gs.height, gs.depth, Math.max(is.depth, INDEX_CAPACITY)));
   };
+
+  window.__webbloxLightGridCore = { cull, lightCount, sameInputs, MAX_LIGHTS, LIGHT_STRIDE, FROXEL_ROW };
 
   for (const name of ['drawElements', 'drawElementsInstanced', 'drawArrays', 'drawArraysInstanced']) {
     proto[name] = function () {

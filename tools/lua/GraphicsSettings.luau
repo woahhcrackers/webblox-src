@@ -43,14 +43,24 @@ local Localization = require(CorePackages.Workspace.Packages.InExperienceLocales
 local UserGameSettings = UserSettings():GetService("UserGameSettings")
 
 local ENDPOINT = "https://apis.roblox.com/webblox/settings"
+local DEFAULT_QUALITY = 1
 
 local PRESETS = {
 	{ name = "Performance", fps = 60, resolution = 75, mesh = 0, msaa = "1", grass = false, ui = "standard", distance = 0, quality = 1 },
-	{ name = "Balanced", fps = 60, resolution = 100, mesh = -1, msaa = "1", grass = true, ui = "sharp", distance = 0, quality = 0 },
+	{ name = "Balanced", fps = 60, resolution = 100, mesh = -1, msaa = "1", grass = true, ui = "sharp", distance = 0, quality = 1 },
 	{ name = "Quality", fps = 60, resolution = 200, mesh = 3, msaa = "4", grass = true, ui = "sharp", distance = 2, quality = 10 },
 }
 
 local ROWS = {
+	{
+		key = "renderer",
+		label = "Renderer",
+		values = { "webgpu", "webgl" },
+		names = { "WebGPU", "WebGL" },
+		description = "WebGPU is faster. WebBlox switches to WebGL by itself if WebGPU fails. Takes effect the next time you join an experience.",
+		rejoin = true,
+		independent = true,
+	},
 	{
 		key = "resolution",
 		label = "3D Resolution",
@@ -165,7 +175,7 @@ local function addGraphicsRows(page)
 		for i, preset in ipairs(PRESETS) do
 			local same = preset.quality == qualityLevel()
 			for _, row in ipairs(ROWS) do
-				same = same and preset[row.key] == settings[row.key]
+				same = same and (row.independent or preset[row.key] == settings[row.key])
 			end
 			if same then
 				return i
@@ -200,6 +210,18 @@ local function addGraphicsRows(page)
 		end)
 	end
 
+	local savedQuality = settings.quality
+	if type(savedQuality) ~= "number" or savedQuality < 0 then
+		savedQuality = qualityLevel() == 0 and DEFAULT_QUALITY or qualityLevel()
+	end
+	if savedQuality ~= qualityLevel() then
+		setQuality(savedQuality)
+	end
+	if savedQuality ~= settings.quality then
+		settings.quality = savedQuality
+		task.spawn(request, { quality = savedQuality })
+	end
+
 	local presetNames = {}
 	for _, preset in ipairs(PRESETS) do
 		table.insert(presetNames, preset.name)
@@ -219,11 +241,13 @@ local function addGraphicsRows(page)
 		syncing = true
 		local update = {}
 		for _, row in ipairs(ROWS) do
-			update[row.key] = preset[row.key]
-			settings[row.key] = preset[row.key]
-			local selector = selectors[row.key]
-			if selector then
-				selector:SetSelectionIndex(indexOf(row.values, preset[row.key]) or 1)
+			if not row.independent then
+				update[row.key] = preset[row.key]
+				settings[row.key] = preset[row.key]
+				local selector = selectors[row.key]
+				if selector then
+					selector:SetSelectionIndex(indexOf(row.values, preset[row.key]) or 1)
+				end
 			end
 		end
 		setQuality(preset.quality)
@@ -259,7 +283,14 @@ local function addGraphicsRows(page)
 		end)
 	end
 
-	UserGameSettings:GetPropertyChangedSignal("SavedQualityLevel"):Connect(refreshPreset)
+	UserGameSettings:GetPropertyChangedSignal("SavedQualityLevel"):Connect(function()
+		refreshPreset()
+		local level = qualityLevel()
+		if level ~= settings.quality then
+			settings.quality = level
+			task.spawn(request, { quality = level })
+		end
+	end)
 
 	if page.FramerateCapFrame then
 		page.FramerateCapFrame.Visible = false

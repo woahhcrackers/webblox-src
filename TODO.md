@@ -22,7 +22,7 @@ the console; log the web join's real `gameFqdn` for that place to see the new pa
 
 ### 21. Re-derive the home screen backport on each engine update
 `tools/backport` only applies to the exact `WebClient.wasm` it was built from. Each new engine
-build needs the scripts re-run (README, "Home screen backport") until Roblox ships the home
+build needs the scripts re-run (docs/maintaining.md, "Updating the engine") until Roblox ships the home
 screen in the web client again.
 
 ## Open — rendering
@@ -157,8 +157,11 @@ it ever fails to grow. Add texture/asset eviction only if a leak is measured.
 
 **Network / proxy** — **dedupe done** (single-flight per cache key: measured 40 concurrent
 duplicate requests → 1 upstream call) and **immutable CDN GETs are now browser-cacheable**
-(`max-age=604800` for `rbxcdn.com`). Still open: log the real cache hit rate over a full
-session and review per-host TTLs.
+(`max-age=604800` for `rbxcdn.com`). **Upstream HTTP/2 done:** warm sessions to the main hosts, a reused CSRF
+token, short caches for steady APIs and non-avatar thumbnails, and telemetry answered without waiting. Replaying a
+game page's 11 API calls (median of 4 runs): first page 763 to 416 ms, new game 384 to 290 ms and 435 to 305 ms,
+revisit 366 to 174 ms. Large assets are unchanged (6.6 MB: 568 to 714 ms on HTTP/1.1, 608 to 822 ms on HTTP/2).
+Still open: log the real cache hit rate over a full session and review per-host TTLs.
 
 **Rule:** every item lands with a before/after number in the README, otherwise it does not
 land.
@@ -338,4 +341,4 @@ no cache bleed.
 - Wisp mode sends the session cookie and every Roblox request through a public relay; node
   mode does not. The two are not interchangeable in trust terms.
 - No guarantee that a future engine build keeps the patched `WasmPlayer.js`/`WebFlags.json`
-  contract; see "Changing the engine build" in the README.
+  contract; see "Updating the engine" in docs/maintaining.md.

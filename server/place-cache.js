@@ -199,7 +199,7 @@ function noteBatch(client, asked, answered) {
       const known = p.assets.get(key);
       if (!known || (!known.id && !known.type)) record(p, key, meta);
       const asset = p.assets.get(key);
-      if (asset.file) files.relocate(p, asset);
+      if (files.hasFile(asset)) files.relocate(p, asset);
       else {
         p.hrefs.set(key, location.location);
         if (isGameAsset(p, asset)) files.saveLater(p, asset, location.location);
@@ -311,7 +311,7 @@ function review(p) {
     if (!asset.id) continue;
     if (isGameAsset(p, asset)) {
       const href = p.hrefs.get(asset.key);
-      if (!asset.file && href) files.saveLater(p, asset, href);
+      if (href) files.saveLater(p, asset, href);
     } else if (asset.file && !creatorPending(p, asset)) {
       files.removeFile(asset.file);
       record(p, asset.key, { file: '' });
@@ -386,7 +386,7 @@ function noteScene(placeId, items, client) {
       if (asset.file && flagged.has(asset.id) && !isGameAsset(p, asset)) {
         files.removeFile(asset.file);
         record(p, asset.key, { file: '' });
-      } else if (!asset.file && confirmed.has(asset.id)) {
+      } else if (!files.hasFile(asset) && confirmed.has(asset.id)) {
         const href = p.hrefs.get(asset.key);
         if (href) files.saveLater(p, asset, href);
       }

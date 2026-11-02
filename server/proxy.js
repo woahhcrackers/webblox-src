@@ -3,10 +3,11 @@ const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS, ROBLOX_HOST, COOKIE_HOST, CDN_
 const { clientId, markDelivered } = require('./delivered');
 const { cookieHeader, storeCookies } = require('./session');
 const { handleGameJoin, launcherJoin } = require('./join');
-const { proxyStats, inflight, CACHEABLE_HOST, BATCH_PATH, USERS_PATH, proxyCacheKey, proxyCacheTtl, proxyCacheGet, browserCacheControl, sendProxied, proxyCacheSet, retireServed } = require('./proxy-cache');
+const { proxyStats, inflight, CACHEABLE_HOST, BATCH_PATH, USERS_PATH, THUMBNAIL_TTL_MS, steadyApiTtl, isThumbnailBatch, proxyCacheKey, proxyCacheTtl, proxyCacheGet, browserCacheControl, sendProxied, proxyCacheSet, retireServed } = require('./proxy-cache');
 const { prefetchLocations, promotePrefetch } = require('./prefetch');
 const { noteBatch, noteAsset } = require('./place-cache');
 const upstream = require('./upstream');
+const { splitEraBatch, eraAssetRequest, readEraAsset } = require('./ui-eras');
 
 const PROXY_PREFIX = '/__proxy__/';
 
@@ -127,6 +128,36 @@ async function recordBatch(client, body, response) {
   try { noteBatch(client, JSON.parse(String(body || '[]')), JSON.parse(text)); } catch {}
 }
 
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const THUMBNAIL_NOT_READY = /"state":"(?!Completed")/;
+const FIRE_AND_FORGET = [
+  [/^ecsv2\.roblox\.com\/(client|timespent)\/pbe$/, 202],
+  [/^ephemeralcounters\.api\.roblox\.com\//, 200],
+];
+let csrfToken = null;
+
+const ERA_ASSET_CACHE = 'public, max-age=604800';
+
+function sendEraAsset(res, file) {
+  const { body, mime } = readEraAsset(file);
+  if (ASSET_LOG) console.log(`[ui-era] served ${file}`);
+  res.writeHead(200, { 'Content-Type': mime, 'Content-Length': body.length, 'Cache-Control': ERA_ASSET_CACHE, ...ISOLATION_HEADERS });
+  res.end(body);
+}
+
+function sendEraBatch(res, answers) {
+  const body = Buffer.from(JSON.stringify(answers));
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, ...ISOLATION_HEADERS });
+  res.end(body);
+}
+
+async function mergeEraBatch(res, local, response) {
+  const text = await readText(response);
+  let answers = [];
+  try { answers = JSON.parse(text); } catch {}
+  sendEraBatch(res, local.concat(Array.isArray(answers) ? answers : []));
+}
+
 async function handleProxy(req, res, targetUrl) {
   let url;
   try { url = new URL(targetUrl); } catch {
@@ -137,6 +168,11 @@ async function handleProxy(req, res, targetUrl) {
   if (/(^|\.)localhost$/i.test(url.hostname)) {
     res.writeHead(204, ISOLATION_HEADERS);
     res.end();
+    return;
+  }
+  const eraAsset = req.method === 'GET' ? eraAssetRequest(req, url) : null;
+  if (eraAsset) {
+    sendEraAsset(res, eraAsset);
     return;
   }
   const isRoblox = ROBLOX_HOST.test(url.hostname);
@@ -154,13 +190,37 @@ async function handleProxy(req, res, targetUrl) {
     if (!body.length) body = undefined;
   }
 
+  let eraLocal = null;
+  if (req.method === 'POST' && BATCH_PATH.test(url.pathname)) {
+    const split = splitEraBatch(req, url, body);
+    if (split) {
+      if (!split.rest.length) {
+        sendEraBatch(res, split.local);
+        return;
+      }
+      eraLocal = split.local;
+      body = Buffer.from(JSON.stringify(split.rest));
+    }
+  }
+  const routeKey = url.hostname + url.pathname;
+  const quick = req.method === 'POST' && FIRE_AND_FORGET.find(([pattern]) => pattern.test(routeKey));
+  if (quick) {
+    res.writeHead(quick[1], { 'Content-Length': 0, ...ISOLATION_HEADERS });
+    res.end();
+    upstream.request(url, { method: req.method, headers, body }).catch(() => {});
+    return;
+  }
+  const writes = WRITE_METHODS.has(req.method) && COOKIE_HOST.test(url.hostname);
+  if (writes && csrfToken && !headers['x-csrf-token']) headers['x-csrf-token'] = csrfToken;
+  const sendResponse = (response, entry, label) => (eraLocal ? mergeEraBatch(res, eraLocal, response) : sendProxied(req, res, response, entry, label));
+
   if (PROXY_LOG) console.log(`[proxy] ${route}`);
 
   const cacheKey = proxyCacheKey(req.method, url, targetUrl, body);
   if (cacheKey) {
     const hit = proxyCacheGet(cacheKey);
     if (hit) {
-      await sendProxied(req, res, hit, hit, 'hit');
+      await sendResponse(hit, hit, 'hit');
       if (isAsset) delivered(client, url, hit, hit);
       if (req.method === 'POST' && BATCH_PATH.test(url.pathname)) recordBatch(client, body, hit);
       if (PROXY_LOG) console.log(`[proxy] ⇒ hit ${route} ${elapsed()}`);
@@ -192,7 +252,7 @@ async function handleProxy(req, res, targetUrl) {
       await pending;
       const shared = proxyCacheGet(cacheKey);
       if (shared) {
-        await sendProxied(req, res, shared, shared, 'coalesced');
+        await sendResponse(shared, shared, 'coalesced');
         if (isAsset) delivered(client, url, shared, shared);
         if (req.method === 'POST' && BATCH_PATH.test(url.pathname)) recordBatch(client, body, shared);
         if (PROXY_LOG) console.log(`[proxy] ⇒ coalesced ${route} ${elapsed()}`);
@@ -207,8 +267,14 @@ async function handleProxy(req, res, targetUrl) {
 
   const started = performance.now();
   try {
-    const up = await upstream.request(url, { method: req.method, headers, body });
+    let up = await upstream.request(url, { method: req.method, headers, body });
     if (up.cookies.length) storeCookies(up.cookies);
+    if (writes && up.status === 403 && up.headers['x-csrf-token']) {
+      csrfToken = up.headers['x-csrf-token'];
+      headers['x-csrf-token'] = csrfToken;
+      up = await upstream.request(url, { method: req.method, headers, body });
+      if (up.cookies.length) storeCookies(up.cookies);
+    }
 
     const encoding = upstream.contentEncoding(up.headers);
     const data = up.body;
@@ -228,10 +294,12 @@ async function handleProxy(req, res, targetUrl) {
     }
     const isBatch = up.status === 200 && req.method === 'POST' && BATCH_PATH.test(url.pathname);
     const isUsers = up.status === 200 && USERS_PATH.test(url.pathname);
-    const text = isBatch || (cacheKey && isUsers) ? await readText(response) : null;
+    const isThumbnails = up.status === 200 && isThumbnailBatch(req.method, url, body);
+    const text = isBatch || isThumbnails || (cacheKey && isUsers) ? await readText(response) : null;
     let entry = null;
     if (cacheKey) {
-      let ttl = proxyCacheTtl(req.method, up.headers);
+      let ttl = steadyApiTtl(req.method, url) || proxyCacheTtl(req.method, up.headers);
+      if (isThumbnails) ttl = THUMBNAIL_NOT_READY.test(text || '"state":"') ? 0 : THUMBNAIL_TTL_MS;
       // Batch lookups answer 200 even when individual assets are refused (moderated). Keep
       // those for a minute only: an approval or retry should not stay stale for ten.
       if (text && text.includes('"errors"')) ttl = Math.min(ttl, 60 * 1000);
@@ -249,7 +317,7 @@ async function handleProxy(req, res, targetUrl) {
       }
     }
 
-    await sendProxied(req, res, response, entry, null);
+    await sendResponse(response, entry, null);
     if (isAsset && up.status === 200) delivered(client, url, entry, response);
   } catch (err) {
     console.error('[proxy]', route, '-', err.message);

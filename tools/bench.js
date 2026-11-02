@@ -17,10 +17,8 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const BASE = path.join(__dirname, '..');
-const BUILD_ID = '038e4bd621bee962e64ed84fac16608407267adc';
-const ENGINE_VERSION = 'version-75f1039cb4964863';
-const ENGINE_DIR = path.join(BASE, 'public', 'setup.rbxcdn.com', 'webclient', `${ENGINE_VERSION}-RobloxWebClient`);
-const WASM_URL = `/${BUILD_ID}/assets/webclient/WebClient.wasm`;
+const ENGINE_DIR = path.join(BASE, 'public', 'engine');
+const WASM_URL = '/engine/WebClient.wasm';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -122,7 +120,7 @@ function assetList(limit) {
       let size = 0;
       try { size = fs.statSync(path.join(dir, e.name)).size; } catch { continue; }
       if (size > 2 * 1024 * 1024) continue;
-      out.push(`/${BUILD_ID}/assets/webclient/${rel}`);
+      out.push(`/engine/${rel}`);
     }
   };
   walk(ENGINE_DIR, '');
@@ -309,7 +307,7 @@ async function caseProxyAssets(upstreamPort, count, concurrency) {
 
 async function caseColdStart() {
   const page = await request('/?launcher=roblox', { headers: { 'Accept-Encoding': 'gzip' } });
-  const meta = await request(`/${BUILD_ID}/assets/webclient/WebClient.metadata.json`, { headers: { 'Accept-Encoding': 'gzip' } });
+  const meta = await request('/engine/WebClient.metadata.json', { headers: { 'Accept-Encoding': 'gzip' } });
   return { pageMs: +page.ms.toFixed(1), metadataMs: +meta.ms.toFixed(1) };
 }
 

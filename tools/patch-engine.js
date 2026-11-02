@@ -8,6 +8,8 @@ const { blake2b } = require('./blake2b');
 const { encodeForRoblox, COMPILE_FLAGS } = require('./luau-bytecode');
 
 const ROOT = path.join(__dirname, '..');
+const { ENGINE_VERSION } = require('../server/config');
+
 const PATCHED_VERSION = 'version-75f1039cb4964863';
 
 const args = process.argv.slice(2);
@@ -21,13 +23,11 @@ const LOGO = path.resolve(argValue('--logo') || path.join(ROOT, 'art', 'new logo
 function findBundle() {
   const given = argValue('--bundle');
   if (given) return path.resolve(given);
-  const base = path.join(ROOT, 'public', 'setup.rbxcdn.com', 'webclient');
-  const dirs = fs.readdirSync(base).filter(d => d.endsWith('-RobloxWebClient'));
-  if (dirs.length !== 1) throw new Error(`expected one engine bundle in ${base}, found ${dirs.length}; pass --bundle <dir>`);
-  return path.join(base, dirs[0]);
+  return path.join(ROOT, 'public', 'engine');
 }
 
 const BUNDLE = findBundle();
+const BUNDLE_VERSION = argValue('--bundle') ? path.basename(BUNDLE) : ENGINE_VERSION;
 const results = [];
 const report = (name, status, detail = '') => results.push({ name, status, detail });
 
@@ -170,7 +170,7 @@ const WORDMARK_BOXES = [
 
 function patchWordmarkSprites() {
   const name = 'Home header wordmark sprites';
-  if (!BUNDLE.includes(PATCHED_VERSION)) return report(name, 'FAILED', `sprite positions were measured on ${PATCHED_VERSION}; re-derive them for this engine`);
+  if (BUNDLE_VERSION !== PATCHED_VERSION) return report(name, 'FAILED', `sprite positions were measured on ${PATCHED_VERSION}; re-derive them for this engine`);
   if (!fs.existsSync(LOGO)) return report(name, 'FAILED', `logo source not found: ${LOGO}`);
   const logo = logoCoverage();
   let changed = 0;
@@ -456,6 +456,10 @@ const REQUIRED_FLAGS = {
   FIntTM2NotSupportedUserMask: '1049238',
   FFlagSmoothClusterUseTextureArrays: 'True',
   FFlagRenderLightIndexTexture2D: 'False',
+  DFFlagRenderShadowMapInvertChartProcessingOrder: 'True',
+  FFlagRenderFixCullHandleTransfer: 'True',
+  FFlagShadowFValuesEnabled: 'True',
+  FFlagTerrainShadowSkirtMainCamera: 'True',
   FIntGLESUboBufferPaddingBytes: '16384',
   FIntTextureCompositorActiveJobs: '4',
   DFIntTextureCompositorActiveJobs: '4',
@@ -520,7 +524,8 @@ function patchWording() {
 }
 
 const WEBCLIENT = [
-  ['function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var r=1,t=0;e.port1.onmessage=async function(){var n=performance.now()-t;n<r&&await new Promise(function(a){setTimeout(a,r-n)}),t=performance.now();try{await l._main_loop_iteration()}catch(a){console.error("main_loop_iteration threw",a)}e.port2.postMessage(0)},e.port2.postMessage(0)}}', 'function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var b=!1,t=0,f=typeof requestAnimationFrame=="function"&&typeof document!="undefined";async function k(){if(b)return;b=!0;try{await l._main_loop_iteration()}catch(a){console.error("main_loop_iteration threw",a)}t=performance.now(),b=!1}function d(){requestAnimationFrame(d),k()}e.port1.onmessage=function(){(!f||document.hidden||performance.now()-t>100)&&k(),setTimeout(function(){e.port2.postMessage(0)},16)},f&&requestAnimationFrame(d),e.port2.postMessage(0)}}', 1],
+  ['function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var r=1,t=0;e.port1.onmessage=async function(){var n=performance.now()-t;n<r&&await new Promise(function(a){setTimeout(a,r-n)}),t=performance.now();try{await l._main_loop_iteration()}catch(a){console.error("main_loop_iteration threw",a)}e.port2.postMessage(0)},e.port2.postMessage(0)}}', 'function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var b=!1,t=0,f=typeof requestAnimationFrame=="function"&&typeof document!="undefined";async function k(){if(b||window.__webbloxFrameHold&&window.__webbloxFrameHold(k))return;b=!0;var s=performance.now();Ze.fresh&&Ze.fresh();var g=window.__webgpuGL;g&&(g.inIteration=!0);try{await l._main_loop_iteration()}catch(a){console.error("main_loop_iteration threw",a)}g&&g.frameEnd();t=performance.now(),b=!1;window.__webbloxFrameLate&&window.__webbloxFrameLate(t-s,k)}function d(){requestAnimationFrame(d),k()}e.port1.onmessage=function(){(!f||document.hidden||performance.now()-t>100)&&k(),setTimeout(function(){e.port2.postMessage(0)},16)},f&&requestAnimationFrame(d),e.port2.postMessage(0)}}', 1],
+  ['Ze=()=>performance.timeOrigin+performance.now()', 'Ze=typeof document=="undefined"?()=>performance.timeOrigin+performance.now():((e,n=0,c=0,f=()=>(n++&15)==0?c=e+performance.now():c)=>(f.fresh=()=>{n=0},f))(performance.timeOrigin)', 1],
   ['console.log("[WebView JS] Setting iframe src to:",s),D.src=s', 'console.log("[WebView JS] Setting iframe src to:",s),D.src=window.__webbloxWebViewUrl?window.__webbloxWebViewUrl(s):s', 1],
 ];
 

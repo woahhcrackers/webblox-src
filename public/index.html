@@ -52,6 +52,12 @@
         else console.warn('[local] ?mode=node needs the Node server; serving from a static host, so wisp it is');
       }
       window.WEBLOX_MODE = mode;
+      var opened = new URLSearchParams(location.search);
+      if (mode === 'wisp' && !opened.has('placeId') && !opened.has('launcher') && !opened.has('flag')) {
+        window.stop();
+        location.replace('/launcher/' + location.search + location.hash);
+        return;
+      }
       var framePrefix = mode === 'node' ? '/__proxy__/' : '/__frame__/';
       window.__webbloxWebViewUrl = function (url) {
         return /^https?:\/\//i.test(url) ? location.origin + framePrefix + url : url;
@@ -133,7 +139,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WebBlox</title>
-  <link rel="icon" type="image/svg+xml" href="/038e4bd621bee962e64ed84fac16608407267adc/assets/favicon.svg" />
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #18191c; }
@@ -170,21 +176,51 @@
 
     @font-face {
       font-family: 'Builder Sans';
-      src: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Regular.otf') format('opentype');
+      src: url('/assets/loading/BuilderSans-Regular.otf') format('opentype');
       font-weight: 400;
     }
     @font-face {
       font-family: 'Builder Sans';
-      src: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Medium.otf') format('opentype');
+      src: url('/assets/loading/BuilderSans-Medium.otf') format('opentype');
       font-weight: 500;
     }
     @font-face {
       font-family: 'Builder Sans';
-      src: url('/play.roblox.com/038e4bd621bee962e64ed84fac16608407267adc/assets/loading/BuilderSans-Bold.otf') format('opentype');
+      src: url('/assets/loading/BuilderSans-Bold.otf') format('opentype');
       font-weight: 700;
     }
   </style>
   <link rel="stylesheet" href="/launcher/roblox-loader.css">
+  <link rel="stylesheet" href="/launcher/tilt-loader.css">
+  <link rel="stylesheet" href="/launcher/loader-2016.css">
+  <link rel="stylesheet" href="/launcher/loader-2020.css">
+  <link rel="stylesheet" href="/launcher/loader-2014.css">
+  <link rel="stylesheet" href="/launcher/loader-client.css">
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const variants = {
+        tilt: ['standard', 'pioneer'],
+        classic: ['web', 'client-2023', 'client-2022'],
+        2014: ['standard'],
+        2016: ['standard', 'console'],
+        2020: ['thumbnail', 'icon', 'white'],
+      };
+      root.dataset.loader = 'tilt';
+      root.dataset.loaderVariant = variants.tilt[0];
+      try {
+        const saved = localStorage.getItem('webblox.launcher.loader');
+        const loader = variants[saved] ? saved : 'tilt';
+        const variant = localStorage.getItem('webblox.launcher.loader' + loader);
+        root.dataset.loader = loader;
+        root.dataset.loaderVariant = variants[loader].includes(variant) ? variant : variants[loader][0];
+        const era = localStorage.getItem('webblox.launcher.uiEra');
+        document.cookie = era && /^[a-z0-9-]+$/.test(era)
+          ? `webblox_ui_era=${era}; Path=/; SameSite=Strict`
+          : 'webblox_ui_era=; Path=/; Max-Age=0; SameSite=Strict';
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <div id="input-container">
@@ -254,9 +290,21 @@
           ? location.origin + '/__proxy__/' + url
           : url;
 
-        window.__webbloxExit = () => location.replace(new URLSearchParams(location.search).get('launcher') === 'roblox' ? '/?launcher=roblox' : '/');
+        window.__webbloxExit = () => {
+          const current = new URLSearchParams(location.search);
+          const next = new URLSearchParams();
+          if (current.get('launcher') === 'roblox') next.set('launcher', 'roblox');
+          for (const name of ['mode', 'wisp']) if (current.has(name)) next.set(name, current.get(name));
+          const query = next.toString();
+          location.replace(query ? '/?' + query : '/');
+        };
       })();
     </script>
+    <script src="/launcher/tilt-loader.js"></script>
+    <script src="/launcher/loader-2016.js"></script>
+    <script src="/launcher/loader-2020.js"></script>
+    <script src="/launcher/loader-2014.js"></script>
+    <script src="/launcher/loader-client.js"></script>
   </div>
 
   <div class="emscripten" hidden>
@@ -266,6 +314,9 @@
 
   <!-- Must run before WasmPlayer.js: the game's WebGL context is created there and its
        attributes cannot be changed afterwards. See js/perf.js for the switches. -->
+  <script src="/js/gl-webgpu-key.js"></script>
+  <script src="/js/gl-webgpu.js"></script>
+  <script src="/js/gl-trace.js"></script>
   <script src="/js/perf.js"></script>
   <script src="/js/gl-origin.js"></script>
   <script src="/js/vertex-state.js"></script>
@@ -275,15 +326,48 @@
   <script src="/js/executor-overlay.js"></script>
 
   <script>
+    (() => {
+      const RETRY_KEY = 'webblox.joinRetries';
+      const MAX_RETRIES = 3;
+      const STABLE_MS = 90000;
+      const retry = () => {
+        const used = Number(sessionStorage.getItem(RETRY_KEY) || 0);
+        if (used >= MAX_RETRIES) return;
+        sessionStorage.setItem(RETRY_KEY, String(used + 1));
+        console.warn(`[local] Could not reach the game server, rejoining (${used + 1} of ${MAX_RETRIES})`);
+        setTimeout(() => location.reload(), 1500 * (used + 1));
+      };
+      const warn = console.warn;
+      let retrying = false;
+      console.warn = function (...args) {
+        if (!retrying && typeof args[0] === 'string' && args[0].includes('Failed to start network client')) {
+          retrying = true;
+          retry();
+        }
+        return warn.apply(this, args);
+      };
+      setTimeout(() => {
+        if (!retrying) sessionStorage.removeItem(RETRY_KEY);
+      }, STABLE_MS);
+    })();
+
     const SETTINGS_KEY = 'webblox.settings';
     const SETTINGS_VERSION = 2;
-    const DEFAULT_SETTINGS = { v: SETTINGS_VERSION, fps: 60, resolution: 100, mesh: -1, msaa: '1', grass: true, ui: 'sharp', distance: 0 };
+    const DEFAULT_SETTINGS = { v: SETTINGS_VERSION, fps: 60, resolution: 100, mesh: -1, msaa: '1', grass: true, ui: 'sharp', distance: 0, quality: -1, renderer: 'webgpu' };
     const PERFORMANCE_PRESET = { fps: 60, resolution: 75, mesh: 0, msaa: '1', grass: false, ui: 'standard' };
     const FULL_RESOLUTION = 200;
     const interfaceScale = settings => {
       const dpr = window.devicePixelRatio || 1;
       if (settings.resolution === FULL_RESOLUTION) return dpr >= 2 ? 1.99 / dpr : 1;
       return settings.ui === 'standard' && dpr > 1 ? 1 / dpr : 1;
+    };
+    const starWidth = settings => {
+      const dpr = window.devicePixelRatio || 1;
+      const forced = parseFloat(new URLSearchParams(location.search).get('renderScale'));
+      const ratio = dpr * (forced > 0 ? forced : interfaceScale(settings));
+      const scene = ratio >= 2 ? ratio / 2 : ratio;
+      const dynamic = settings.resolution > 0 && settings.resolution < 100 ? settings.resolution / 100 : 1;
+      return Math.max(1, 2 * scene * dynamic / dpr);
     };
     const VIEW_DISTANCE_FLAGS = [
       null,
@@ -339,7 +423,7 @@
         const data = await res.json();
         let local = {};
         try {
-          const own = await fetchWithoutSettings('/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/WebFlags.json', { cache: 'no-cache' });
+          const own = await fetchWithoutSettings('/engine/WebFlags.json', { cache: 'no-cache' });
           if (own.ok) local = (await own.json()).applicationSettings || {};
         } catch (e) {}
         const urlFlags = {};
@@ -365,8 +449,10 @@
           url.searchParams.delete('renderScale');
           history.replaceState(null, '', url);
         }
-        const scale = interfaceScale(loadSettings());
+        const settings = loadSettings();
+        const scale = interfaceScale(settings);
         if (!url.searchParams.has('renderScale') && scale < 1) window.__webbloxRenderScale = String(+scale.toFixed(4));
+        window.__webbloxStarWidth = starWidth(settings);
       } catch (err) {
         console.warn('[local] renderScale adjustment failed:', err);
       }
@@ -504,6 +590,7 @@
           if (wispOverride && /^wss?:\/\//i.test(wispOverride)) window.COBALT_WISP_URLS = [wispOverride];
           if (window.CobaltIframe) window.CobaltIframe.wispUrl = (window.COBALT_WISP_URLS || [])[0];
           await loadScript('/js/upstream.js');
+          await window.webbloxSessionReady;
         } catch (err) {
           console.error('[local] wisp transport failed to load:', err);
           return;
@@ -513,7 +600,7 @@
       window.robloxWasmHostConfig = {
         server: 'prod',
         useCdnBinary: false,
-        workerStubUrl: '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/stub.js'
+        workerStubUrl: '/engine/stub.js'
       };
 
       var version = 'version-75f1039cb4964863';
@@ -524,9 +611,26 @@
         cachedAt: Date.now()
       }));
 
+      if (window.__webbloxWebGPU) {
+        startupStep = 'webgpu';
+        try {
+          window.__webgpuOnFailure = reason => {
+            console.warn('[local] WebGPU failed, using WebGL:', reason);
+            try { sessionStorage.setItem('webblox.webgpuFailed', String(reason).slice(0, 300)); } catch (e) {}
+            const fallback = new URL(location.href);
+            fallback.searchParams.set('renderer', 'webgl');
+            location.replace(fallback);
+          };
+          await window.__webgpuReady(document.getElementById('canvas'), {}, { facade: true });
+        } catch (err) {
+          window.__webgpuOnFailure(err);
+          return;
+        }
+      }
+
       startupStep = 'engine files';
       var script = document.createElement('script');
-      script.src = '/038e4bd621bee962e64ed84fac16608407267adc/assets/webclient/WasmLoader.js';
+      script.src = '/engine/WasmLoader.js';
       document.body.appendChild(script);
     })();
   </script>

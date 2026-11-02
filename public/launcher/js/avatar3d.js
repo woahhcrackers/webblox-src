@@ -1,6 +1,24 @@
 import * as THREE from '../vendor/three.module.js';
-import { api } from './core.js';
+import { api, wantsRoom } from './core.js';
+import { loadRoom } from './avatar-room.js';
 
+const UP = new THREE.Vector3(0, 1, 0);
+const ROOM_FACING = Math.PI / 2;
+const ROOM_FAR = 500;
+const ROOM_NEAR = 0.5;
+const ROOM_FOV = 50;
+const ROOM_MIN_ZOOM = 5;
+const ROOM_MAX_ZOOM = 35;
+const ROOM_FOCUS_SCALE = 0.4;
+const ROOM_ZOOM_RATIO = 6.188;
+const ROOM_CATEGORY_ZOOM = 8.5;
+const ROOM_CENTER_SCALE = -0.4;
+const ROOM_CENTER_OFFSET = 40;
+const ROOM_BASE_TOP_BAR = 64;
+const ROOM_TOP_BAR = 104;
+const ROOM_SCREEN_HEIGHT = 844;
+const ROOM_SCREEN_VISIBLE = 0.69;
+const ROOM_MAX_TILT = 0.11344640137963143;
 const MDR_RANGE = '4.0';
 const BLOOM_THRESHOLD = '2.0';
 const BLOOM_INTENSITY = '1.0';
@@ -680,7 +698,7 @@ function installGlow(scene) {
 }
 
 class AvatarControls {
-  constructor(camera, element, data) {
+  constructor(camera, element, data, spin = null) {
     this.object = camera;
     this.element = element;
     this.autoRotate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -707,6 +725,11 @@ class AvatarControls {
     const { position, direction } = data.camera;
     camera.position.set(position.x, position.y, position.z);
     camera.lookAt(new THREE.Vector3(position.x, position.y, position.z).sub(new THREE.Vector3(direction.x, direction.y, direction.z)));
+    this.spin = spin;
+    if (spin) {
+      this.autoRotate = false;
+      this.center = this.target.clone().setY(0);
+    }
     this.listeners = new AbortController();
     const { signal } = this.listeners;
     element.addEventListener('contextmenu', event => event.preventDefault(), { signal });
@@ -718,6 +741,17 @@ class AvatarControls {
     element.addEventListener('keydown', event => this.keyDown(event), { signal });
     document.addEventListener('mousemove', event => this.mouseMove(event), { signal });
     document.addEventListener('mouseup', () => this.mouseUp(), { signal });
+    this.update();
+  }
+
+  frameRoom(floor, height) {
+    this.center.copy(this.target).setY(0);
+    this.target.copy(floor).setY(floor.y + height * ROOM_FOCUS_SCALE);
+    this.object.fov = ROOM_FOV;
+    this.roomRadius = ROOM_CATEGORY_ZOOM + height * ROOM_FOCUS_SCALE * ROOM_ZOOM_RATIO;
+    const center = ROOM_CENTER_SCALE + (2 * (ROOM_CENTER_OFFSET + ROOM_TOP_BAR - ROOM_BASE_TOP_BAR)) / ROOM_SCREEN_HEIGHT;
+    this.roomPitch = Math.atan(Math.tan((ROOM_FOV / 2) * (Math.PI / 180)) * center);
+    this.maxRadius = this.roomRadius;
     this.update();
   }
 
@@ -745,6 +779,7 @@ class AvatarControls {
   }
 
   pan(x, y) {
+    if (this.spin) return;
     const { width, height } = this.size();
     const distance = this.object.position.clone().sub(this.target).length() * Math.tan((this.object.fov / 2) * Math.PI / 180);
     this.panOffset.add(new THREE.Vector3().setFromMatrixColumn(this.object.matrix, 0).multiplyScalar(-(2 * x * distance) / width));
@@ -855,6 +890,18 @@ class AvatarControls {
   }
 
   update() {
+    if (this.spin) {
+      this.spin.rotation.y -= this.sphericalDelta.theta;
+      this.spin.position.copy(this.center).sub(this.center.clone().applyAxisAngle(UP, this.spin.rotation.y));
+      this.sphericalDelta.set(0, 0, 0);
+      this.roomRadius = Math.max(ROOM_MIN_ZOOM, Math.min(this.maxRadius, this.roomRadius * this.scale));
+      this.scale = 1;
+      const zoom = Math.min(Math.max((this.roomRadius - ROOM_MIN_ZOOM) / (ROOM_MAX_ZOOM - ROOM_MIN_ZOOM), 0), 1);
+      this.object.position.copy(this.target).add(new THREE.Vector3(0, this.roomRadius * Math.tan(zoom * ROOM_MAX_TILT), -this.roomRadius));
+      this.object.lookAt(this.target);
+      this.object.rotateX(this.roomPitch);
+      return;
+    }
     const offset = this.object.position.clone().sub(this.target);
     this.spherical.setFromVector3(offset);
     if (this.autoRotate && this.state === STATE.NONE) this.sphericalDelta.theta -= (2 * Math.PI / 60 / 60) * this.autoRotateSpeed;
@@ -882,7 +929,7 @@ export async function thumbnail3d(url, previous) {
   return { url: meta.imageUrl, data: await api(meta.imageUrl) };
 }
 
-export async function mountAvatar3d(container, data) {
+export async function mountAvatar3d(container, data, options = {}) {
   const [mtlText, objText] = await Promise.all([data.mtl?.trim() ? fetchText(data.mtl) : null, fetchText(data.obj)]);
   const materials = mtlText === null ? null : new Materials(parseMtl(mtlText));
   const { group, hasGlow } = parseObj(objText, materials);
@@ -892,6 +939,7 @@ export async function mountAvatar3d(container, data) {
   const size = () => [container.offsetWidth, container.offsetHeight];
   const camera = new THREE.PerspectiveCamera(data.camera.fov ?? 70, size()[0] / size()[1], 0.1, Math.max(4 * new THREE.Vector3(max.x, max.y, max.z).length(), 1000));
   const scene = new THREE.Scene();
+  const roomed = options.room && wantsRoom() ? await loadRoom().catch(() => null) : null;
   scene.add(new THREE.AmbientLight(8882048));
   const key = new THREE.DirectionalLight(0xacacac);
   key.position.set(-0.671597898, 0.671597898, 0.312909544).normalize();
@@ -899,15 +947,34 @@ export async function mountAvatar3d(container, data) {
   const fill = new THREE.DirectionalLight(4473924);
   fill.position.copy(key.position).negate().normalize();
   scene.add(fill);
+  let floor = null;
+  if (roomed) {
+    const { min } = data.aabb;
+    floor = new THREE.Vector3((min.x + max.x) / 2, min.y, (min.z + max.z) / 2);
+    roomed.room.position.copy(floor);
+    roomed.room.rotation.y = ROOM_FACING;
+    scene.add(roomed.room);
+    scene.background = new THREE.Color(1, 1, 1);
+    camera.near = ROOM_NEAR;
+    camera.far = Math.max(camera.far, ROOM_FAR);
+    camera.updateProjectionMatrix();
+  }
   scene.add(camera);
   scene.add(group);
   const releaseGlow = hasGlow ? installGlow(scene) : null;
-  const controls = new AvatarControls(camera, container, data);
+  const controls = new AvatarControls(camera, container, data, roomed ? group : null);
+  if (floor) controls.frameRoom(floor, max.y - data.aabb.min.y);
   const applySize = () => {
     const [width, height] = size();
     if (!width || !height) return;
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    if (floor) {
+      const screen = height / ROOM_SCREEN_VISIBLE;
+      camera.aspect = width / screen;
+      camera.setViewOffset(width, screen, 0, 0, width, height);
+    } else {
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+    }
     renderer.setSize(width, height);
   };
   applySize();
@@ -924,6 +991,7 @@ export async function mountAvatar3d(container, data) {
     observer.disconnect();
     controls.dispose();
     releaseGlow?.();
+    roomed?.dispose();
     group.traverse(node => {
       if (!node.isMesh) return;
       node.geometry?.dispose();
@@ -944,7 +1012,9 @@ export async function mountAvatar3d(container, data) {
       return;
     }
     controls.update();
+    roomed?.advance();
     renderer.render(scene, camera);
+    roomed?.bloom(renderer, scene, camera);
     frame = requestAnimationFrame(tick);
   };
   return { canvas, start: tick, dispose };

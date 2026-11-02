@@ -2,14 +2,15 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const { BASE, PUBLIC_DIR, BUILD_ID, PLAY_DIR, ENGINE_DIR, WEBCLIENT_PREFIX, INDEX_FILE } = require('./config');
+const { BASE, PUBLIC_DIR, ASSETS_DIR, ENGINE_DIR, ENGINE_URL, INDEX_FILE } = require('./config');
 const { ISOLATION_HEADERS, hasToken, tokenCookie } = require('./shared');
 const { clientId, newClientCookie } = require('./delivered');
 const { leavePlace } = require('./place-cache');
+const { eraFile, eraMetadata, requestEra, eraList } = require('./ui-eras');
 
 // Dropped in as a preload so the 30 MB compressed engine download starts during HTML parse
 // instead of after settings, locale and the join script have all been fetched.
-const WASM_URL = `${WEBCLIENT_PREFIX}WebClient.wasm`;
+const WASM_URL = `${ENGINE_URL}WebClient.wasm`;
 
 // The page ships two transports and must know which one is live before it loads anything.
 // Only the thing serving the HTML can answer that at parse time, so the Node path marks
@@ -70,6 +71,18 @@ const XHR_INTERCEPTOR = `
   var origin = self.location ? self.location.origin : '';
   if (!origin) try { origin = new URL(self.location.href).origin; } catch {}
   var proxyPrefix = origin + '/__proxy__/';
+  var eraTag = '';
+  try {
+    var eraRequest = new XMLHttpRequest();
+    eraRequest.open('GET', origin + '/__uiera', false);
+    eraRequest.send();
+    if (eraRequest.status === 200 && eraRequest.responseText) eraTag = '?uiera=' + encodeURIComponent(eraRequest.responseText);
+  } catch {}
+  var eraAsset = /\\/(ExtraContent\\/LuaPackages|ExtraContent\\/textures|content\\/textures\\/ui)\\//i;
+  function tagged(url) {
+    if (!eraTag || typeof url !== 'string' || url.indexOf('?') >= 0 || !eraAsset.test(url)) return url;
+    return url + eraTag;
+  }
   function isCrossOrigin(url) {
     if (!url) return false;
     try {
@@ -81,6 +94,7 @@ const XHR_INTERCEPTOR = `
     var _xhrOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function(method, url) {
       if (typeof url === 'string' && isCrossOrigin(url)) arguments[1] = proxyPrefix + url;
+      else arguments[1] = tagged(url);
       return _xhrOpen.apply(this, arguments);
     };
   }
@@ -92,6 +106,8 @@ const XHR_INTERCEPTOR = `
         var newUrl = proxyPrefix + url;
         if (typeof input === 'string') arguments[0] = newUrl;
         else if (input && typeof input === 'object') arguments[0] = new Request(newUrl, input);
+      } else if (typeof input === 'string') {
+        arguments[0] = tagged(input);
       }
       return _fetch.apply(self, arguments);
     };
@@ -165,7 +181,7 @@ function etagFor(stat) {
 }
 
 function cacheableAsset(filePath) {
-  return filePath.startsWith(ENGINE_DIR) || filePath.startsWith(PLAY_DIR);
+  return filePath.startsWith(ENGINE_DIR) || filePath.startsWith(ASSETS_DIR);
 }
 
 function transformBody(filePath, buf) {
@@ -328,7 +344,8 @@ function sendBody(req, res, status, headers, body) {
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 
-async function sendFile(req, res, filePath) {
+async function sendFile(req, res, requestedPath) {
+  const filePath = eraFile(req, requestedPath);
   const stat = statOf(filePath);
   if (!stat) {
     res.writeHead(404, ISOLATION_HEADERS);
@@ -472,7 +489,6 @@ function findBySuffix(urlPath) {
 }
 function indexAll() {
   indexBundle(ENGINE_DIR);
-  indexBundle(path.join(PLAY_DIR, BUILD_ID, 'assets', 'webclient'));
 }
 indexAll();
 const METADATA_FILE = path.join(ENGINE_DIR, 'WebClient.metadata.json');
@@ -492,6 +508,7 @@ let bundleEpoch = null;
 function currentBundleEpoch() {
   if (bundleEpoch) return bundleEpoch;
   const hash = crypto.createHash('sha1');
+  hash.update(XHR_INTERCEPTOR);
   for (const records of basenameIndex.values()) {
     for (const record of records) {
       const st = statOf(record.full);
@@ -584,9 +601,19 @@ function buildPatchedMetadata(filePath) {
   return { body, gzip: zlib.gzipSync(body, { level: 6 }), tag };
 }
 
+function serveUiEra(req, res) {
+  res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
+  res.end(requestEra(req) || '');
+}
+
+function serveUiEras(req, res) {
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...ISOLATION_HEADERS });
+  res.end(JSON.stringify(eraList()));
+}
+
 function serveMetadata(req, res, filePath) {
   patchedMetadata ??= buildPatchedMetadata(filePath);
-  const { body: metaBody, gzip: metaGzip, tag } = patchedMetadata;
+  const { body: metaBody, gzip: metaGzip, tag } = eraMetadata(req, patchedMetadata);
   const etag = `"meta-${tag}"`;
   const headers = {
     'Content-Type': 'application/json',
@@ -626,7 +653,7 @@ function serveLauncher(req, res) {
       return;
     }
     res.writeHead(200, headers);
-    res.end(page);
+    res.end(injectServerMarker(page));
   });
 }
 
@@ -639,24 +666,13 @@ function locateFile(urlPath) {
     return INDEX_FILE;
   }
 
-  if (urlPath.startsWith(WEBCLIENT_PREFIX)) {
-    const rel = urlPath.slice(WEBCLIENT_PREFIX.length);
-    const playFile = path.join(PLAY_DIR, BUILD_ID, 'assets', 'webclient', rel);
-    if (tryFile(playFile)) return playFile;
+  if (urlPath.startsWith(ENGINE_URL)) {
+    const rel = urlPath.slice(ENGINE_URL.length);
     const engineFile = path.join(ENGINE_DIR, rel);
     if (tryFile(engineFile)) return engineFile;
     // Legacy/flattened layouts: content/x.png may live under ExtraContent/ or a different
     // subfolder, so fall back to the best matching filename in the bundle.
     return findBySuffix(rel);
-  }
-
-  if (urlPath.startsWith(`/${BUILD_ID}/`)) {
-    const rel = urlPath.slice(1);
-    const playFile = path.join(PLAY_DIR, rel);
-    if (tryFile(playFile)) return playFile;
-    const enginePrefix = `/${BUILD_ID}/assets/webclient/`;
-    if (urlPath.startsWith(enginePrefix)) return findBySuffix(urlPath.slice(enginePrefix.length));
-    return null;
   }
 
   if (urlPath.split('/').some(seg => seg.startsWith('.'))) return null;
@@ -682,6 +698,8 @@ const fileCacheMB = () => +(fileCacheBytes / 1048576).toFixed(1);
 
 module.exports = { serveLauncher,
   sendFile,
+  serveUiEra,
+  serveUiEras,
   serveMetadata,
   resolveFile,
   missingAssetLog,

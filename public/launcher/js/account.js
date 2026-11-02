@@ -1,4 +1,5 @@
-import { ROBLOX_LAUNCHER, api, button, compact, confirmDialog, el, failed, faces, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, section, send, skeleton, state, tabs, toast, userNames } from './core.js';
+import { ROBLOX_LAUNCHER, forgetWispSession, wispMode, api,button, compact, confirmDialog, el, failed, faces, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, section, send, skeleton, state, tabs, toast, userNames } from './core.js';
+import { loaderPicker, themePicker, uiEraPicker } from './themes.js';
 
 const WEB_PAGES = {
   robux: ['Buy Robux', '/upgrades/robux'],
@@ -26,7 +27,7 @@ const LABELS = {
   phoneNumberDiscoverability: 'Find me by phone number',
   friendSuggestions: 'Friend suggestions',
   contentAgeRestriction: 'Content maturity',
-  themeType: 'Roblox theme',
+  themeType: 'Roblox app theme',
 };
 
 const friendly = value => String(value).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/Plus$/, '+');
@@ -75,12 +76,41 @@ function webLinks(keys) {
   return list;
 }
 
+function connectionRow(href, title, detail) {
+  const row = href ? link('list-row', href) : el('div', 'list-row plain');
+  const text = el('span', 'list-text');
+  text.append(el('strong', '', title), el('span', '', detail));
+  row.append(text);
+  if (href) {
+    const glyph = el('span', 'list-icon');
+    glyph.append(icon('chevron-large-right'));
+    row.append(glyph);
+  }
+  return row;
+}
+
+function connectionRows() {
+  const rows = el('div', 'list-rows');
+  if (!wispMode) {
+    rows.append(
+      connectionRow('', 'This computer', 'Roblox traffic and your session stay with the WebBlox server on this machine.'),
+      connectionRow('/?mode=wisp', 'Use Wisp mode', 'Connects from this browser through a public relay, with no server needed. You sign in again with your session cookie.'),
+    );
+    return rows;
+  }
+  const relay = window.CobaltIframe?.wispUrl || window.COBALT_WISP_URLS?.[0] || '';
+  rows.append(connectionRow('', 'Wisp mode', `Connected through ${relay ? new URL(relay).host : 'a public relay'}. The relay sees which Roblox servers you reach and how much data moves, not your requests or session.`));
+  if (window.WEBLOX_SERVER) rows.append(connectionRow('/?mode=node', 'Use this computer', 'Goes back to the WebBlox server on this machine.'));
+  return rows;
+}
+
 export async function showSettings(root, params, alive) {
   skeleton(root);
   try {
     const options = await api('https://apis.roblox.com/user-settings-api/v1/user-settings/settings-and-options');
     if (!alive()) return;
-    const parts = [pageHead('Settings', 'These save to your Roblox account right away.')];
+    const parts = [pageHead('Settings'), section('Theme', '', themePicker()), section('Loading screen', '', loaderPicker())];
+    if (!wispMode) parts.push(section('In-game UI', '', uiEraPicker()));
     for (const [title, keys] of SETTING_GROUPS) {
       const rows = keys.map(key => options[key] && settingRow(key, options[key])).filter(Boolean);
       if (rows.length) {
@@ -89,9 +119,7 @@ export async function showSettings(root, params, alive) {
         parts.push(section(title, '', list));
       }
     }
-    parts.push(section('More on Roblox', 'These open Roblox’s own pages.', webLinks(['settings', 'security', 'privacy', 'parental', 'billing'])));
-    const graphics = el('p', 'section-note', 'Graphics settings live in the in-game menu. Press Esc while playing.');
-    parts.push(section('Graphics', '', graphics));
+    parts.push(section('More on Roblox', '', webLinks(['settings', 'security', 'privacy', 'parental', 'billing'])));
     const classic = el('div', 'list-rows');
     const classicRow = link('list-row', ROBLOX_LAUNCHER);
     const classicText = el('span', 'list-text');
@@ -100,7 +128,7 @@ export async function showSettings(root, params, alive) {
     classicIcon.append(icon('chevron-large-right'));
     classicRow.append(classicText, classicIcon);
     classic.append(classicRow);
-    parts.push(section('Launcher', '', classic));
+    parts.push(section('Launcher', '', classic), section('Connection', '', connectionRows()));
     root.replaceChildren(...parts);
   } catch (err) {
     if (alive()) loadFailure(root, err, () => showSettings(root, params, alive));
@@ -197,7 +225,8 @@ export function showWeb(root, { key }) {
   head.append(outside);
   const frame = el('iframe', 'web-frame');
   frame.title = page[0];
-  frame.src = `/__proxy__/${robloxUrl(page[1])}`;
+  frame.sandbox = 'allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox';
+  frame.src = `/${wispMode ? '__frame__' : '__proxy__'}/${robloxUrl(page[1])}`;
   root.replaceChildren(head, frame);
 }
 
@@ -206,13 +235,17 @@ export async function signOut() {
   if (!yes) return;
   try {
     await api('https://auth.roblox.com/v2/logout', {});
-    try {
-      Object.keys(localStorage).filter(k => k.startsWith('webblox.launcher.')).forEach(k => localStorage.removeItem(k));
-    } catch {}
-    location.href = ROBLOX_LAUNCHER;
   } catch (err) {
-    failed("Sign out didn't work.", err);
+    if (!wispMode || err.status !== 401) {
+      failed("Sign out didn't work.", err);
+      return;
+    }
   }
+  try {
+    Object.keys(localStorage).filter(k => k.startsWith('webblox.launcher.')).forEach(k => localStorage.removeItem(k));
+  } catch {}
+  if (wispMode) forgetWispSession();
+  else location.href = ROBLOX_LAUNCHER;
 }
 
 export async function showAccount(root, params, alive) {
@@ -316,7 +349,7 @@ export async function showAccount(root, params, alive) {
         stack.append(names, about);
         return stack;
       })()),
-      section('Security and password', 'These open Roblox’s own pages.', webLinks(['security', 'privacy'])),
+      section('Security and password', '', webLinks(['security', 'privacy'])),
       section('Blocked people', blockedIds.length ? '' : 'You haven’t blocked anyone.', blockedList),
       section('Session', '', session),
     );

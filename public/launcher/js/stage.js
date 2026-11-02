@@ -1,7 +1,8 @@
-import { button, el, failed, image, toast } from './core.js';
+import { button, el, failed, image, toast, wantsRoom } from './core.js';
 
 const POLL_MS = 1500;
 const POLL_TRIES = 10;
+const ROOM_WAIT_MS = 2500;
 const VIEW_KEY = 'webblox.launcher.avatar3d';
 
 const wants3d = () => {
@@ -20,7 +21,7 @@ const remember = value => {
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-export function previewStage({ src, alt, source3d, source2d, redraw, quiet = false, extras = [] }) {
+export function previewStage({ src, alt, source3d, source2d, redraw, quiet = false, extras = [], room = false }) {
   const node = el('div', 'avatar-frame');
   const picture = image(src, alt);
   const holder = el('div', 'avatar-canvas');
@@ -57,7 +58,7 @@ export function previewStage({ src, alt, source3d, source2d, redraw, quiet = fal
       const latest = await current3d(previous, viewer);
       if (latest) {
         if (mine !== token || !node.isConnected) return false;
-        const next = await viewer.mountAvatar3d(holder, latest.data);
+        const next = await viewer.mountAvatar3d(holder, latest.data, { room });
         if (mine !== token || !node.isConnected) {
           next.dispose();
           return false;
@@ -99,24 +100,30 @@ export function previewStage({ src, alt, source3d, source2d, redraw, quiet = fal
     const mine = ++token;
     is3d = true;
     paint();
+    node.classList.toggle('awaiting-3d', room && wantsRoom());
+    const stopWaiting = setTimeout(() => node.classList.remove('awaiting-3d'), ROOM_WAIT_MS);
     try {
       let done = await load3d(mine, null, POLL_TRIES);
-      if (!done && mine === token && redraw) {
+      if (!done && mine === token && redraw && node.isConnected) {
         await redraw().catch(() => {});
         done = await load3d(mine, null, POLL_TRIES);
       }
-      if (mine !== token || done) return;
+      if (mine !== token || done || !node.isConnected) return;
       stop3d();
       if (!quiet) toast("Roblox hasn't finished the 3D view yet. Try again in a moment.", true);
     } catch (err) {
-      if (mine !== token) return;
+      if (mine !== token || !node.isConnected) return;
       stop3d();
       if (quiet) console.warn('[launcher] 3D preview failed:', err.message);
       else failed("The 3D view didn't load.", err);
+    } finally {
+      clearTimeout(stopWaiting);
+      if (mine === token) node.classList.remove('awaiting-3d');
     }
   };
   const show2d = () => {
     const mine = ++token;
+    node.classList.remove('awaiting-3d');
     stop3d();
     load2d(mine, 1);
   };
@@ -141,7 +148,7 @@ export function previewStage({ src, alt, source3d, source2d, redraw, quiet = fal
       const attempt = () => (is3d ? load3d(mine, shownUrl, POLL_TRIES) : load2d(mine, POLL_TRIES));
       try {
         let done = await attempt();
-        if (!done && mine === token && redraw) {
+        if (!done && mine === token && redraw && node.isConnected) {
           await redraw().catch(() => {});
           done = await attempt();
         }

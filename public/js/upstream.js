@@ -4,6 +4,7 @@
 (() => {
   const JAR_KEY = 'cobalt-cookies';
   const SESSION_DOMAINS = ['roblox.com', 'rbxcdn.com', 'robloxlabs.com'];
+  const SESSION_CHECK_URL = 'https://users.roblox.com/v1/users/authenticated';
   const ROBLOX_HOST = /(^|\.)(roblox\.com|rbxcdn\.com|robloxlabs\.com)$/;
   const SKIP_RESPONSE_HEADERS = new Set([
     'content-encoding', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'set-cookie',
@@ -30,26 +31,44 @@
   const ROBLOSECURITY_PREFIX = '_|WARNING:-DO-NOT-SHARE-THIS.';
   const MARK = '<svg viewBox="157 157 710 710" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M307.201 157.281L157.281 716.799L716.799 866.719L866.719 307.201L307.201 157.281ZM569.242 611.157L412.893 569.242L454.807 412.893L611.219 454.807L569.242 611.157Z"/></svg>';
 
-  const sessionReady = hasSession() ? Promise.resolve() : new Promise(resolve => {
+  function forgetSession() {
+    try {
+      const kept = JSON.parse(localStorage.getItem(JAR_KEY) || '[]').filter(c => c.n !== '.ROBLOSECURITY');
+      localStorage.setItem(JAR_KEY, JSON.stringify(kept));
+    } catch {}
+  }
+
+  async function sessionAccepted() {
+    try {
+      const r = await cb_fetch(SESSION_CHECK_URL, {
+        method: 'GET',
+        headers: { origin: 'https://www.roblox.com', referer: 'https://www.roblox.com/' },
+        redirect: 'follow',
+      });
+      return r.status !== 401;
+    } catch {
+      return true;
+    }
+  }
+
+  const askForSession = expired => new Promise(resolve => {
     const form = document.createElement('form');
     form.className = 'session-prompt';
     form.noValidate = true;
     form.setAttribute('aria-labelledby', 'session-title');
     form.innerHTML =
+      '<header class="session-top">' +
+        '<div class="session-logo" role="img" aria-label="WebBlox">' + MARK + '</div>' +
+        (window.WEBLOX_SERVER ? '<a class="session-switch" href="/?mode=node">Use local server</a>' : '') +
+      '</header>' +
       '<div class="session-body">' +
-        '<div class="loading-wordmark" role="img" aria-label="WebBlox"><div class="loading-mark">' + MARK + '</div></div>' +
-        '<div class="session-panel">' +
-          '<h1 id="session-title">Sign in with your Roblox session</h1>' +
-          '<div class="loading-error-divider" aria-hidden="true"></div>' +
-          '<p class="session-intro">WebBlox needs your .ROBLOSECURITY cookie to play. It stays in this browser and reaches Roblox only over an encrypted connection.</p>' +
-          '<div class="session-field">' +
-            '<label for="session-cookie">.ROBLOSECURITY cookie</label>' +
-            '<input id="session-cookie" name="cookie" type="password" autocomplete="off" spellcheck="false" placeholder="_|WARNING:-DO-NOT-SHARE-THIS…" aria-describedby="session-error">' +
-            '<p class="session-error" id="session-error" role="alert"></p>' +
-          '</div>' +
-          '<button class="session-submit" type="submit">Continue</button>' +
+        '<h1 id="session-title">' + (expired ? 'Your session expired' : 'Sign in') + '</h1>' +
+        '<div class="session-field">' +
+          '<label for="session-cookie">.ROBLOSECURITY</label>' +
+          '<input id="session-cookie" name="cookie" type="password" autocomplete="off" spellcheck="false" aria-describedby="session-error">' +
+          '<p class="session-error" id="session-error" role="alert"></p>' +
         '</div>' +
-        '<p class="session-help">Find it on roblox.com: open developer tools, go to Application, then Cookies, and copy the .ROBLOSECURITY value.</p>' +
+        '<button class="session-submit" type="submit">Sign in</button>' +
       '</div>';
     const input = form.querySelector('input');
     const error = form.querySelector('.session-error');
@@ -62,12 +81,23 @@
       error.textContent = '';
       input.removeAttribute('aria-invalid');
     });
-    form.onsubmit = e => {
+    const submit = form.querySelector('.session-submit');
+    form.onsubmit = async e => {
       e.preventDefault();
       const v = input.value.trim().replace(/^\.ROBLOSECURITY=/, '');
-      if (!v) return fail('Paste your .ROBLOSECURITY value to continue.');
-      if (!v.startsWith(ROBLOSECURITY_PREFIX)) return fail('That is not a .ROBLOSECURITY value. It starts with _|WARNING:-DO-NOT-SHARE-THIS.');
+      if (!v) return fail('Paste your .ROBLOSECURITY value.');
+      if (!v.startsWith(ROBLOSECURITY_PREFIX)) return fail("That isn't a .ROBLOSECURITY value.");
+      submit.disabled = true;
       storeSession(v);
+      const accepted = await sessionAccepted();
+      submit.disabled = false;
+      if (!accepted) {
+        forgetSession();
+        return fail('Roblox rejected that session.');
+      }
+      try {
+        Object.keys(localStorage).filter(key => /^webblox\.launcher\.(home|shell)/.test(key)).forEach(key => localStorage.removeItem(key));
+      } catch {}
       form.remove();
       resolve();
     };
@@ -75,8 +105,21 @@
       document.body.appendChild(form);
       input.focus();
     };
-    document.body ? mount() : addEventListener('DOMContentLoaded', mount);
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = '/launcher/session.css';
+    sheet.onload = sheet.onerror = () => document.body ? mount() : addEventListener('DOMContentLoaded', mount);
+    document.head.appendChild(sheet);
   });
+
+  const sessionReady = (async () => {
+    const saved = hasSession();
+    if (saved && await sessionAccepted()) return;
+    if (saved) forgetSession();
+    await askForSession(saved);
+  })();
+
+  window.webbloxSessionReady = sessionReady;
 
   const spoofNativeUa = headers => {
     const copy = { ...headers };
@@ -272,10 +315,45 @@
     return { status: r.status, statusText: r.statusText, headers: r.headers, body: await r.arrayBuffer() };
   }
 
+  function jarNames(host) {
+    try {
+      return JSON.parse(localStorage.getItem(JAR_KEY) || '[]')
+        .filter(c => host === c.d || (!c.h && host.endsWith('.' + c.d)))
+        .map(c => c.n + '@' + c.d);
+    } catch {
+      return [];
+    }
+  }
+
+  const LAUNCHER_JOIN = /(?:^|;\s*)launcher_join=(\d+):([gp]):([A-Za-z0-9-]+)/;
+
+  function launcherJoin(url, body) {
+    const match = /\/v1\/join-game$/.test(url) && LAUNCHER_JOIN.exec(document.cookie);
+    if (!match) return { url, body };
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(body));
+      if (String(parsed.placeId) !== match[1] || parsed.isTeleport) return { url, body };
+      const server = match[2] === 'g' ? { gameId: match[3] } : { accessCode: match[3] };
+      return {
+        url: url.replace(/\/join-game$/, match[2] === 'g' ? '/join-game-instance' : '/join-private-game'),
+        body: new TextEncoder().encode(JSON.stringify({ ...parsed, ...server })).buffer,
+      };
+    } catch {
+      return { url, body };
+    }
+  }
+
   async function handleGameJoin(url, method, headers, body) {
+    ({ url, body } = launcherJoin(url, body));
     const r = await wisp(url, { method, headers: spoofNativeUa(headers), body });
     let json = null;
     try { json = JSON.parse(new TextDecoder().decode(r.body)); } catch {}
+    console.log('[gamejoin]', url, r.status, JSON.stringify({
+      status: json && json.status,
+      message: json && json.message,
+      hasJoinScript: !!(json && json.joinScript),
+      cookies: jarNames(new URL(url).hostname),
+    }));
     if (r.status === 200 && json && json.joinScript && !json.joinScript.gameFqdn) {
       const fqdn = qdmuxFqdn(json.joinScript);
       if (fqdn) {
@@ -365,4 +443,5 @@
       port.postMessage({ ok: false, error: String(err.message || err) });
     }
   });
+  navigator.serviceWorker.startMessages();
 })();

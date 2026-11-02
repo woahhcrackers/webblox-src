@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  if (new URLSearchParams(location.search).get('ubostream') === '0') return;
+  if (window.__webbloxWebGPU || new URLSearchParams(location.search).get('ubostream') === '0') return;
 
   const proto = WebGL2RenderingContext.prototype;
   const GL = {
