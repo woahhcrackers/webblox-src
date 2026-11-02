@@ -91,7 +91,7 @@
     const tick = ts => {
       scheduled = false;
       if (!capActive || ts - lastRun >= capInterval - 0.75) {
-        lastRun = ts;
+        lastRun = capActive && ts - lastRun < capInterval * 2 ? lastRun + capInterval : ts;
         const run = queue;
         queue = [];
         for (const item of run) {
@@ -134,12 +134,18 @@
 
   {
     const channel = new MessageChannel();
+    const REAL_FRAME_MS = 0.3;
+    const ENGINE_MAX_MS = 1000 / 240;
     let pending = null;
     let slowFrames = 0;
     let lastStart = 0;
     let retryUntil = 0;
+    let due = 0;
     let held = null;
     let heldSince = 0;
+    let timerRun = null;
+    let timerAt = 0;
+    let timerArmed = false;
     channel.port1.onmessage = () => {
       const run = pending;
       pending = null;
@@ -149,30 +155,67 @@
       pending = run;
       channel.port2.postMessage(0);
     };
+    const delayed = (run, ms) => {
+      if (window.scheduler && scheduler.postTask) scheduler.postTask(run, { delay: ms, priority: 'user-blocking' });
+      else setTimeout(run, ms);
+    };
+    const timerChannel = new MessageChannel();
+    const armTimer = () => {
+      timerArmed = false;
+      if (!timerRun) return;
+      const left = timerAt - performance.now();
+      if (left <= 0.2) {
+        const run = timerRun;
+        timerRun = null;
+        run();
+        return;
+      }
+      timerArmed = true;
+      if (left > 1.5) delayed(armTimer, left - 1);
+      else timerChannel.port2.postMessage(0);
+    };
+    timerChannel.port1.onmessage = armTimer;
+    const waitUntil = (at, run) => {
+      timerRun = run;
+      timerAt = at;
+      if (!timerArmed) armTimer();
+    };
+    const pastDisplay = () => !capActive || capInterval < displayMs * 0.9;
     window.__webbloxFrameLate = (ms, run) => {
-      if (!window.__webbloxWebGPU || document.hidden) return;
-      const period = capActive ? capInterval : displayMs;
       const now = performance.now();
-      if (ms >= 1) {
+      const drew = ms >= REAL_FRAME_MS;
+      if (drew) noteFrame(now);
+      if (document.hidden) return;
+      const free = pastDisplay();
+      if (!free && !window.__webbloxWebGPU) {
+        if (drew) lastStart = now - ms;
+        return;
+      }
+      const period = capActive ? capInterval : ENGINE_MAX_MS;
+      if (drew) {
         lastStart = now - ms;
-        retryUntil = Math.max(now, lastStart + period) + 4;
+        due = free && due + period > now - period ? due + period : lastStart + period;
+        retryUntil = Math.max(now, due) + 4;
         slowFrames = ms >= period - 1 ? Math.min(slowFrames + 1, 30) : Math.max(slowFrames - 1, 0);
       }
-      if (!slowFrames) return;
-      const wait = lastStart + period - now;
-      if (wait > 1) {
-        setTimeout(run, wait);
+      if (!free && !slowFrames) return;
+      if (due - now > 0.2) {
+        waitUntil(due, run);
         return;
       }
       if (now < retryUntil) soon(run);
     };
     window.__webbloxFrameHold = run => {
+      const now = performance.now();
+      if (!document.hidden) {
+        if (pastDisplay() && now < due - 0.5) return true;
+        if (capActive && capInterval > 90 && now < lastStart + capInterval - 2) return true;
+      }
       const gl = window.__webgpuGL;
       if (!gl || gl.framesInFlight < 3 || document.hidden) {
         held = null;
         return false;
       }
-      const now = performance.now();
       if (!held) heldSince = now;
       if (now - heldSince > 250) {
         held = null;
@@ -232,7 +275,7 @@
     return copy[Math.min(copy.length - 1, Math.floor(copy.length * p))];
   }
 
-  const frameLoop = ts => {
+  function noteFrame(ts) {
     if (lastFrameAt) {
       const dt = ts - lastFrameAt;
       // A gap over a second is a tab switch or a debugger pause, not a frame.
@@ -246,9 +289,7 @@
       firstFrameAt = ts;
     }
     lastFrameAt = ts;
-    requestAnimationFrame(frameLoop);
-  };
-  requestAnimationFrame(frameLoop);
+  }
 
   // --- 4. display budget -----------------------------------------------------
   // Everything below is judged against the cadence the display actually runs at. Comparing
@@ -283,7 +324,8 @@
   // and the cadence is allowed to repeat (60 on 90 Hz is 2,2,3 refreshes — still vsync-locked).
   function chooseCapHz(refreshHz, target) {
     if (!(refreshHz > 0)) return target;
-    if (refreshHz <= target + 0.5) return refreshHz;
+    if (Math.abs(refreshHz - target) <= target * 0.03) return refreshHz;
+    if (refreshHz < target) return target;
     const lo = target * 0.9;
     const hi = target * 1.2;
     let best = 0;
@@ -300,7 +342,7 @@
     const hz = chooseCapHz(refreshHz, capFps);
     effectiveCapHz = hz;
     capInterval = 1000 / hz;
-    const how = Math.abs(refreshHz / Math.round(refreshHz / hz) - hz) < 0.5 ? 'even divisor' : 'repeat cadence';
+    const how = hz > refreshHz * 1.03 ? 'past the display' : Math.abs(refreshHz / Math.round(refreshHz / hz) - hz) < 0.5 ? 'even divisor' : 'repeat cadence';
     console.log(`[perf] frame cap ${capFps} on a ${refreshHz.toFixed(0)} Hz display -> ${hz.toFixed(0)} fps (${how})`);
   }
 

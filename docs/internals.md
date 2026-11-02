@@ -179,6 +179,10 @@ as soon as the period has passed. Without this a 17 ms frame waits for the next 
 finishing the previous frame, so empty iterations retry straight away instead of waiting a whole period.
 The loop also holds the next frame when three are already waiting on the GPU, which caps input latency.
 
+A frame cap above the display's refresh rate can't use `requestAnimationFrame`, so on both renderers the loop
+then runs on a timer in `perf.js`. The engine has its own limit of 240 fps and renders on a 4.17 ms grid, so
+caps that don't fit the grid, like 144, hit the right average with uneven gaps.
+
 **Presenting.** The engine can suspend through JSPI partway through a main loop iteration, so the layer
 presents when the iteration finishes, not when the browser next runs microtasks. Presenting earlier put
 half-drawn frames on screen as black, grey or white flashes. The canvas blit has its own submit, because one

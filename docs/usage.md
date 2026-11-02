@@ -40,8 +40,9 @@ The Renderer row picks WebGPU or WebGL. Presets don't change it. WebGPU is the d
 WebGL by itself when the browser can't run it or the GPU device is lost, so you only need this row to
 compare the two. It applies on the next join.
 
-The frame cap changes immediately. The patched main loop runs one engine step per display frame, so
-the cap sets how often the engine renders. The other settings apply on the next join. The browser
+The frame cap changes immediately. Up to the display's refresh rate the engine renders in step with the
+display. Above it, the engine renders on a timer and the display shows the newest frame, which lowers input
+latency but can't show more frames than the panel draws. The other settings apply on the next join. The browser
 saves all of them. New setups start on Balanced, and a setup still on Automatic moves to Level 1 once.
 
 ## URL options
@@ -49,7 +50,7 @@ saves all of them. New setups start on Balanced, and a setup still on Automatic 
 | Option | Effect |
 |---|---|
 | `placeId=<id>` | Join this place instead of opening the home screen. |
-| `fps=<n>` | Frame cap. `fps=0` removes it. |
+| `fps=<n>` | Frame cap. `fps=0` removes it, which leaves the engine's own 240 fps limit. |
 | `renderer=webgpu`, `renderer=webgl` | Pick the renderer for this load, overriding the Renderer setting. |
 | `renderScale=<n>` | Whole-canvas resolution multiplier, overriding Interface Resolution. |
 | `flag=Name=Value` | Override one engine flag for this load. Repeatable. |
