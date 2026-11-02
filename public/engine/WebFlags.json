@@ -12,6 +12,9 @@
         "FFlagSmoothClusterUseTextureArrays": "True",
         "FFlagRenderLightIndexTexture2D": "False",
         "FIntGLESUboBufferPaddingBytes": "16384",
-        "DFFlagRenderShadowMapInvertChartProcessingOrder": "True"
+        "DFFlagRenderShadowMapInvertChartProcessingOrder": "True",
+        "FFlagRenderFixCullHandleTransfer": "True",
+        "FFlagShadowFValuesEnabled": "True",
+        "FFlagTerrainShadowSkirtMainCamera": "True"
     }
 }

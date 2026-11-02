@@ -19,6 +19,15 @@ local PRESETS = {
 
 local ROWS = {
 	{
+		key = "renderer",
+		label = "Renderer",
+		values = { "webgpu", "webgl" },
+		names = { "WebGPU", "WebGL" },
+		description = "WebGPU is faster. WebBlox switches to WebGL by itself if WebGPU fails. Takes effect the next time you join an experience.",
+		rejoin = true,
+		independent = true,
+	},
+	{
 		key = "resolution",
 		label = "3D Resolution",
 		values = { 50, 60, 75, 85, 100, 200 },
@@ -132,7 +141,7 @@ local function addGraphicsRows(page)
 		for i, preset in ipairs(PRESETS) do
 			local same = preset.quality == qualityLevel()
 			for _, row in ipairs(ROWS) do
-				same = same and preset[row.key] == settings[row.key]
+				same = same and (row.independent or preset[row.key] == settings[row.key])
 			end
 			if same then
 				return i
@@ -198,11 +207,13 @@ local function addGraphicsRows(page)
 		syncing = true
 		local update = {}
 		for _, row in ipairs(ROWS) do
-			update[row.key] = preset[row.key]
-			settings[row.key] = preset[row.key]
-			local selector = selectors[row.key]
-			if selector then
-				selector:SetSelectionIndex(indexOf(row.values, preset[row.key]) or 1)
+			if not row.independent then
+				update[row.key] = preset[row.key]
+				settings[row.key] = preset[row.key]
+				local selector = selectors[row.key]
+				if selector then
+					selector:SetSelectionIndex(indexOf(row.values, preset[row.key]) or 1)
+				end
 			end
 		end
 		setQuality(preset.quality)

@@ -314,6 +314,9 @@
 
   <!-- Must run before WasmPlayer.js: the game's WebGL context is created there and its
        attributes cannot be changed afterwards. See js/perf.js for the switches. -->
+  <script src="/js/gl-webgpu-key.js"></script>
+  <script src="/js/gl-webgpu.js"></script>
+  <script src="/js/gl-trace.js"></script>
   <script src="/js/perf.js"></script>
   <script src="/js/gl-origin.js"></script>
   <script src="/js/vertex-state.js"></script>
@@ -322,9 +325,34 @@
   <script src="/js/shaders.js"></script>
 
   <script>
+    (() => {
+      const RETRY_KEY = 'webblox.joinRetries';
+      const MAX_RETRIES = 3;
+      const STABLE_MS = 90000;
+      const retry = () => {
+        const used = Number(sessionStorage.getItem(RETRY_KEY) || 0);
+        if (used >= MAX_RETRIES) return;
+        sessionStorage.setItem(RETRY_KEY, String(used + 1));
+        console.warn(`[local] Could not reach the game server, rejoining (${used + 1} of ${MAX_RETRIES})`);
+        setTimeout(() => location.reload(), 1500 * (used + 1));
+      };
+      const warn = console.warn;
+      let retrying = false;
+      console.warn = function (...args) {
+        if (!retrying && typeof args[0] === 'string' && args[0].includes('Failed to start network client')) {
+          retrying = true;
+          retry();
+        }
+        return warn.apply(this, args);
+      };
+      setTimeout(() => {
+        if (!retrying) sessionStorage.removeItem(RETRY_KEY);
+      }, STABLE_MS);
+    })();
+
     const SETTINGS_KEY = 'webblox.settings';
     const SETTINGS_VERSION = 2;
-    const DEFAULT_SETTINGS = { v: SETTINGS_VERSION, fps: 60, resolution: 100, mesh: -1, msaa: '1', grass: true, ui: 'sharp', distance: 0, quality: -1 };
+    const DEFAULT_SETTINGS = { v: SETTINGS_VERSION, fps: 60, resolution: 100, mesh: -1, msaa: '1', grass: true, ui: 'sharp', distance: 0, quality: -1, renderer: 'webgpu' };
     const PERFORMANCE_PRESET = { fps: 60, resolution: 75, mesh: 0, msaa: '1', grass: false, ui: 'standard' };
     const FULL_RESOLUTION = 200;
     const interfaceScale = settings => {
@@ -581,6 +609,23 @@
         channelName: '',
         cachedAt: Date.now()
       }));
+
+      if (window.__webbloxWebGPU) {
+        startupStep = 'webgpu';
+        try {
+          window.__webgpuOnFailure = reason => {
+            console.warn('[local] WebGPU failed, using WebGL:', reason);
+            try { sessionStorage.setItem('webblox.webgpuFailed', String(reason).slice(0, 300)); } catch (e) {}
+            const fallback = new URL(location.href);
+            fallback.searchParams.set('renderer', 'webgl');
+            location.replace(fallback);
+          };
+          await window.__webgpuReady(document.getElementById('canvas'), {}, { facade: true });
+        } catch (err) {
+          window.__webgpuOnFailure(err);
+          return;
+        }
+      }
 
       startupStep = 'engine files';
       var script = document.createElement('script');

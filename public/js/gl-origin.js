@@ -1,6 +1,8 @@
 (() => {
   'use strict';
 
+  if (window.__webbloxWebGPU) return;
+
   const proto = WebGL2RenderingContext.prototype;
   const GL = {
     FRAMEBUFFER: 0x8D40,
@@ -34,7 +36,7 @@
   const STAR_QUAD = /\(CB0\[50\]\.xy \* 2\.0\)/;
   const sizeStars = source => {
     const width = window.__webbloxStarWidth;
-    if (!(width > 0) || width === 2 || typeof source !== 'string' || !/\bgl_Position\b/.test(source) || !/\bTEXCOORD0\b/.test(source)) return source;
+    if (window.__webbloxWebGPU || !(width > 0) || width === 2 || typeof source !== 'string' || !/\bgl_Position\b/.test(source) || !/\bTEXCOORD0\b/.test(source)) return source;
     const size = width.toFixed(3);
     return source.replace(STAR_POINT, `gl_PointSize = ${size};`).replace(STAR_QUAD, `(CB0[50].xy * ${size})`);
   };

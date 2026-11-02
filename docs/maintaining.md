@@ -20,7 +20,9 @@ that still name the old version.
    that no longer match fail and need re-measuring.
 5. Run `npm run port-shaders` against the matching Windows release. See
    [Desktop shaders](internals.md#desktop-shaders).
-6. Run `npm run smoke`. It starts its own server and a headless Chrome. It checks that the patches are
+6. Run `npm run build-wgsl` to rebuild the WebGPU shader table from the new pack. It lists the shaders it
+   can't convert, and the renderer skips draws that need one of those.
+7. Run `npm run smoke`. It starts its own server and a headless Chrome. It checks that the patches are
    applied, the launcher starts, the theme reaches the engine, and (signed in) that web views work. It
    saves a screenshot to `.cache/smoke.png`. Set `CHROME_PATH` if it can't find Chrome, and pass
    `--headed` to watch it.

@@ -74,6 +74,7 @@ These live in `WebFlags.json`.
 | `FFlagSmoothClusterUseTextureArrays=True` | Terrain uses 512 px texture arrays like the desktop client, not the 256 px atlas. |
 | `FFlagRenderLightIndexTexture2D=False` | The light index texture is the 3D one the shader variants expect. |
 | `DFFlagRenderShadowMapInvertChartProcessingOrder=True` | Sorts shadow tile jobs the way the Windows and Mac clients do. Roblox doesn't send this flag to the web client, whose default is off. |
+| `FFlagRenderFixCullHandleTransfer=True`, `FFlagShadowFValuesEnabled=True`, `FFlagTerrainShadowSkirtMainCamera=True` | Roblox sends these to the Windows and Mac clients but not to web, whose defaults are off. |
 
 ### Page fixes
 
@@ -137,6 +138,73 @@ multisampled textures), and the tool lists them in `.cache/shader-port/failures.
 
 It needs `spirv-cross`. `spirv-val` and `glslangValidator` are optional. All three ship with the Vulkan
 SDK, or run `brew install spirv-cross spirv-tools glslang`.
+
+## WebGPU renderer
+
+The engine only knows WebGL2. [gl-webgpu.js](../public/js/gl-webgpu.js) gives it an object that looks like a
+WebGL2 context and runs every call on WebGPU instead. The engine doesn't change. In a browser, WebGL calls
+pass through ANGLE, which validates and translates each one and tracks a lot of state. WebGPU skips most of
+that, because state is compiled ahead of time into pipelines and bind groups.
+
+The page picks the renderer before the engine starts. It reads `?renderer=`, then a failure flag in
+`sessionStorage`, then the saved Renderer setting. When it uses WebGPU it sets `window.__webbloxWebGPU`, and
+`ubo-stream.js`, `vertex-state.js`, `shaders.js` and `gl-origin.js` step aside because the layer does those
+jobs itself. `light-grid.js` keeps only its culling code, which the layer calls.
+
+**Shaders.** Browsers don't translate GLSL to WGSL at run time, so `npm run build-wgsl`
+([tools/build-wgsl.mjs](../tools/build-wgsl.mjs)) does it ahead of time for the whole shader pack: GLSL to
+SPIR-V with `glslangValidator`, then `spirv-opt --split-combined-image-sampler`, then WGSL with npm's
+`naga-wasm`. The result is `public/gen/wgsl.txt` plus `wgsl-index.json`, keyed by a hash of the normalized
+source ([gl-webgpu-key.js](../public/js/gl-webgpu-key.js)). It needs the same Vulkan SDK tools as
+`port-shaders`. A shader missing from the table makes the program skip its draws and logs one error.
+
+**Coordinates.** Storage keeps GL's row order. naga's SPIR-V reader already negates `gl_Position.y`, the
+engine asks for `clipControl(LOWER_LEFT, ZERO_TO_ONE)` so depth needs no remap, and the layer flips the
+front face to match. The default framebuffer is an ordinary texture, and `present()` copies it flipped to
+the canvas.
+
+**Uniforms.** The engine writes small uniform blocks into one buffer and overwrites them between draws.
+The layer keeps a CPU copy, tracks each 256-byte granule's last write, copies only changed blocks into a
+64 MB ring and binds them with dynamic offsets. A DOORS lobby frame writes about 18 MB this way, mostly
+bone matrices.
+
+**Failure.** No WebGPU, no adapter, a missing feature, a missing shader table or a lost device all set the
+`sessionStorage` flag and reload on WebGL. So does a burst of 200 GPU errors. The layer has no silent
+success path: `window.__webgpuGL.errors` lists what went wrong.
+
+**Frame pacing.** On WebGL the main loop runs once per display frame. Under WebGPU, when a frame takes
+longer than a display period, `__webbloxFrameLate` in [perf.js](../public/js/perf.js) starts the next one
+as soon as the period has passed. Without this a 17 ms frame waits for the next vsync and DOORS sits at
+33 ms per frame. The engine returns from an iteration without drawing if called within about 0.5 ms of
+finishing the previous frame, so empty iterations retry straight away instead of waiting a whole period.
+The loop also holds the next frame when three are already waiting on the GPU, which caps input latency.
+
+**Presenting.** The engine can suspend through JSPI partway through a main loop iteration, so the layer
+presents when the iteration finishes, not when the browser next runs microtasks. Presenting earlier put
+half-drawn frames on screen as black, grey or white flashes. The canvas blit has its own submit, because one
+GPU error invalidates a whole command buffer. WebGL drops a single out-of-range draw, while WebGPU would
+lose the frame, so the layer checks index and vertex ranges and skips those draws.
+
+**Reporting capabilities.** The engine reads `CLIP_DEPTH_MODE` back after enabling clip control. If it doesn't
+get `ZERO_TO_ONE`, it picks shaders that treat depth as -1 to 1, which corrupts the EVSM shadow atlas and shows
+up as a missing sun, the sky drawing over objects and flickering lights. `getParameter` answers these itself
+and sends everything else to a probe WebGL context, so a new query can return `null` from the probe. Compare
+new values against a real WebGL context.
+
+**Light list.** The engine writes all 16320 bytes of the CB6 light block and never uploads a count. Past the
+real lights is stale data from earlier frames. `lightCount` in [light-grid.js](../public/js/light-grid.js)
+stops at the first repeated shadow slot, or where the rest of the list is at least half duplicates. Lights
+counted twice were the random flicker in scenes with many lights.
+
+**Tracing.** Start the server with `GL_TRACE=1` and open `?renderer=webgl&gltrace=<frames>&gltracename=<name>`
+to record every GL call to `.cache/gl-traces/<name>`. Recording needs `renderer=webgl`, because the recorder
+hooks the WebGL prototype. [tools/gl-replay-run.js](../tools/gl-replay-run.js) plays a trace on either
+backend, and [tools/gl-replay-compare.js](../tools/gl-replay-compare.js) compares the frames pixel by pixel.
+Set `CHROME` to a Chromium executable and make `puppeteer-core` reachable through `NODE_PATH`.
+
+Don't trust `perfReport()` fps or the `requestAnimationFrame` rate when comparing renderers, since both can
+read 60 while the engine draws far less. Count `window.__webgpuGL.stats.frames` per second. Per-pass GPU
+timestamps aren't reliable on Apple GPUs, so removing passes in a replay is the better test.
 
 ## Layout
 

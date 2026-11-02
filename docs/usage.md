@@ -36,6 +36,10 @@ them at once.
 
 WebBlox sets the engine's texture budget from the device's memory instead of the 64 MB WebGL reports.
 
+The Renderer row picks WebGPU or WebGL. Presets don't change it. WebGPU is the default and falls back to
+WebGL by itself when the browser can't run it or the GPU device is lost, so you only need this row to
+compare the two. It applies on the next join.
+
 The frame cap changes immediately. The patched main loop runs one engine step per display frame, so
 the cap sets how often the engine renders. The other settings apply on the next join. The browser
 saves all of them. New setups start on Balanced, and a setup still on Automatic moves to Level 1 once.
@@ -46,6 +50,7 @@ saves all of them. New setups start on Balanced, and a setup still on Automatic 
 |---|---|
 | `placeId=<id>` | Join this place instead of opening the home screen. |
 | `fps=<n>` | Frame cap. `fps=0` removes it. |
+| `renderer=webgpu`, `renderer=webgl` | Pick the renderer for this load, overriding the Renderer setting. |
 | `renderScale=<n>` | Whole-canvas resolution multiplier, overriding Interface Resolution. |
 | `flag=Name=Value` | Override one engine flag for this load. Repeatable. |
 | `hud=1` | Frame-time overlay. `perfReport()` in the console prints the same numbers. |
@@ -68,6 +73,7 @@ Set these as environment variables when you start the server.
 | `SAVE_ASSETS=1` | Save every game's asset files to `game-cache/`, sorted by game. See [Saving the files](#saving-the-files). |
 | `SAVE_ASSETS_DIR` | Save those files to a different folder. |
 | `UPSTREAM_H2=0` | Talk to Roblox over HTTP/1.1 instead of HTTP/2. |
+| `GL_TRACE=1` | Accept GL trace uploads. See [Tracing](internals.md#webgpu-renderer). |
 
 ## Cache by game
 

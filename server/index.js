@@ -11,6 +11,7 @@ const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } =
 const { handleShaderPost, serveShaderList } = require('./shader-list');
 const { isEngineSettingsUrl, handleEngineSettings, isSceneUrl, handleScene, handlePageSettings } = require('./settings');
 const { startLauncherUpdates } = require('./launcher-updates');
+const { handleGlTrace } = require('./gl-trace');
 
 const ENGINE_PARAMS = ['placeId', 'launcher', 'flag'];
 
@@ -157,6 +158,8 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+
+  if (handleGlTrace(req, res, urlPath)) return;
 
   if (urlPath === '/__shaders' && req.method === 'POST') {
     handleShaderPost(req, res).catch(err => {

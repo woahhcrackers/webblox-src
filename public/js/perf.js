@@ -132,6 +132,62 @@
     if (displayKnown) retuneCap(1000 / displayMs);
   };
 
+  {
+    const channel = new MessageChannel();
+    let pending = null;
+    let slowFrames = 0;
+    let lastStart = 0;
+    let retryUntil = 0;
+    let held = null;
+    let heldSince = 0;
+    channel.port1.onmessage = () => {
+      const run = pending;
+      pending = null;
+      if (run) run();
+    };
+    const soon = run => {
+      pending = run;
+      channel.port2.postMessage(0);
+    };
+    window.__webbloxFrameLate = (ms, run) => {
+      if (!window.__webbloxWebGPU || document.hidden) return;
+      const period = capActive ? capInterval : displayMs;
+      const now = performance.now();
+      if (ms >= 1) {
+        lastStart = now - ms;
+        retryUntil = Math.max(now, lastStart + period) + 4;
+        slowFrames = ms >= period - 1 ? Math.min(slowFrames + 1, 30) : Math.max(slowFrames - 1, 0);
+      }
+      if (!slowFrames) return;
+      const wait = lastStart + period - now;
+      if (wait > 1) {
+        setTimeout(run, wait);
+        return;
+      }
+      if (now < retryUntil) soon(run);
+    };
+    window.__webbloxFrameHold = run => {
+      const gl = window.__webgpuGL;
+      if (!gl || gl.framesInFlight < 3 || document.hidden) {
+        held = null;
+        return false;
+      }
+      const now = performance.now();
+      if (!held) heldSince = now;
+      if (now - heldSince > 250) {
+        held = null;
+        return false;
+      }
+      held = run;
+      return true;
+    };
+    window.__webbloxFrameRelease = () => {
+      const run = held;
+      held = null;
+      if (run) soon(run);
+    };
+  }
+
   // --- 3. sampling -----------------------------------------------------------
   const SAMPLE_LIMIT = 480;          // ~8 s at 60 fps
   const samples = new Float32Array(SAMPLE_LIMIT);
