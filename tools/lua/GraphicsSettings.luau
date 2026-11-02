@@ -28,6 +28,14 @@ local ROWS = {
 		independent = true,
 	},
 	{
+		key = "fullbright",
+		label = "Fullbright",
+		values = { false, true },
+		names = { "Off", "On" },
+		description = "Shows everything in its plain colors, with no shadows, fog or dark areas. Only changes what you see.",
+		independent = true,
+	},
+	{
 		key = "resolution",
 		label = "3D Resolution",
 		values = { 50, 60, 75, 85, 100, 200 },

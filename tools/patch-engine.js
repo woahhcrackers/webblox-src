@@ -433,7 +433,9 @@ const REQUIRED_FLAGS = {
   DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance: '16',
   FFlagUIGpuGradient12: 'False',
   FFlagNetworkPerfTestClientAnalysis5: 'False',
-  FIntTM2NotSupportedUserMask: '1049238',
+  FIntTM2NotSupportedUserMask: '3186654',
+  FIntTM2SupportedUserMask: '16',
+  FIntMaxCloudAssetDimension: '4096',
   FFlagSmoothClusterUseTextureArrays: 'True',
   FFlagRenderLightIndexTexture2D: 'False',
   DFFlagRenderShadowMapInvertChartProcessingOrder: 'True',
@@ -500,6 +502,11 @@ function patchWording() {
 const WEBCLIENT = [
   ['function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var r=1,t=0;e.port1.onmessage=async function(){var n=performance.now()-t;n<r&&await new Promise(function(a){setTimeout(a,r-n)}),t=performance.now();try{await l._main_loop_iteration()}catch(a){console.error("main_loop_iteration threw",a)}e.port2.postMessage(0)},e.port2.postMessage(0)}}', 'function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var b=!1,t=0,f=typeof requestAnimationFrame=="function"&&typeof document!="undefined";async function k(){if(b||window.__webbloxFrameHold&&window.__webbloxFrameHold(k))return;b=!0;var s=performance.now();Ze.fresh&&Ze.fresh();var g=window.__webgpuGL;g&&(g.inIteration=!0);try{await l._main_loop_iteration()}catch(a){console.error("main_loop_iteration threw",a)}g&&g.frameEnd();t=performance.now(),b=!1;window.__webbloxFrameLate&&window.__webbloxFrameLate(t-s,k)}function d(){requestAnimationFrame(d),k()}e.port1.onmessage=function(){(!f||document.hidden||performance.now()-t>100)&&k(),setTimeout(function(){e.port2.postMessage(0)},16)},f&&requestAnimationFrame(d),e.port2.postMessage(0)}}', 1],
   ['Ze=()=>performance.timeOrigin+performance.now()', 'Ze=typeof document=="undefined"?()=>performance.timeOrigin+performance.now():((e,n=0,c=0,f=()=>(n++&15)==0?c=e+performance.now():c)=>(f.fresh=()=>{n=0},f))(performance.timeOrigin)', 1],
+  ['function jr(){a_(),Ee.__instrumented||(Ee.__instrumented=!0,O.instrumentWasmImports(Ee));var e=', 'function jr(){a_(),Ee.__instrumented||(Ee.__instrumented=!0,O.instrumentWasmImports(Ee));typeof window<"u"&&(window.__webbloxImportPatches||[]).forEach(p=>p(Ee,Ce));typeof window>"u"&&globalThis.__wbThreadGl&&(importScripts(location.origin+"/js/gl-ops.js",location.origin+"/js/gl-thread.js"),globalThis.__wbInstallThreadGl(Ee,Ce));var e=', 1],
+  ['e.postMessage({cmd:1,handlers:t,wasmMemory:Ce,wasmModule:fe})', 'e.postMessage({cmd:1,handlers:t,wasmMemory:Ce,wasmModule:fe,wbGl:globalThis.__webbloxThreadGl})', 1],
+  ['Ce=t.wasmMemory,Gr(),fe=t.wasmModule,zr(),ri(),Nr()', 'Ce=t.wasmMemory,Gr(),fe=t.wasmModule,globalThis.__wbThreadGl=t.wbGl,zr(),ri(),Nr()', 1],
+  ['try{await di(t.start_routine,t.arg)}', 'try{t.arg===2119827488?await globalThis.__wbHelperLoop(ie,Ce):await di(t.start_routine,t.arg)}', 1],
+  ['n_(ie),fe=c,ie}function r(s)', 'n_(ie),fe=c,globalThis.__webbloxEngineExports=ie,ie}function r(s)', 1],
   ['console.log("[WebView JS] Setting iframe src to:",s),D.src=s', 'console.log("[WebView JS] Setting iframe src to:",s),D.src=window.__webbloxWebViewUrl?window.__webbloxWebViewUrl(s):s', 1],
 ];
 
@@ -639,6 +646,60 @@ function spliceBackport(src, bodiesWasm, plan) {
   return Buffer.concat(out);
 }
 
+const RENDER_THREAD_EXPORT = 'wb_thread_create';
+
+function hasRenderThreads(data) {
+  return data.includes(RENDER_THREAD_EXPORT);
+}
+
+function spliceRenderThreads(src, plan) {
+  const sections = wasmSections(src);
+  const original = codeBodies(sections.find(s => s.id === 10).body);
+  const bare = entry => entry.subarray(readLeb(entry, 0)[1]);
+  const sized = body => Buffer.concat([writeLeb(body.length), body]);
+  const edited = new Map(plan.edits.map(edit => {
+    const body = bare(original[edit.func - plan.imports]);
+    const kept = [body.subarray(0, edit.keepStart), Buffer.from(edit.hex, 'hex'), body.subarray(body.length - edit.keepEnd)];
+    return [edit.func - plan.imports, Buffer.concat(kept)];
+  }));
+  const added = plan.added.map(entry => (entry.moved === undefined ? Buffer.from(entry.hex, 'hex') : bare(original[entry.moved - plan.imports])));
+  const out = [src.subarray(0, 8)];
+  for (const { id, body } of sections) {
+    let next = body;
+    if (id === 3) {
+      const v = vecEntries(body);
+      next = Buffer.concat([writeLeb(v.count + added.length), body.subarray(v.start), ...plan.added.map(entry => writeLeb(entry.type))]);
+    } else if (id === 7) {
+      const v = vecEntries(body);
+      const entries = plan.exports.map(([name, func]) => Buffer.concat([writeLeb(name.length), Buffer.from(name), Buffer.from([0]), writeLeb(func)]));
+      next = Buffer.concat([writeLeb(v.count + entries.length), body.subarray(v.start), ...entries]);
+    } else if (id === 10) {
+      const parts = original.map((entry, index) => (edited.has(index) ? sized(edited.get(index)) : entry));
+      next = Buffer.concat([writeLeb(original.length + added.length), ...parts, ...added.map(sized)]);
+    }
+    out.push(Buffer.from([id]), writeLeb(next.length), next);
+  }
+  return Buffer.concat(out);
+}
+
+function patchRenderThreads() {
+  const name = 'Render threads in WebClient.wasm';
+  const file = path.join(BUNDLE, 'WebClient.wasm');
+  const planFile = path.join(BACKPORT_DIR, 'render-threads-plan.json');
+  if (!fs.existsSync(file)) return report(name, 'FAILED', 'WebClient.wasm not found');
+  if (!fs.existsSync(planFile)) return report(name, 'FAILED', 'tools/backport/render-threads-plan.json not found');
+  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  const data = fs.readFileSync(file);
+  const sha = buf => require('crypto').createHash('sha256').update(buf).digest('hex');
+  const hash = sha(data);
+  if (hash === plan.patchedSha256) return report(name, 'already applied');
+  if (hash !== plan.sourceSha256) return report(name, 'FAILED', 'WebClient.wasm is not the build the plan was derived from; re-derive it with tools/backport/render-threads.py');
+  const out = spliceRenderThreads(data, plan);
+  if (sha(out) !== plan.patchedSha256) return report(name, 'FAILED', 'spliced binary does not match the recorded result');
+  writeFile(file, out);
+  report(name, CHECK ? 'needed' : 'applied', `${plan.edits.length} function edit(s), ${plan.added.length} new function(s)`);
+}
+
 function patchHomeScreenBackport() {
   const name = 'Home screen backport in WebClient.wasm';
   const file = path.join(BUNDLE, 'WebClient.wasm');
@@ -647,6 +708,7 @@ function patchHomeScreenBackport() {
   if (!fs.existsSync(planFile)) return report(name, 'FAILED', 'tools/backport/luaapp-plan.json not found');
   const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
   const data = fs.readFileSync(file);
+  if (hasRenderThreads(data)) return report(name, 'already applied');
   const sha = buf => require('crypto').createHash('sha256').update(buf).digest('hex');
   const hash = sha(withoutLightingGates(data, plan.imports));
   if (hash === plan.patchedSha256 || hash === SYSTEM_THEME.patchedSha256) return report(name, 'already applied');
@@ -808,6 +870,7 @@ const steps = args.includes('--models-only') ? modelSteps : [
   patchHomeScreenBackport,
   patchSystemTheme,
   patchLightingGates,
+  patchRenderThreads,
   patchTextEncodedTextures,
   patchAuthLogo,
   patchWordmarkSprites,

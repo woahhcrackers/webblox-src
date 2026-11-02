@@ -31,6 +31,7 @@ const ENGINE_BLOCK_VEC4 = { 6: 1020, 7: 84, 8: 1008 };
 const SPIRV_MAGIC = Buffer.from([0x03, 0x02, 0x23, 0x07]);
 const SAMPLER = /^uniform\s+(?:highp\s+|mediump\s+|lowp\s+)?[iu]?sampler\w+\s+(Texture(\d+)Texture)\s*;/gm;
 const UNIFORM_ARRAY = /^uniform\s+(?:highp\s+)?(u?vec4)\s+(CB(\d+))\s*\[(\d+)\]\s*;/gm;
+const CLIP_TO_SCREEN = /\bvec2\(0\.5, -0\.5\)/g;
 
 function run(cmd, cmdArgs, input) {
   return new Promise(resolve => {
@@ -192,6 +193,10 @@ function webOrigin(name, glsl) {
   if (name === 'ShadowEvsmPassThroughFlippedVS') return glsl.replace(/\bCB1\[11\]\.y - /, '1.0 - ');
   if (name === 'ShadowEvsmClearVS') return glsl.replace('vec2(2.0, -2.0)', 'vec2(2.0)').replace('vec2(-1.0, 1.0)', 'vec2(-1.0)');
   return glsl;
+}
+
+function screenRowOrder(glsl) {
+  return glsl.replace(CLIP_TO_SCREEN, 'vec2(0.5)');
 }
 
 function signedIndices(glsl) {
@@ -372,7 +377,7 @@ async function main() {
   let named = 0;
   candidates.forEach((v, i) => {
     if (converted[i] === undefined) return;
-    const glsl = normalDecode(nameSamplers(converted[i], names && names.get(`${vk.shaders[v.shader].name}|${v.type}|${v.key}`)));
+    const glsl = screenRowOrder(normalDecode(nameSamplers(converted[i], names && names.get(`${vk.shaders[v.shader].name}|${v.type}|${v.key}`))));
     if (glsl !== converted[i]) named++;
     const source = Buffer.from(glsl, 'latin1');
     const { name, gate: g } = v;

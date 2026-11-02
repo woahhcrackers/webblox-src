@@ -60,6 +60,21 @@
     return nativeGetContext.call(this, type, { ...(attrs || {}), ...FORCED });
   };
 
+  const GAMEPAD_SAMPLE_MS = 8;
+  const nativeGamepads = navigator.getGamepads && navigator.getGamepads.bind(navigator);
+  if (nativeGamepads) {
+    let pads = null;
+    let sampledAt = -Infinity;
+    navigator.getGamepads = () => {
+      const now = performance.now();
+      if (pads === null || now - sampledAt >= GAMEPAD_SAMPLE_MS) {
+        sampledAt = now;
+        pads = nativeGamepads();
+      }
+      return pads;
+    };
+  }
+
   // --- 2. frame cap ----------------------------------------------------------
   // The engine's main loop is emscripten's, in rAF timing mode, so it renders once per
   // display refresh. On a 180 Hz panel that is three frames for every one the native client
@@ -212,7 +227,7 @@
         if (capActive && capInterval > 90 && now < lastStart + capInterval - 2) return true;
       }
       const gl = window.__webgpuGL;
-      if (!gl || gl.framesInFlight < 3 || document.hidden) {
+      if (!gl || gl.framesInFlight < (gl.frameLimit || 3) || document.hidden) {
         held = null;
         return false;
       }

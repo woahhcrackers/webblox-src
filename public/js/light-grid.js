@@ -28,10 +28,6 @@
   const MAX_PER_CELL = 4095;
   const CELL_LIGHTS = (cap => (cap > 0 ? cap : MAX_PER_CELL))(Number(new URLSearchParams(location.search).get('lightcap') ?? 0));
   const MIN_PACKED_RANGE = 10;
-  const MAX_PACKED_RANGE = 100000;
-  const MAX_SHADOW_SLOT = 255;
-  const MAX_COORDINATE = 1e7;
-  const MAX_COLOR = 1e4;
   const FROXEL_ROW = 54;
   const GLOBALS_BINDING = 0;
   const LIGHTS_BINDING = 6;
@@ -166,7 +162,6 @@
   const scratch = { grid: null, counts: null, cursor: null, spans: null, index: null, key: null };
 
   const SLICE_NEAR = 0.5;
-  const VISIBLE_LIGHT = 0.5 / 255;
 
   const falloff = (d, span) => {
     const t = d / span;
@@ -183,22 +178,11 @@
     return brightness * falloff(Math.min(Math.max(distance - inner, 0), span), span);
   };
 
-  const effectiveRange = (lights, base) => {
-    const packed = lights[base + 3];
-    const range = Math.floor(packed) * 0.001;
-    const inner = (packed - Math.floor(packed)) * range;
-    const span = range - inner;
+  const lightRange = (lights, base) => {
     const brightness = Math.max(Math.abs(lights[base + 4]), Math.abs(lights[base + 5]), Math.abs(lights[base + 6]));
-    if (!(span > 0) || !(brightness > 0)) return range;
-    if (brightness * falloff(0, span) <= VISIBLE_LIGHT) return 0;
-    let lo = 0, hi = span;
-    for (let i = 0; i < 20; i++) {
-      const mid = (lo + hi) / 2;
-      if (brightness * falloff(mid, span) > VISIBLE_LIGHT) lo = mid;
-      else hi = mid;
-    }
-    return inner + hi;
+    return brightness > 0 ? Math.floor(lights[base + 3]) * 0.001 : 0;
   };
+
   const sliceStart = z => (z === 0 ? SLICE_NEAR : 10 * Math.pow(1.5, z - 1));
   const sliceEnd = z => 10 * Math.pow(1.5, z);
 
@@ -278,7 +262,7 @@
     const sliceOf = w => Math.min(slices - 1, Math.max(0, Math.floor(Math.log2(Math.max(w, 1e-6) * 0.1) * 1.709511280059814453125 + 1)));
     for (let i = 0; i < count; i++) {
       const base = i * LIGHT_STRIDE * 4;
-      const range = effectiveRange(lights, base);
+      const range = lightRange(lights, base);
       if (!(range > 0)) continue;
       boundLight(lights, base, range, sphere);
       const cx = sphere[0], cy = sphere[1], cz = sphere[2], radius = sphere[3];
@@ -342,7 +326,8 @@
     return { grid, index, depth };
   };
 
-  const KEY_FLOATS = 7;
+  const KEY_FLOATS = LIGHT_STRIDE * 4;
+  const SHADOW_SLOT_FIELD = 7;
 
   const sameInputs = (froxel, lights, count) => {
     const length = 17 + count * KEY_FLOATS;
@@ -351,7 +336,7 @@
     for (let i = 0; i < 16 && same; i++) same = key[1 + i] === froxel[i];
     for (let i = 0; i < count && same; i++) {
       const base = i * LIGHT_STRIDE * 4;
-      for (let k = 0; k < KEY_FLOATS && same; k++) same = key[17 + i * KEY_FLOATS + k] === lights[base + k];
+      for (let k = 0; k < KEY_FLOATS && same; k++) same = k === SHADOW_SLOT_FIELD || key[17 + i * KEY_FLOATS + k] === lights[base + k];
     }
     if (same) return true;
     const next = new Float32Array(length);
@@ -425,82 +410,10 @@
     }
   };
 
-  const within = (value, limit) => Number.isFinite(value) && Math.abs(value) <= limit;
-
-  const realLight = (lights, bits, base) => {
-    const packedRange = lights[base + 3];
-    if (!(packedRange >= MIN_PACKED_RANGE && packedRange <= MAX_PACKED_RANGE)) return false;
-    const shadow = bits[base + 7];
-    if (shadow < -1 || shadow > MAX_SHADOW_SLOT) return false;
-    for (let k = 0; k < 3; k++) if (!within(lights[base + k], MAX_COORDINATE)) return false;
-    for (let k = 4; k < 7; k++) if (!within(lights[base + k], MAX_COLOR)) return false;
-    for (let k = 8; k < 11; k++) if (!within(lights[base + k], 1.01)) return false;
-    return within(lights[base + 11], 1.01);
-  };
-
   const lightCount = lights => {
-    const bits = new Int32Array(lights.buffer, lights.byteOffset, lights.length);
     let count = 0;
-    while (count < MAX_LIGHTS && realLight(lights, bits, count * LIGHT_STRIDE * 4)) count++;
-    return withoutStaleTail(bits, count);
-  };
-
-  const slotSeen = new Uint8Array(MAX_SHADOW_SLOT + 1);
-  const hashHeads = new Int16Array(1024);
-  const hashNext = new Int16Array(MAX_LIGHTS);
-  const repeats = new Uint8Array(MAX_LIGHTS);
-
-  const sameLight = (bits, a, b) => {
-    const stride = LIGHT_STRIDE * 4;
-    const left = a * stride, right = b * stride;
-    for (let k = 0; k < stride; k++) if (k !== 7 && bits[left + k] !== bits[right + k]) return false;
-    return true;
-  };
-
-  const withoutStaleTail = (bits, count) => {
-    const stride = LIGHT_STRIDE * 4;
-    slotSeen.fill(0);
-    hashHeads.fill(-1);
-    let limit = count;
-    for (let i = 0; i < count; i++) {
-      const base = i * stride;
-      const slot = bits[base + 7];
-      if (slot >= 0) {
-        if (slotSeen[slot]) {
-          limit = i;
-          break;
-        }
-        slotSeen[slot] = 1;
-      }
-      let hash = 17;
-      for (let k = 0; k < stride; k++) if (k !== 7) hash = Math.imul(hash, 31) + bits[base + k] | 0;
-      const bucket = (hash ^ (hash >>> 16)) & 1023;
-      repeats[i] = 0;
-      for (let other = hashHeads[bucket]; other >= 0; other = hashNext[other]) {
-        if (sameLight(bits, i, other)) {
-          repeats[i] = 1;
-          break;
-        }
-      }
-      hashNext[i] = hashHeads[bucket];
-      hashHeads[bucket] = i;
-    }
-    let repeated = 0;
-    for (let i = limit - 1; i >= 0; i--) {
-      if (!repeats[i]) continue;
-      repeated++;
-    }
-    let seen = 0;
-    let best = limit;
-    for (let i = 0; i < limit; i++) {
-      if (!repeats[i]) continue;
-      if ((repeated - seen) * 2 >= limit - i) {
-        best = i;
-        break;
-      }
-      seen++;
-    }
-    return best;
+    while (count < MAX_LIGHTS && lights[count * LIGHT_STRIDE * 4 + 3] >= MIN_PACKED_RANGE) count++;
+    return count;
   };
 
   const rangeVersion = (buffer, offset, size) => {

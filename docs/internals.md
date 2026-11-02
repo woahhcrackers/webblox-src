@@ -69,7 +69,8 @@ These live in `WebFlags.json`.
 |---|---|
 | `FFlagUIGpuGradient12=False` | The GPU gradient path draws nothing in WebGL, which hid buttons and panels. |
 | `FFlagNetworkPerfTestClientAnalysis5=False` | With it on, joins hang on "Loading experience…". |
-| `FIntTM2NotSupportedUserMask` with bit 9 added | Studs and plastic load at full resolution. |
+| `FIntTM2NotSupportedUserMask=3186654`, `FIntTM2SupportedUserMask=16` | Studs and built-in materials load whole instead of streaming. On web, Grass, Wood, Concrete and the rest are hard-coded `rbxassetid://` texture packs, and streaming left them at low mips. The texture manager uses a material's kind as its user number. These masks cover kinds 2, 3, 6 to 12, 15 and 21. |
+| `FIntMaxCloudAssetDimension=4096` | The Windows and Mac value. Roblox doesn't send this flag to web, whose default of 1024 caps every cloud texture. |
 | `DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance` raised | More asset batches resolve at once. |
 | `FFlagSmoothClusterUseTextureArrays=True` | Terrain uses 512 px texture arrays like the desktop client, not the 256 px atlas. |
 | `FFlagRenderLightIndexTexture2D=False` | The light index texture is the 3D one the shader variants expect. |
@@ -88,11 +89,27 @@ These live in `WebFlags.json`.
   texture with top-left coordinates. Without this, the near cascades read empty texels and cast no
   shadows. It also sets the star size. The engine draws stars 2 pixels wide in the 3D buffer, which runs
   at half density on a high-DPI screen, so the page shrinks them to keep them 2 screen pixels wide, with
-  a minimum of 1 buffer pixel.
+  a minimum of 1 buffer pixel. It also turns on `EXT_depth_clamp` for the engine's depth clamp calls.
 - [light-grid.js](../public/js/light-grid.js) fills the local light grid. On desktop a compute pass sorts
   point, spot and surface lights into screen tiles and depth slices. WebGL has no compute, so the page
   does the same on the CPU from the engine's own light list and froxel transform, and only when a light
   or the camera changes.
+- [fullbright.js](../public/js/fullbright.js) holds the Fullbright patches. Setting `Lighting` from Lua would show
+  in game scripts and fight the ones that set it every frame, so the game's values stay as they are and draws get
+  a patched copy of their constants: `fullbrightUbo` in `gl-webgpu.js`, `uploadFullbright` in `ubo-stream.js`.
+  Programs that read `CB0` rows 13, 18, 23 or 32 get ambient 1, no sun, fill light, fog or environment specular,
+  neutral exposure, and the code paths for outside the light map and far from local lights. Every lighting tier
+  then outputs plain albedo. Metals keep their color because the shaders scale metalness by the environment
+  specular value. Exposure in `CB0[20]` is `x = 1/y`, `y = 2^ExposureCompensation / z`, and an HDR scale `z` of 4,
+  so neutral is `y = 1/z`. Post passes get a patched `CB1`: no color grade, a tone curve that reaches white, a bloom
+  threshold of at least 1, and an SSAO distance fade that turns ambient occlusion off. Sky and cloud programs stay
+  unpatched because they use the sun color for the sky itself. DoF stays unpatched because it decodes and
+  encodes with the same pair of values, so the result is unchanged.
+- [mouse-capture.js](../public/js/mouse-capture.js) keeps the pointer locked for the whole game and draws a
+  virtual cursor, because Helium always opens its context menu on Shift+right-click while unlocked. The engine's
+  own lock requests only freeze the virtual position. `__webbloxMouse.log` lists what capture did.
+- [perf.js](../public/js/perf.js) samples gamepads at most once per 8 ms, because the engine asks up to 43 times
+  a frame and each `navigator.getGamepads()` builds new objects.
 - `index.html` keeps the text-input elements on Roblox's own CSS.
 
 The proxy also turns on web views in the app policy (`apis.roblox.com/guac-v2/v1/bundles/app-policy`), so
@@ -129,6 +146,8 @@ client's Vulkan pack from the same release. The tool does the following:
   read flip)
 - removes the Y flip from `ShadowEvsmClearVS`. It gets the same tile rects as the EVSM copy passes, which
   don't flip, so on WebGL it cleared the mirrored tile and left the empty tile's old contents in place
+- rewrites `vec2(0.5, -0.5)` to `vec2(0.5)`. Vulkan's first row is the top of the screen and GL's is the bottom,
+  so the Vulkan form made glass, water, forcefields and soft particles read the screen upside down
 - sizes uniform arrays to the buffers the web engine binds (the shadowed light block is 84 vectors here,
   not 256), since WebGL refuses to draw with an undersized buffer
 
@@ -157,6 +176,10 @@ SPIR-V with `glslangValidator`, then `spirv-opt --split-combined-image-sampler`,
 `naga-wasm`. The result is `public/gen/wgsl.txt` plus `wgsl-index.json`, keyed by a hash of the normalized
 source ([gl-webgpu-key.js](../public/js/gl-webgpu-key.js)). It needs the same Vulkan SDK tools as
 `port-shaders`. A shader missing from the table makes the program skip its draws and logs one error.
+
+WGSL takes an integer texture array layer. naga's conversion truncates the value, while GL rounds it. Terrain
+passes its layer as a varying, so 3.0 can arrive as 2.9999998 and sample the wrong material, which scatters
+wrong materials across the ground. `roundArrayLayers` in the tool rounds every layer.
 
 **Coordinates.** Storage keeps GL's row order. naga's SPIR-V reader already negates `gl_Position.y`, the
 engine asks for `clipControl(LOWER_LEFT, ZERO_TO_ONE)` so depth needs no remap, and the layer flips the
@@ -195,10 +218,97 @@ up as a missing sun, the sky drawing over objects and flickering lights. `getPar
 and sends everything else to a probe WebGL context, so a new query can return `null` from the probe. Compare
 new values against a real WebGL context.
 
-**Light list.** The engine writes all 16320 bytes of the CB6 light block and never uploads a count. Past the
-real lights is stale data from earlier frames. `lightCount` in [light-grid.js](../public/js/light-grid.js)
-stops at the first repeated shadow slot, or where the rest of the list is at least half duplicates. Lights
-counted twice were the random flicker in scenes with many lights.
+**Light list.** The engine writes all 16320 bytes of the CB6 light block and never uploads a count, so past the
+real lights is stale data from earlier frames. The patch adds one store to the writer (wasm 17775) that sets the
+range field of the first unused entry to 0. A real light's packed range is at least 10.71, so `lightCount` in
+[light-grid.js](../public/js/light-grid.js) stops at the first value below 10.
+
+Don't go back to judging the list by its contents. An earlier version stopped at the first entry that looked
+wrong, such as a repeated shadow slot or a colour above 10000. The list follows the camera, so one such light
+switched off every light after it for some view directions and not others, and rooms went dark until the camera
+turned. Culling also uses the light's full range now. A cutoff at a brightness of 0.5/255 dropped dim lights and
+left blocky 32 px steps in dark rooms.
+
+The grid rebuilds when any light field changes except the slot, which the engine reshuffles every frame, so a
+spotlight that only rotates still updates its cells.
+
+To check lighting for flicker, read the inputs instead of judging frames. Compare CB6, CB7 and CB8 as the
+shader receives them from the ring, then downsample the shadow atlas each frame and count texels that go
+A, B, A. A moving player's shadow changes without snapping back. Public servers are too busy for pixel scores,
+because players walking past the camera look like flicker.
+
+**Depth clamp.** Directional shadows need depth clamp, so casters outside a cascade's near and far planes still
+write depth. The engine asks for it in byte 3 of its raster state and picks shaders that rely on it (key 0, not
+the `gl_FragDepth` fallback at key 0x40), but its GL backend (wasm 135466) never made the GL call. Those casters
+were clipped, so their shadows popped in and out as the cascades followed the camera, and sun could leak indoors.
+The patch adds the `glEnable`/`glDisable`. The layer turns it into `unclippedDepth` when the adapter has
+`depth-clip-control` and reports `EXT_depth_clamp` only then, so without the feature the engine picks its fallback
+shaders. WebGL uses the extension directly.
+
+**Render worker.** [gl-bridge.js](../public/js/gl-bridge.js) assembles a small wasm module at run time that
+records 37 hot GL calls into a shared 128 MB ring. The engine calls it wasm to wasm, so a draw costs no JS
+boundary. [gl-worker.js](../public/js/gl-worker.js) reads the ring and runs the `GL` class on an
+`OffscreenCanvas`. `?glworker=0` turns this off, and so does a missing browser feature or the
+`webblox.glWorkerOff` flag in `sessionStorage`.
+
+**Shadow thread.** The engine draws on one thread, and shadows were the largest part of that frame. So the
+patched engine moves shadow tile rendering (wasm 17952, called from `ShadowMapSystem::updatePerform`) to a
+pthread. [gl-thread.js](../public/js/gl-thread.js) runs in that pthread and gives it its own recorder and a
+second ring. The frame goes like this:
+
+1. `updatePerform` on main skips its atlas packing and occlusion loops and stores the tile job list.
+2. Main gathers its own view. Scene prepare (wasm 17417) then writes `glEnable(0x7E5A0001)` to ring 1 and wakes
+   the helper.
+3. The helper runs the shadow occlusion tests, packs the atlas, gathers and draws every tile, then writes
+   `glEnable(0x7E5A0002)` to ring 2. Texture marks that main makes during the job wait in a queue that the helper
+   drains, because the texture manager isn't safe to touch from both threads.
+4. Main keeps going with particles and draws, then waits for the helper before it changes the cull tree, at the
+   end of `renderPerform`, and at frame end.
+5. The worker switches to ring 2 at the first marker and back at the second, saving and restoring GL state
+   around it. GL order is the same as drawing everything on one thread.
+
+The helper gets a copy of the device context and a fake device with two uniform streamers of its own, refreshed
+at each kick, because the context caches GL state. With the helper on, main allows one more frame in flight. GL
+calls outside the hot set (`glGenBuffers` when a streamer grows) go to main, which serves them while it waits.
+Allocation and thread creation happen inside wasm, because JSPI can't suspend through JS frames.
+
+Sharing was checked with a race detector: an instrumented engine records every read and write in the helper's
+job and the rest of the frame, and lists addresses touched by both with a write. In DOORS, Jailbreak and Grow a
+Garden that left:
+
+- The shader lookup's scratch string (wasm 17785), which takes a lock.
+- Per-cluster LOD state in gather (wasm 15523, 16176), which takes the same lock, held per cluster.
+- The instancing buffer in cluster prepare and draw (wasm 15520, 15573). The helper runs private copies that use
+  their own vector and three extra cluster fields, so draws never wait for each other.
+- Draw statistics, which are plain counters, the render size read for LOD, and a field in terrain batches that both
+  threads set to the same value. All are harmless.
+
+The helper doesn't run all the time. A thread that sleeps between jobs runs about 1.4 times slower than the main
+thread on this Mac, and main saves only the time it has other work to do. If H is the helper's job, Q is main's
+work after the kick and P is main's work before it, a frame takes P + max(H, Q). In DOORS, H is much longer than Q,
+so main would spin at the join and burn CPU for nothing. `governHelper` in
+[gl-bridge.js](../public/js/gl-bridge.js) therefore starts it only when main takes over 85% of a frame that's
+slower than 12 ms. It stops the helper when main drops below 60%, or when the time the overlap saves falls under
+8% of the frame, and in that second case tries again 10 s later. `?helper=1` forces the thread on with no governor,
+and writing byte 768 (bit 4) then toggles jobs for A/B tests. `?helper=0` turns it off.
+
+If a helper job throws, shadows go back to main for the session, and `webblox.helperOff` keeps them there until
+the tab closes. If the helper stops answering for 30 s, the page reloads without it.
+`window.__webgpuGL.sideF64[15]` is the helper's total job time in ms, and `sideF64[14]` counts GL calls it sent
+to main.
+
+Toggling the helper inside one session can hide costs that outlast the toggle, so also compare whole sessions with
+`?helper=0`. That's how a lost frame counter was found: the worker wrote `DONE` through the active ring's control
+block, so a GPU completion that landed during a ring switch never reached main, which then held itself back to one
+frame in flight and capped DOORS at 38 fps with the GPU idle 5 ms a frame.
+
+**Redundant engine work.** Two more patches take time off main. The engine's CPU light culling fills textures
+12 and 13, and the render worker replaces both with [light-grid.js](../public/js/light-grid.js) results, so the
+patch skips it (`?lightcull=1` restores it). Particle vertex fill looked up three curve tables for every particle,
+each with a hash probe, a 512-byte compare and a 512-byte copy, even though the emitter's key already points at the
+table. It now reads through that pointer, which took the fill from 2.6 ms to 0.3 ms a frame in Grow a Garden. The fill
+reads 12 bytes past a table for newborn particles and multiplies them by zero, so the patch also pads each table with
+zeros. Heap bytes there could be NaN, and NaN times zero is still NaN.
 
 **Tracing.** Start the server with `GL_TRACE=1` and open `?renderer=webgl&gltrace=<frames>&gltracename=<name>`
 to record every GL call to `.cache/gl-traces/<name>`. Recording needs `renderer=webgl`, because the recorder

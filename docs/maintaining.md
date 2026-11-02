@@ -16,13 +16,20 @@ that still name the old version.
    `match2.py`, `constmap.py`, `constmap2.py`, `port.py`, `build.py`. `port.py` lists what it can't map
    instead of guessing.
 4. Run `npm run patch -- --check`, then `npm run patch`. The sprite rects, bytecode patterns, the system
-   theme provider (`SYSTEM_THEME`) and the lighting gates (`LIGHTING_GATES`) are tied to the build. Steps
-   that no longer match fail and need re-measuring.
-5. Run `npm run port-shaders` against the matching Windows release. See
+   theme provider (`SYSTEM_THEME`), the lighting gates (`LIGHTING_GATES`) and the render threads plan are tied
+   to the build. Steps that no longer match fail and need re-measuring.
+5. The render threads step fails on every new build. The engine still runs, with shadows on the main thread, but
+   the same plan carries the light list terminator and the depth clamp call. Without them stale lights count as
+   real ones and directional shadows clip, so don't ship a build with this step failing.
+   To bring it back, update the function numbers and byte patterns in
+   [tools/backport/render-threads.py](../tools/backport/render-threads.py), run it against the `WebClient.wasm`
+   that step 4 wrote, and run `npm run patch` again. It stops if a pattern is gone. The strings
+   `ShadowMapSystem`, `buildFrustums`, `fillGuiVertices` and `RenderInstancedCluster2` lead to the new numbers.
+6. Run `npm run port-shaders` against the matching Windows release. See
    [Desktop shaders](internals.md#desktop-shaders).
-6. Run `npm run build-wgsl` to rebuild the WebGPU shader table from the new pack. It lists the shaders it
+7. Run `npm run build-wgsl` to rebuild the WebGPU shader table from the new pack. It lists the shaders it
    can't convert, and the renderer skips draws that need one of those.
-7. Run `npm run smoke`. It starts its own server and a headless Chrome. It checks that the patches are
+8. Run `npm run smoke`. It starts its own server and a headless Chrome. It checks that the patches are
    applied, the launcher starts, the theme reaches the engine, and (signed in) that web views work. It
    saves a screenshot to `.cache/smoke.png`. Set `CHROME_PATH` if it can't find Chrome, and pass
    `--headed` to watch it.

@@ -172,6 +172,24 @@
     c.actual.set(index, next);
   };
 
+  const uploadFullbright = (gl, c, page, lo, length, override) => {
+    if (!c.fullbrightBytes || c.fullbrightBytes.length < length) {
+      c.fullbrightBytes = new Uint8Array((length + 3) & ~3);
+      c.fullbrightValues = new Float32Array(c.fullbrightBytes.buffer);
+    }
+    c.fullbrightBytes.set(page.bytes.subarray(lo, lo + length));
+    override.apply(c.fullbrightValues);
+    original.bufferSubData.call(gl, GL.UNIFORM_BUFFER, 0, c.fullbrightBytes, 0, length);
+  };
+
+  const fullbrightFor = (gl, program) => {
+    const core = window.__webbloxFullbrightCore;
+    if (!core) return null;
+    const sources = { [gl.VERTEX_SHADER]: '', [gl.FRAGMENT_SHADER]: '' };
+    for (const shader of gl.getAttachedShaders(program) || []) sources[gl.getShaderParameter(shader, gl.SHADER_TYPE)] = gl.getShaderSource(shader) || '';
+    return core.overrideFor(sources[gl.VERTEX_SHADER], sources[gl.FRAGMENT_SHADER]);
+  };
+
   const resolve = (gl, c, index, dataSize) => {
     const b = c.bindings.get(index);
     if (!b) return;
@@ -180,7 +198,9 @@
     const lo = b.offset;
     const span = Math.min(b.size || (page ? page.bytes.length - lo : 0), dataSize || Infinity);
     const hi = lo + span;
-    if (!page || !overlapsDirty(page, lo, hi)) {
+    const override = window.__webbloxFullbright && page ? c.program.__webbloxFullbright : null;
+    const fullbright = override && override.block === index ? override : null;
+    if (!fullbright && (!page || !overlapsDirty(page, lo, hi))) {
       if (a && !a.entry && a.buffer === b.buffer && a.offset === b.offset && a.size === b.size) return;
       if (b.size) original.bindBufferRange.call(gl, GL.UNIFORM_BUFFER, index, b.buffer, b.offset, b.size);
       else original.bindBufferBase.call(gl, GL.UNIFORM_BUFFER, index, b.buffer);
@@ -188,16 +208,17 @@
       setActual(c, index, { entry: null, buffer: b.buffer, offset: b.offset, size: b.size });
       return;
     }
-    if (a && a.entry && a.page === page && a.offset === lo && a.size >= span && !writtenSince(page, a.seq, lo, hi)) return;
+    if (a && a.entry && a.fullbright === fullbright && a.page === page && a.offset === lo && a.size >= span && !writtenSince(page, a.seq, lo, hi)) return;
     const length = Math.min(span, page.bytes.length - lo);
     let capacity = MIN_CAPACITY;
     while (capacity < span) capacity *= 2;
     const entry = acquire(gl, c, capacity);
     original.bindBuffer.call(gl, GL.UNIFORM_BUFFER, entry.buffer);
-    original.bufferSubData.call(gl, GL.UNIFORM_BUFFER, 0, page.bytes, lo, length);
+    if (fullbright) uploadFullbright(gl, c, page, lo, length, fullbright);
+    else original.bufferSubData.call(gl, GL.UNIFORM_BUFFER, 0, page.bytes, lo, length);
     original.bindBufferRange.call(gl, GL.UNIFORM_BUFFER, index, entry.buffer, 0, span);
     c.glGeneric = entry.buffer;
-    setActual(c, index, { entry, page, buffer: b.buffer, offset: lo, size: span, seq: page.seq });
+    setActual(c, index, { entry, page, buffer: b.buffer, offset: lo, size: span, seq: page.seq, fullbright });
   };
 
   const prepare = gl => {
@@ -212,7 +233,10 @@
   };
 
   proto.linkProgram = function (program) {
-    if (program) program.__webbloxBlocks = null;
+    if (program) {
+      program.__webbloxBlocks = null;
+      program.__webbloxFullbright = fullbrightFor(this, program);
+    }
     return original.linkProgram.apply(this, arguments);
   };
 

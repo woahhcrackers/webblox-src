@@ -314,8 +314,12 @@
 
   <!-- Must run before WasmPlayer.js: the game's WebGL context is created there and its
        attributes cannot be changed afterwards. See js/perf.js for the switches. -->
+  <script src="/js/mouse-capture.js"></script>
   <script src="/js/gl-webgpu-key.js"></script>
+  <script src="/js/fullbright.js"></script>
   <script src="/js/gl-webgpu.js"></script>
+  <script src="/js/gl-ops.js"></script>
+  <script src="/js/gl-bridge.js"></script>
   <script src="/js/gl-trace.js"></script>
   <script src="/js/perf.js"></script>
   <script src="/js/gl-origin.js"></script>
@@ -352,7 +356,7 @@
 
     const SETTINGS_KEY = 'webblox.settings';
     const SETTINGS_VERSION = 2;
-    const DEFAULT_SETTINGS = { v: SETTINGS_VERSION, fps: 60, resolution: 100, mesh: -1, msaa: '1', grass: true, ui: 'sharp', distance: 0, quality: -1, renderer: 'webgpu' };
+    const DEFAULT_SETTINGS = { v: SETTINGS_VERSION, fps: 60, resolution: 100, mesh: -1, msaa: '1', grass: true, ui: 'sharp', distance: 0, quality: -1, renderer: 'webgpu', fullbright: false };
     const PERFORMANCE_PRESET = { fps: 60, resolution: 75, mesh: 0, msaa: '1', grass: false, ui: 'standard' };
     const FULL_RESOLUTION = 200;
     const interfaceScale = settings => {
@@ -468,6 +472,7 @@
       if (changed.includes('fps') && window.__webbloxSetFps && !new URLSearchParams(location.search).has('fps')) {
         window.__webbloxSetFps(settings.fps);
       }
+      if (changed.includes('fullbright') && window.__webbloxSetFullbright) window.__webbloxSetFullbright(settings.fullbright);
       return settings;
     };
 
@@ -504,8 +509,6 @@
         })
         .catch(() => {});
     };
-
-    document.getElementById('canvas').addEventListener('contextmenu', e => e.preventDefault());
 
     const mode = window.WEBLOX_MODE;
     const loadScript = src => new Promise((resolve, reject) => {
@@ -546,6 +549,8 @@
       const status = document.getElementById('status').textContent;
       if (status.startsWith('Preparing')) console.warn('[local] still preparing after 15s, last step: ' + startupStep);
     }, 15000);
+
+    window.__webbloxFullbright = loadSettings().fullbright;
 
     (async () => {
       applyRenderScale();
@@ -620,7 +625,8 @@
             fallback.searchParams.set('renderer', 'webgl');
             location.replace(fallback);
           };
-          await window.__webgpuReady(document.getElementById('canvas'), {}, { facade: true });
+          if (window.__webgpuWorkerWanted()) await window.__webgpuStartWorker(document.getElementById('canvas'), window.__webgpuOnFailure);
+          else await window.__webgpuReady(document.getElementById('canvas'), {}, { facade: true });
         } catch (err) {
           window.__webgpuOnFailure(err);
           return;

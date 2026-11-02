@@ -45,6 +45,19 @@
     return original.shaderSource.call(this, shader, sizeStars(source));
   };
 
+  const DEPTH_CLAMP = 0x864F;
+  const clampSupport = new WeakMap();
+  const hasDepthClamp = gl => {
+    if (!clampSupport.has(gl)) clampSupport.set(gl, !!gl.getExtension('EXT_depth_clamp'));
+    return clampSupport.get(gl);
+  };
+  for (const name of ['enable', 'disable']) {
+    const native = proto[name];
+    proto[name] = function (cap) {
+      if (cap !== DEPTH_CLAMP || hasDepthClamp(this)) native.call(this, cap);
+    };
+  }
+
   const attachmentInfo = fb => {
     let info = fb.__webbloxAttachments;
     if (!info) info = fb.__webbloxAttachments = new Map();

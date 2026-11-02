@@ -33,6 +33,10 @@ export function prepare(source, stage) {
   return out;
 }
 
+export function roundArrayLayers(wgsl) {
+  return wgsl.replace(/(textureSample(?:Level|Grad|Bias)?\([^;\n]*?), i32\(([^()]+)\)/g, '$1, i32(floor($2 + 0.5f))');
+}
+
 async function convert(source, stage, base) {
   const file = `${base}.${stage}`;
   const spv = `${base}.spv`;
@@ -42,7 +46,7 @@ async function convert(source, stage, base) {
     await run('glslangValidator', ['-V', '--quiet', '-o', spv, file]);
     await run('spirv-opt', ['--split-combined-image-sampler', '--resolve-binding-conflicts', '-o', optimized, spv]);
     const wgsl = translate({ from: 'spirv', to: 'wgsl', source: new Uint8Array(fs.readFileSync(optimized)) });
-    return { wgsl: wgsl.replace(/^[ \t]+/gm, '') };
+    return { wgsl: roundArrayLayers(wgsl.replace(/^[ \t]+/gm, '')) };
   } catch (error) {
     const text = `${error.stdout || ''}${error.stderr || ''}${error.message || error}`;
     return { error: (text.split('\n').find(line => /ERROR|invalid|error/i.test(line)) || text).replace(/\S*wgsl-\S*/g, '').slice(0, 200) };

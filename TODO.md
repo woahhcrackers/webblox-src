@@ -229,6 +229,28 @@ no cache bleed.
 
 ## Done
 
+- [x] **Fullbright option.** Esc > Settings > Fullbright draws everything in its plain colors and applies without a
+      rejoin. It patches the frame constants per draw on both renderers and leaves the game's Lighting values alone.
+      Checked offline only, so it still needs testing in a game. See `fullbright.js` in `docs/internals.md`.
+- [x] **Terrain, lighting and shadow review.** Checked offline only, so it still needs testing in a game.
+      WGSL truncated texture array layers, which scattered wrong terrain materials. Ported glass, water,
+      forcefield and soft particle shaders read the screen upside down. The light list ended at the first entry
+      that looked wrong, so rooms went dark for some view directions. The engine now marks the real end of the list.
+      Directional shadows lost their depth clamp in the GL backend, so casters clipped and shadows popped. Also
+      fixed: `CLAMP_TO_BORDER` wrapping as repeat, depth blits ignoring rects and formats, packed 16-bit uploads,
+      and the render worker failing to load on a fresh profile. See "Light list" and "Depth clamp" in
+      `docs/internals.md`.
+- [x] **Main-thread rendering split.** The patched engine skips light culling the render worker already does,
+      reads particle curve tables directly instead of looking them up per particle, and can draw shadow tiles on a second
+      thread with its own GL ring. A governor runs that thread only when main is the limit and the overlap pays off.
+      At Level 10, main takes 3 to 8 ms a frame in 10 of the 11 games tested. Grow a Garden's title view is the
+      exception at 20 ms, mostly particles. See "Shadow thread" in `docs/internals.md`. A new engine build needs
+      `tools/backport/render-threads.py` re-derived.
+- [x] **Blurry built-in materials.** On web, Grass, Wood, Concrete and the other built-in materials
+      are hard-coded `rbxassetid://` texture packs that stream in. `FIntTM2NotSupportedUserMask` =
+      3186654 and `FIntTM2SupportedUserMask` = 16 load them whole, and `FIntMaxCloudAssetDimension`
+      = 4096 matches Windows and Mac. Confirmed in Grow a Garden. In `WebFlags.json` and the patch
+      tool.
 - [x] **Blurry studs and plastic.** The texture manager kept the built-in surface textures at
       their 1/16 mip tail and never streamed the top levels. `FIntTM2NotSupportedUserMask` =
       1049238 (Roblox's mask plus bit 9) loads them whole. In `WebFlags.json` and the patch tool.

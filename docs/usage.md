@@ -40,6 +40,11 @@ The Renderer row picks WebGPU or WebGL. Presets don't change it. WebGPU is the d
 WebGL by itself when the browser can't run it or the GPU device is lost, so you only need this row to
 compare the two. It applies on the next join.
 
+The Fullbright row shows everything in its plain colors, with no shadows, fog, dark areas or color grading. The
+sky and clouds keep their normal look. Presets don't change it, and it stays on between joins. It takes effect
+within a second. Only you see the change, and the game's Lighting settings keep their values, so game scripts
+read what they normally read.
+
 The frame cap changes immediately. Up to the display's refresh rate the engine renders in step with the
 display. Above it, the engine renders on a timer and the display shows the newest frame, which lowers input
 latency but can't show more frames than the panel draws. The other settings apply on the next join. The browser
