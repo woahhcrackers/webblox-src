@@ -1,17 +1,19 @@
 const http = require('http');
-const { PORT, BUILD_ID, ENGINE_VERSION } = require('./config');
+const { PORT, ENGINE_VERSION } = require('./config');
 const { ISOLATION_HEADERS, isTrustedRequest, hasToken } = require('./shared');
-const { serveLauncher, sendFile, serveMetadata, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, warmStatic, METADATA_FILE, assetStats, fileCacheMB } = require('./static');
+const { eraAssetAtUrl } = require('./ui-eras');
+const { serveLauncher, sendFile, serveMetadata, serveUiEra, serveUiEras, resolveFile, missingAssetLog, pruneEncodedCache, warmEncodedAssets, warmStatic, METADATA_FILE, assetStats, fileCacheMB } = require('./static');
 const { proxyStats, inflight, residentMB, proxyCache } = require('./proxy-cache');
 const placeCache = require('./place-cache');
+const upstream = require('./upstream');
 const assetFiles = require('./asset-files');
 const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } = require('./proxy');
 const { handleShaderPost, serveShaderList } = require('./shader-list');
 const { isEngineSettingsUrl, handleEngineSettings, isSceneUrl, handleScene, handlePageSettings } = require('./settings');
 const { startLauncherUpdates } = require('./launcher-updates');
-const executor = require('./executor');
+const { handleGlTrace } = require('./gl-trace');
 
-const ENGINE_PARAMS = ['placeId', 'launcher', 'flag', 'mode', 'wisp'];
+const ENGINE_PARAMS = ['placeId', 'launcher', 'flag'];
 
 const server = http.createServer((req, res) => {
   if (!isTrustedRequest(req)) {
@@ -41,27 +43,6 @@ const server = http.createServer((req, res) => {
     }
     if (isSceneUrl(targetUrl)) {
       handleScene(req, res, targetUrl);
-      return;
-    }
-    if (/^https:\/\/apis\.roblox\.com\/webblox\/lua-/.test(targetUrl)) {
-      const tag = new URL(targetUrl).pathname.replace('/webblox/', '');
-      const qs = new URL(targetUrl).search;
-      console.log(`[lua] ${tag}${qs}`);
-      res.writeHead(200, { 'Content-Type': 'text/plain', ...ISOLATION_HEADERS });
-      res.end('ok');
-      return;
-    }
-    if (/^https:\/\/apis\.roblox\.com\/webblox\/executor\/output/.test(targetUrl)) {
-      const d = new URL(targetUrl).searchParams.get('d');
-      if (d) {
-        try {
-          const data = JSON.parse(d);
-          executor.addOutput(data.id, data.ok, data.msg);
-          console.log(`[executor] #${data.id}: ${data.ok ? 'ok' : 'err'} — ${data.msg}`);
-        } catch {}
-      }
-      res.writeHead(200, { 'Content-Type': 'text/plain', ...ISOLATION_HEADERS });
-      res.end('ok');
       return;
     }
     // handleProxy awaits now, so a rejection must not become an unhandled one and take the
@@ -104,6 +85,16 @@ const server = http.createServer((req, res) => {
   }
 
   if (urlPath === '/' && !ENGINE_PARAMS.some(name => url.searchParams.has(name))) {
+    if (url.searchParams.get('mode') === 'wisp') {
+      res.writeHead(302, { Location: `/launcher/${url.search}`, 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    serveLauncher(req, res);
+    return;
+  }
+
+  if (urlPath === '/launcher/' || urlPath === '/launcher/index.html') {
     serveLauncher(req, res);
     return;
   }
@@ -142,31 +133,14 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (urlPath === '/__executor/submit' && req.method === 'POST') {
-    let body = '';
-    req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
-    req.on('end', async () => {
-      try {
-        const { code } = JSON.parse(body);
-        const result = await executor.submit(code);
-        res.writeHead(200, { 'Content-Type': 'application/json', ...ISOLATION_HEADERS });
-        res.end(JSON.stringify(result));
-      } catch (err) {
-        console.error('[executor] submit error:', err.message);
-        res.writeHead(400, ISOLATION_HEADERS);
-        res.end('Bad request');
-      }
-    });
+  if (urlPath === '/__uiera') {
+    serveUiEra(req, res);
     return;
   }
-
-  if (urlPath === '/__executor/output' && req.method === 'GET') {
-    const since = Number(url.searchParams.get('since')) || 0;
-    res.writeHead(200, { 'Content-Type': 'application/json', ...ISOLATION_HEADERS });
-    res.end(JSON.stringify(executor.getOutputsSince(since)));
+  if (urlPath === '/__uieras') {
+    serveUiEras(req, res);
     return;
   }
-
   if (urlPath === '/__settings' && (req.method === 'GET' || req.method === 'POST')) {
     handlePageSettings(req, res, url).catch(err => {
       console.error('[settings] failed:', err.message);
@@ -185,6 +159,8 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (handleGlTrace(req, res, urlPath)) return;
+
   if (urlPath === '/__shaders' && req.method === 'POST') {
     handleShaderPost(req, res).catch(err => {
       console.error('[shaders] merge failed:', err.message);
@@ -194,7 +170,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const filePath = resolveFile(urlPath);
+  const filePath = eraAssetAtUrl(req, urlPath) || resolveFile(urlPath);
   if (!filePath) {
     // These are requested speculatively by the client; log each path only once.
     if (!missingAssetLog.has(urlPath)) {
@@ -238,13 +214,13 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`  http://localhost:${PORT}/`);
   console.log(`  http://localhost:${PORT}/?placeId=YOUR_PLACE_ID`);
   console.log(`  http://localhost:${PORT}/roblox (the Roblox launcher)\n`);
-  console.log(`Engine: ${ENGINE_VERSION}`);
-  console.log(`Build:  ${BUILD_ID}\n`);
+  console.log(`Engine: ${ENGINE_VERSION}\n`);
   if (assetFiles.SAVE_ASSETS) console.log(`Saving game assets to ${assetFiles.FILES_DIR}\n`);
   warmStatic();
   pruneEncodedCache();
   warmEncodedAssets();
   startLauncherUpdates();
+  upstream.startWarming();
 
   setInterval(() => {
     if (proxyStats.hits || proxyStats.misses) {

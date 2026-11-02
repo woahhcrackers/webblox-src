@@ -1,42 +1,8 @@
--- @replace PlayerChoiceTranslationSettingInitializer
 local LocalizationService = game:GetService("LocalizationService")
 local CoreGui = game:GetService("CoreGui")
 local CorePackages = game:GetService("CorePackages")
 local HttpService = game:GetService("HttpService")
 local HttpRbxApiService = game:GetService("HttpRbxApiService")
-
-task.spawn(function()
-	local Players = game:GetService("Players")
-	local player = Players.LocalPlayer
-	if not player then
-		Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
-		player = Players.LocalPlayer
-	end
-	if not player then return end
-	local pg = player:WaitForChild("PlayerGui", 15)
-	if not pg then return end
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "WebBloxOverlay"
-	gui.DisplayOrder = 100
-	gui.ResetOnSpawn = false
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.new(0, 120, 0, 24)
-	label.Position = UDim2.new(1, -130, 1, -34)
-	label.BackgroundTransparency = 0.4
-	label.BackgroundColor3 = Color3.new(0, 0, 0)
-	label.TextColor3 = Color3.new(1, 1, 1)
-	label.Text = "WebBlox Lua"
-	label.Font = Enum.Font.GothamBold
-	label.TextSize = 13
-	label.Parent = gui
-	gui.Parent = pg
-end)
-
-pcall(function()
-	local target = CoreGui:WaitForChild("RobloxGui"):FindFirstChild("ExtraDataInitializer", true)
-	if target then require(target) end
-end)
-
 local RobloxGui = CoreGui:WaitForChild("RobloxGui")
 local Utility = require(RobloxGui.Modules.Settings.Utility)
 local Localization = require(CorePackages.Workspace.Packages.InExperienceLocales).Localization

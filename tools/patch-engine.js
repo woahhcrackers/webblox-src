@@ -337,26 +337,6 @@ const SCRIPT_REPLACEMENTS = {
   PlayerChoiceTranslationSettingInitializer: 'GraphicsSettings',
 };
 
-const MODEL_PATHS = {
-  InExperience: path.join('ExtraContent', 'models', 'InExperience', 'InExperience.rbxm'),
-  UniversalApp: path.join('ExtraContent', 'models', 'UniversalApp', 'UniversalApp.rbxm'),
-};
-
-function discoverLuaScripts() {
-  const luaDir = path.join(__dirname, 'lua');
-  const result = {};
-  for (const model of Object.keys(MODEL_PATHS)) result[model] = {};
-  if (!fs.existsSync(luaDir)) return result;
-  for (const file of fs.readdirSync(luaDir).filter(f => f.endsWith('.luau'))) {
-    const first = fs.readFileSync(path.join(luaDir, file), 'utf8').split('\n')[0];
-    const m = first.match(/^--\s*@replace\s+(\S+)(?:\s+in\s+(\S+))?/);
-    if (!m) continue;
-    const target = m[2] || 'InExperience';
-    if (result[target]) result[target][m[1]] = file.replace(/\.luau$/, '');
-  }
-  return result;
-}
-
 function patchModelFile(rel, replacements = {}) {
   const name = `Lua header patch: ${path.basename(rel)}`;
   const file = path.join(BUNDLE, rel);
@@ -461,12 +441,6 @@ const REQUIRED_FLAGS = {
   FFlagShadowFValuesEnabled: 'True',
   FFlagTerrainShadowSkirtMainCamera: 'True',
   FIntGLESUboBufferPaddingBytes: '16384',
-  FIntTextureCompositorActiveJobs: '4',
-  DFIntTextureCompositorActiveJobs: '4',
-  FIntAvatarGPUTextureSize: '256',
-  DFIntAvatarGPUTextureSize: '256',
-  FIntMeshPartDetailLevel: '0',
-  DFIntMeshPartDetailLevel: '0',
 };
 
 function patchFlags() {
@@ -826,13 +800,8 @@ function patchLightingGates() {
 }
 
 const modelSteps = [
-  function patchLuaScripts() {
-    const discovered = discoverLuaScripts();
-    for (const [model, rel] of Object.entries(MODEL_PATHS)) {
-      const replacements = Object.assign({}, model === 'InExperience' ? SCRIPT_REPLACEMENTS : {}, discovered[model]);
-      patchModelFile(rel, Object.keys(replacements).length ? replacements : undefined);
-    }
-  },
+  () => patchModelFile(path.join('ExtraContent', 'models', 'UniversalApp', 'UniversalApp.rbxm')),
+  () => patchModelFile(path.join('ExtraContent', 'models', 'InExperience', 'InExperience.rbxm'), SCRIPT_REPLACEMENTS),
 ];
 
 const steps = args.includes('--models-only') ? modelSteps : [
@@ -848,10 +817,8 @@ const steps = args.includes('--models-only') ? modelSteps : [
   patchWebClient,
 ];
 
-const LUA_ONLY = process.argv.includes('--lua-only');
-
-console.log(`${CHECK ? 'Checking' : 'Patching'} ${path.relative(ROOT, BUNDLE) || BUNDLE}${LUA_ONLY ? ' (lua-only)' : ''}`);
-for (const step of LUA_ONLY ? modelSteps : steps) {
+console.log(`${CHECK ? 'Checking' : 'Patching'} ${path.relative(ROOT, BUNDLE) || BUNDLE}`);
+for (const step of steps) {
   try {
     step();
   } catch (err) {
