@@ -18,7 +18,7 @@ request itself.
 The Marketplace filters by category, subcategory, price, sales type, creator and availability, and
 tags limiteds as Limited or Limited U. Limited item pages show a price history chart.
 
-Settings, Trading tools, turns on RoValk (ported from [RoValk](https://github.com/KDJDEV/RoValk), MIT):
+Settings > Trading turns on RoValk (ported from [RoValk](https://github.com/KDJDEV/RoValk), MIT):
 Rolimons values on trades, trade lists, item pages and profiles, win/loss stats, the value after the
 Robux fee, rare and projected flags, and a notice for new trades. Rolimons item data is fetched
 through the server and cached for five minutes.
@@ -30,7 +30,7 @@ runs it for as long as you stay on that page, and games you leave from there ret
 ## Graphics settings
 
 Esc > Settings has WebBlox's rows next to Roblox's own graphics options. Graphics Preset sets all of
-them at once.
+them at once. The launcher's Settings > Graphics has the same rows, saved to the same place.
 
 | Preset | Quality | 3D resolution | Interface | View distance | Frame cap | Mesh detail | Anti-aliasing | Grass |
 |---|---|---|---|---|---|---|---|---|
@@ -149,7 +149,7 @@ animations. Run `npm run viewer`, then open `http://localhost:3200/`.
 
 Wisp mode runs without the Node server and opens the launcher at `/launcher/`.
 
-- On this computer, open `http://localhost:3000/?mode=wisp`, or use Settings > Connection in the
+- On this computer, open `http://localhost:3000/?mode=wisp`, or use Settings > Advanced in the
   launcher.
 - On a static host serving `public/`, open the root URL. A static host always uses Wisp. It has to be
   https or localhost, because Wisp needs a service worker.

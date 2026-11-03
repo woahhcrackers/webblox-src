@@ -1,4 +1,4 @@
-import { ROBLOX_LAUNCHER, api, refreshArt, button, card, clearJoin, compact, el, faces, gameArt, gameIcons, hiddenGames, icon, image, joinServer, link, loadFailure, personTile, rememberGame, rowSection, section, sessionId, skeleton, squareCard, state, thumbnails, toast, userNames } from './core.js';
+import { ROBLOX_LAUNCHER, api, refreshArt, button, card, clearJoin, compact, el, faces, gameArt, gameIcons, hiddenGames, icon, image, joinServer, link, loadFailure, personTile, play, rememberGame, rowSection, section, sessionId, skeleton, squareCard, state, thumbnails, toast, userNames } from './core.js';
 import { showGame, showPass } from './game.js';
 import { showUser } from './people.js';
 import { showConnections } from './connections.js';
@@ -9,7 +9,8 @@ import { showTradeComposer, showTrades } from './trades.js';
 import { showInventory } from './inventory.js';
 import { rovalkOn } from './values.js';
 import { showChat, showNotifications } from './social.js';
-import { showAccount, showRobux, showSettings, showWeb, signOut } from './account.js';
+import { showAccount, showRobux, showWeb, signOut } from './account.js';
+import { showSettings } from './settings.js';
 import { refreshThemePreviews, watchTheme } from './themes.js';
 import { mountXbox, renderXboxProfile } from './xbox.js';
 import { mountTileHover } from './tilehover.js';
@@ -48,6 +49,7 @@ let routeToken = 0;
 let suggestTimer = null;
 let suggestToken = 0;
 let suggestIndex = -1;
+let startIconsAsked = false;
 let shown = PAGE_SIZE;
 const scrollByRoute = {};
 let lastRoute = location.hash;
@@ -216,10 +218,27 @@ function renderFriends() {
   refreshThemePreviews();
 }
 
+function railProfile() {
+  const href = `#/user/${state.me.id}`;
+  const item = link('rail-item rail-me', href);
+  item.title = state.me.name;
+  item.setAttribute('aria-label', `${state.me.name}${state.me.premium ? ', Roblox Plus' : ''}, profile`);
+  if (location.hash === href) item.setAttribute('aria-current', 'page');
+  const face = image(state.me.face);
+  face.className = 'rail-face';
+  item.append(face, el('span', 'rail-label', state.me.name));
+  if (state.me.premium) {
+    const badge = icon('roblox-plus');
+    badge.classList.add('rail-plus');
+    item.append(badge);
+  }
+  return item;
+}
+
 function renderRail() {
   const rail = document.getElementById('rail');
   const current = currentRoute().nav;
-  rail.replaceChildren(...NAV.map(([id, label, name, href]) => {
+  rail.replaceChildren(...(state.me ? [railProfile()] : []), ...NAV.map(([id, label, name, href]) => {
     const item = link('rail-item', href);
     item.dataset.nav = id;
     item.title = label;
@@ -306,13 +325,15 @@ async function refreshCounts() {
 async function loadHome() {
   const me = await api('https://users.roblox.com/v1/users/authenticated');
   const previousFace = state.me?.face || null;
-  state.me = { id: me.id, name: me.displayName || me.name, face: previousFace };
-  const [feed, robux, own] = await Promise.all([
+  state.me = { id: me.id, name: me.displayName || me.name, face: previousFace, premium: Boolean(state.me?.premium) };
+  const [feed, robux, own, launch] = await Promise.all([
     api('https://apis.roblox.com/discovery-api/omni-recommendation', { pageType: 'Home', sessionId, supportedTreatmentTypes: TREATMENTS, requestIntent: 'logIn' }),
     api(`https://economy.roblox.com/v1/users/${me.id}/currency`).catch(() => ({})),
     thumbnails([{ key: 'me', request: { targetId: me.id, type: 'AvatarHeadShot', size: '150x150' } }]).catch(() => ({})),
+    api('https://users.roblox.com/v1/users/authenticated/app-launch-info').catch(() => null),
   ]);
   state.me.face = own.me || previousFace;
+  if (launch) state.me.premium = Boolean(launch.isPremium || launch.hasRobloxSubscription);
   state.robux = robux.robux;
   const metadata = feed.contentMetadata?.Game || {};
   const sorts = [];
@@ -587,7 +608,7 @@ function currentRoute() {
     case 'communities': return { page: 'communities', nav: 'communities', run: showCommunities, params: {} };
     case 'group': return { page: 'group', nav: 'communities', run: showGroup, params: { id: second, tab: third } };
     case 'notifications': return { page: 'notifications', run: showNotifications, params: { tab: second } };
-    case 'settings': return { page: 'settings', nav: 'settings', run: showSettings, params: {} };
+    case 'settings': return { page: 'settings', nav: 'settings', run: showSettings, params: { tab: second } };
     case 'robux': return { page: 'robux', nav: 'robux', run: showRobux, params: {} };
     case 'account': return { page: 'account', nav: 'account', run: showAccount, params: {} };
     case 'web': return { page: 'web', run: showWeb, params: { key: second } };
@@ -649,13 +670,16 @@ function closeSuggestions() {
 function runSearch(query) {
   closeSuggestions();
   if (!query) return;
+  rememberSearch(query);
   const target = `#/search/games/${encodeURIComponent(query)}`;
   if (location.hash === target) route();
   else location.hash = target;
 }
 
+const options = () => [...suggestions.querySelectorAll('.suggestion')];
+
 function highlight(index) {
-  const items = [...suggestions.children];
+  const items = options();
   suggestIndex = index;
   items.forEach((item, i) => item.setAttribute('aria-selected', String(i === index)));
   if (items[index]) input.setAttribute('aria-activedescendant', items[index].id);
@@ -663,6 +687,9 @@ function highlight(index) {
 }
 
 const SUGGESTED_GAMES = 4;
+const RECENT_KEY = 'webblox.launcher.searches';
+const RECENT_SEARCHES = 5;
+const RECENT_GAMES = 4;
 const SCOPES = [
   ['People', 'person', query => `#/search/people/${encodeURIComponent(query)}`],
   ['Marketplace', 'shopping-basket', query => `#/marketplace/${encodeURIComponent(query)}`],
@@ -675,7 +702,8 @@ function suggestion(index, text, scope, glyph, go) {
   item.setAttribute('role', 'option');
   item.setAttribute('aria-selected', 'false');
   const words = el('span', 'suggestion-text');
-  words.append(el('strong', '', text), el('span', 'suggestion-scope', ` in ${scope}`));
+  words.append(el('strong', '', text));
+  if (scope) words.append(el('span', 'suggestion-scope', ` in ${scope}`));
   item.append(icon(glyph), words);
   item.go = go;
   item.addEventListener('mousedown', event => {
@@ -689,6 +717,101 @@ function openSuggestion(href) {
   closeSuggestions();
   if (location.hash === href) route();
   else location.hash = href;
+}
+
+const recentSearches = () => {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY)) || [];
+  } catch {
+    return [];
+  }
+};
+
+function rememberSearch(query) {
+  const list = [query, ...recentSearches().filter(old => old.toLowerCase() !== query.toLowerCase())].slice(0, RECENT_SEARCHES);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  } catch {}
+}
+
+function suggestHead(text, action) {
+  const item = el('li', 'suggest-head');
+  item.setAttribute('role', 'presentation');
+  item.append(el('span', '', text));
+  if (action) item.append(action);
+  return item;
+}
+
+function recentGames() {
+  const sort = state.home?.sorts.find(s => /continue/i.test(s.title));
+  const hidden = hiddenGames();
+  return (sort?.ids || []).map(id => state.games[id]).filter(g => g && !hidden.has(String(g.universeId))).slice(0, RECENT_GAMES);
+}
+
+function gameSuggestion(index, game) {
+  const item = el('li', 'suggestion suggest-game');
+  item.id = `suggestion-${index}`;
+  item.setAttribute('role', 'option');
+  item.setAttribute('aria-selected', 'false');
+  item.append(image(state.icons[game.universeId] || state.art[game.universeId]), el('span', 'suggestion-text', game.name));
+  item.go = () => openSuggestion(`#/game/${game.universeId}`);
+  item.addEventListener('mousedown', event => {
+    event.preventDefault();
+    item.go();
+  });
+  if (game.rootPlaceId) {
+    const start = button('suggest-play');
+    start.tabIndex = -1;
+    start.setAttribute('aria-label', `Play ${game.name}`);
+    start.append(icon('play-large', true));
+    start.addEventListener('mousedown', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSuggestions();
+      play(game.rootPlaceId);
+    });
+    item.append(start);
+  }
+  return item;
+}
+
+function paintStart() {
+  if (input.value.trim()) return;
+  const items = [];
+  let index = 0;
+  const searches = recentSearches();
+  if (searches.length) {
+    const clear = button('suggest-clear', 'Clear');
+    clear.addEventListener('mousedown', event => {
+      event.preventDefault();
+      try {
+        localStorage.removeItem(RECENT_KEY);
+      } catch {}
+      paintStart();
+    });
+    items.push(suggestHead('Recent searches', clear), ...searches.map(query => {
+      const item = suggestion(index++, query, '', 'clock', () => {
+        input.value = query;
+        runSearch(query);
+      });
+      item.classList.add('suggest-recent');
+      return item;
+    }));
+  }
+  const games = recentGames();
+  if (games.length) items.push(suggestHead('Jump back in'), ...games.map(game => gameSuggestion(index++, game)));
+  if (!items.length) return closeSuggestions();
+  suggestions.replaceChildren(...items);
+  highlight(-1);
+  suggestions.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+  const missing = games.filter(game => !state.icons[game.universeId]).map(game => game.universeId);
+  if (missing.length && !startIconsAsked) {
+    startIconsAsked = true;
+    gameIcons(missing).then(() => {
+      if (!suggestions.hidden && !input.value.trim()) paintStart();
+    });
+  }
 }
 
 function paintSuggestions(prefix, games) {
@@ -719,13 +842,16 @@ async function loadSuggestions(prefix) {
 input.addEventListener('input', () => {
   clearTimeout(suggestTimer);
   const prefix = input.value.trim();
-  if (!prefix) return closeSuggestions();
+  if (!prefix) {
+    closeSuggestions();
+    return paintStart();
+  }
   suggestIndex = -1;
   suggestTimer = setTimeout(() => loadSuggestions(prefix), 110);
 });
 input.addEventListener('keydown', event => {
   if (suggestions.hidden) return;
-  const count = suggestions.children.length;
+  const count = options().length;
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     const step = event.key === 'ArrowDown' ? 1 : -1;
@@ -735,10 +861,14 @@ input.addEventListener('keydown', event => {
   }
 });
 input.addEventListener('blur', () => setTimeout(closeSuggestions, 120));
+input.addEventListener('focus', paintStart);
+input.addEventListener('click', () => {
+  if (suggestions.hidden) paintStart();
+});
 document.getElementById('find').addEventListener('submit', event => {
   event.preventDefault();
   clearTimeout(suggestTimer);
-  const picked = suggestions.children[suggestIndex];
+  const picked = options()[suggestIndex];
   if (picked?.go) picked.go();
   else runSearch(input.value.trim());
 });

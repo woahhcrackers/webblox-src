@@ -243,7 +243,9 @@ export async function showChat(root, { id }, alive) {
     const metadata = await api(`${CHAT}/metadata`).catch(() => ({}));
     if (metadata.isChatEnabled === false) {
       chatView = null;
-      root.replaceChildren(el('p', 'section-note', 'Chat is turned off for this account. You can change that in Settings.'));
+      const note = el('p', 'section-note', 'Chat is turned off for this account. You can change that in ');
+      note.append(link('pref-link', '#/settings/chat', 'Chat settings'), '.');
+      root.replaceChildren(note);
       return;
     }
     await view.fill(false);

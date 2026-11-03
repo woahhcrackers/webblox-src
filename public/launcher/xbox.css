@@ -990,7 +990,7 @@ html[data-theme='xbox'] .trades-quality-row input { border-color: #ffffff; }
 
 html[data-theme='xbox'] :is(.inventory-skeleton .art, .connection-skeleton .art) { border-radius: 0; }
 
-html[data-theme='xbox'] .friend-pop { background: #1a394c; border: 0; border-radius: 0; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6); }
+html[data-theme='xbox'] .friend-pop { background: rgba(26, 57, 76, 0.82); border: 0; border-radius: 0; }
 
 html[data-theme='xbox'] :is(.friend-pop-art, .friend-pop-profile) { border-radius: 0; }
 

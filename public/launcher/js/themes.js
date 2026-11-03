@@ -251,11 +251,10 @@ async function requestUiEras() {
 
 export function uiEraPicker() {
   const wrapper = el('div');
-  const note = el('p', 'ui-era-note', 'Runs the real Roblox in-game UI from that time. Applies the next time you join a game.');
   const group = el('div', 'loader-grid');
   group.setAttribute('role', 'radiogroup');
   group.setAttribute('aria-label', 'In-game UI');
-  wrapper.append(note, group);
+  wrapper.append(group);
   requestUiEras().then(list => {
     const saved = savedUiEra();
     const current = list.some(era => era.id === saved) ? saved : CURRENT_UI.id;
@@ -288,7 +287,9 @@ export function uiEraPicker() {
   return wrapper;
 }
 
-function modePicker() {
+export const fixedMode = () => FIXED_MODE.has(savedTheme());
+
+export function modePicker() {
   const field = el('fieldset', 'theme-mode');
   field.append(el('legend', '', 'Mode'));
   const options = el('div', 'theme-mode-options');
@@ -310,14 +311,12 @@ function modePicker() {
     options.append(option);
   }
   field.append(options);
-  field.disabled = FIXED_MODE.has(savedTheme());
+  field.disabled = fixedMode();
   return field;
 }
 
-export function themePicker() {
+export function themePicker(onPick) {
   const wrapper = el('div');
-  const modes = modePicker();
-  wrapper.append(modes);
   const current = savedTheme();
   for (const [title, themes] of THEME_GROUPS) {
     if (title) wrapper.append(el('h3', 'theme-group-title', title));
@@ -335,8 +334,8 @@ export function themePicker() {
         try {
           localStorage.setItem(THEME_KEY, id);
         } catch {}
-        modes.disabled = FIXED_MODE.has(id);
         applyTheme();
+        onPick?.(id);
       });
       card.append(input, themePreview(resolve(id)), el('span', 'theme-name', name));
       group.append(card);

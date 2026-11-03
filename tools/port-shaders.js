@@ -290,7 +290,6 @@ function basePack() {
   return readPack(fs.readFileSync(pristine));
 }
 
-
 const WARMUP_LISTS = STAGED ? [path.join(PUBLIC_DIR, 'gen', 'shader-warmup.json')] : [path.join(PUBLIC_DIR, 'gen', 'shader-warmup.json'), path.join(BASE, '.cache', 'shader-warmup.json')];
 
 function pruneWarmup(pack) {

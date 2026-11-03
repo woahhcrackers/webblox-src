@@ -35,7 +35,6 @@ async function settingsReply(url) {
   });
 }
 
-
 if (NODE_MODE) {
   self.addEventListener('fetch', event => {
     const url = event.request.url;

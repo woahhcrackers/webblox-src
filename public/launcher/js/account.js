@@ -1,6 +1,4 @@
-import { ROBLOX_LAUNCHER, forgetWispSession, wispMode, api,button, compact, confirmDialog, el, failed, faces, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, section, send, skeleton, state, tabs, toast, userNames } from './core.js';
-import { loaderPicker, themePicker, uiEraPicker } from './themes.js';
-import { rovalkSettings } from './values.js';
+import { ROBLOX_LAUNCHER, forgetWispSession, wispMode, api, button, compact, confirmDialog, el, failed, faces, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, section, send, skeleton, state, tabs, toast, userNames } from './core.js';
 
 const WEB_PAGES = {
   robux: ['Buy Robux', '/upgrades/robux'],
@@ -11,57 +9,6 @@ const WEB_PAGES = {
   parental: ['Parental controls', '/my/account#!/parental-controls'],
   billing: ['Billing', '/my/account#!/billing'],
 };
-const SETTING_GROUPS = [
-  ['Privacy and chat', ['whoCanChatWithMeInApp', 'whoCanGroupChatWithMeInApp', 'whoCanChatWithMeInExperiences', 'whoCanWhisperChatWithMeInExperiences', 'whoCanJoinMeInExperiences', 'whoCanSeeMyInventory', 'whoCanTradeWithMe', 'tradeQualityFilter', 'privateServerPrivacy', 'phoneNumberDiscoverability', 'friendSuggestions']],
-  ['Content and app', ['contentAgeRestriction', 'themeType']],
-];
-const LABELS = {
-  whoCanChatWithMeInApp: 'Who can chat with me',
-  whoCanGroupChatWithMeInApp: 'Who can group chat with me',
-  whoCanChatWithMeInExperiences: 'Who can chat with me in games',
-  whoCanWhisperChatWithMeInExperiences: 'Who can whisper to me in games',
-  whoCanJoinMeInExperiences: 'Who can join me in games',
-  whoCanSeeMyInventory: 'Who can see my inventory',
-  whoCanTradeWithMe: 'Who can trade with me',
-  tradeQualityFilter: 'Trade quality filter',
-  privateServerPrivacy: 'Who can invite me to private servers',
-  phoneNumberDiscoverability: 'Find me by phone number',
-  friendSuggestions: 'Friend suggestions',
-  contentAgeRestriction: 'Content maturity',
-  themeType: 'Roblox app theme',
-};
-
-const friendly = value => String(value).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/Plus$/, '+');
-
-function settingRow(key, setting) {
-  const options = (setting.options || []).map(o => o.option?.optionValue).filter(Boolean);
-  if (!options.length) return null;
-  const row = el('label', 'setting');
-  row.append(el('span', '', LABELS[key] || friendly(key)));
-  const select = el('select');
-  for (const value of options) {
-    const option = el('option', '', friendly(value));
-    option.value = value;
-    select.append(option);
-  }
-  select.value = setting.currentValue;
-  let current = setting.currentValue;
-  select.addEventListener('change', async () => {
-    const next = select.value;
-    select.disabled = true;
-    try {
-      await api('https://apis.roblox.com/user-settings-api/v1/user-settings', { [key]: next });
-      current = next;
-      toast('Saved');
-    } catch (err) {
-      select.value = current;
-      failed("That setting didn't save. Roblox may need you to verify first.", err);
-    }
-    select.disabled = false;
-  });
-  row.append(select);
-  return row;
-}
 
 function webLinks(keys) {
   const list = el('div', 'list-rows');
@@ -75,66 +22,6 @@ function webLinks(keys) {
     list.append(row);
   }
   return list;
-}
-
-function connectionRow(href, title, detail) {
-  const row = href ? link('list-row', href) : el('div', 'list-row plain');
-  const text = el('span', 'list-text');
-  text.append(el('strong', '', title), el('span', '', detail));
-  row.append(text);
-  if (href) {
-    const glyph = el('span', 'list-icon');
-    glyph.append(icon('chevron-large-right'));
-    row.append(glyph);
-  }
-  return row;
-}
-
-function connectionRows() {
-  const rows = el('div', 'list-rows');
-  if (!wispMode) {
-    rows.append(
-      connectionRow('', 'This computer', 'Roblox traffic and your session stay with the WebBlox server on this machine.'),
-      connectionRow('/?mode=wisp', 'Use Wisp mode', 'Connects from this browser through a public relay, with no server needed. You sign in again with your session cookie.'),
-    );
-    return rows;
-  }
-  const relay = window.CobaltIframe?.wispUrl || window.COBALT_WISP_URLS?.[0] || '';
-  rows.append(connectionRow('', 'Wisp mode', `Connected through ${relay ? new URL(relay).host : 'a public relay'}. The relay sees which Roblox servers you reach and how much data moves, not your requests or session.`));
-  if (window.WEBLOX_SERVER) rows.append(connectionRow('/?mode=node', 'Use this computer', 'Goes back to the WebBlox server on this machine.'));
-  return rows;
-}
-
-export async function showSettings(root, params, alive) {
-  skeleton(root);
-  try {
-    const options = await api('https://apis.roblox.com/user-settings-api/v1/user-settings/settings-and-options');
-    if (!alive()) return;
-    const parts = [pageHead('Settings'), section('Theme', '', themePicker()), section('Loading screen', '', loaderPicker())];
-    if (!wispMode) parts.push(section('In-game UI', '', uiEraPicker()));
-    for (const [title, keys] of SETTING_GROUPS) {
-      const rows = keys.map(key => options[key] && settingRow(key, options[key])).filter(Boolean);
-      if (rows.length) {
-        const list = el('div', 'settings-list');
-        list.append(...rows);
-        parts.push(section(title, '', list));
-      }
-    }
-    parts.push(section('Trading tools', 'RoValk, built in. Ported from github.com/KDJDEV/RoValk (MIT).', rovalkSettings()));
-    parts.push(section('More on Roblox', '', webLinks(['settings', 'security', 'privacy', 'parental', 'billing'])));
-    const classic = el('div', 'list-rows');
-    const classicRow = link('list-row', ROBLOX_LAUNCHER);
-    const classicText = el('span', 'list-text');
-    classicText.append(el('strong', '', 'Open the Roblox launcher'), el('span', '', "Roblox's own app, running in this tab. Press Back to return here."));
-    const classicIcon = el('span', 'list-icon');
-    classicIcon.append(icon('chevron-large-right'));
-    classicRow.append(classicText, classicIcon);
-    classic.append(classicRow);
-    parts.push(section('Launcher', '', classic), section('Connection', '', connectionRows()));
-    root.replaceChildren(...parts);
-  } catch (err) {
-    if (alive()) loadFailure(root, err, () => showSettings(root, params, alive));
-  }
 }
 
 function transactionsTab(type) {

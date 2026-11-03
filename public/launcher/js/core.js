@@ -638,6 +638,10 @@ export function dropdown({ label, options, value, onPick, search, extra, describ
     choices[(at + step + choices.length) % choices.length].focus();
   });
   wrap.append(trigger, menu);
+  wrap.setValue = next => {
+    current = next;
+    paint();
+  };
   paint();
   return wrap;
 }

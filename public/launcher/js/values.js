@@ -45,6 +45,8 @@ try {
   if (saved?.assets) data = saved;
 } catch {}
 
+export const rovalkOption = key => Boolean(options[key]);
+
 export const rovalkOn = key => Boolean(options.enabled && (key === undefined || options[key]));
 
 export function setRovalk(key, on) {
@@ -108,41 +110,3 @@ export function itemFlags(itemType, id) {
 
 export const rolimonsItem = id => `https://www.rolimons.com/item/${id}`;
 export const rolimonsPlayer = id => `https://www.rolimons.com/player/${id}`;
-
-export function rovalkSettings() {
-  const list = el('div', 'settings-list');
-  const subs = [];
-  const toggle = (key, title, text) => {
-    const row = el('label', 'setting switch-setting');
-    const words = el('span', 'setting-text');
-    words.append(el('strong', '', title), el('span', '', text));
-    const input = el('input', 'switch');
-    input.type = 'checkbox';
-    input.setAttribute('role', 'switch');
-    input.checked = options[key];
-    input.addEventListener('change', () => {
-      setRovalk(key, input.checked);
-      paint();
-    });
-    row.append(words, input);
-    return { row, input };
-  };
-  const master = toggle('enabled', 'Turn on RoValk', 'Trading tools from the RoValk extension, built into WebBlox. Values, demand and flags come from Rolimons.');
-  list.append(master.row);
-  for (const [group, features] of ROVALK_FEATURES) {
-    list.append(el('h3', 'settings-subhead', group));
-    for (const [key, title, text] of features) {
-      const sub = toggle(key, title, text);
-      subs.push(sub);
-      list.append(sub.row);
-    }
-  }
-  function paint() {
-    for (const sub of subs) {
-      sub.input.disabled = !options.enabled;
-      sub.row.classList.toggle('off', !options.enabled);
-    }
-  }
-  paint();
-  return list;
-}
