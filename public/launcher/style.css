@@ -2688,6 +2688,16 @@ label.pref-row { cursor: pointer; }
 
 .edit-form textarea { padding: 10px 12px; resize: vertical; }
 
+.social-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; width: 100%; }
+
+.edit-form select { width: 100%; color: var(--text); }
+
+.social-links { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+
+.social-icon { display: flex; color: var(--text); }
+
+.social-icon svg { width: 24px; height: 24px; }
+
 .dialog {
   width: min(440px, calc(100vw - 32px));
   padding: 22px;
@@ -2881,6 +2891,8 @@ label.pref-row { cursor: pointer; }
   .bubble { max-width: 88%; }
 
   .setting { flex-direction: column; align-items: stretch; gap: 8px; }
+
+  .social-fields { grid-template-columns: minmax(0, 1fr); }
 
   .setting select { width: 100%; }
 

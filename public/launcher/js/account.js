@@ -1,4 +1,5 @@
 import { ROBLOX_LAUNCHER, forgetWispSession, wispMode, api, button, compact, confirmDialog, el, failed, faces, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, section, send, skeleton, state, tabs, toast, userNames } from './core.js';
+import { CHANNELS, EDITABLE } from './socials.js';
 import { rovalraOn } from './values.js';
 
 const WEB_PAGES = {
@@ -116,6 +117,57 @@ function unblockEveryone(list) {
     all.disabled = false;
   });
   return all;
+}
+
+const LINK_PRIVACY = [
+  ['AllUsers', 'Everyone'],
+  ['FriendsFollowingAndFollowers', 'Friends, following and followers'],
+  ['FriendsAndFollowing', 'Friends and following'],
+  ['Friends', 'Friends'],
+  ['NoOne', 'No one'],
+];
+
+function linksForm(channels) {
+  const form = el('form', 'edit-form');
+  const fields = el('div', 'social-fields');
+  const inputs = {};
+  for (const [key, label] of EDITABLE) {
+    const wrap = el('label');
+    const input = el('input');
+    input.value = channels[key] || '';
+    input.placeholder = 'Username';
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    wrap.append(el('span', '', label), input);
+    inputs[key] = input;
+    fields.append(wrap);
+  }
+  const privacy = el('label');
+  const select = el('select');
+  for (const [value, label] of LINK_PRIVACY) {
+    const option = el('option', '', label);
+    option.value = value;
+    select.append(option);
+  }
+  select.value = channels.promotionChannelsVisibilityPrivacy || 'AllUsers';
+  privacy.append(el('span', '', 'Who can see them'), select);
+  const save = el('button', 'more', 'Save links');
+  save.type = 'submit';
+  form.append(fields, privacy, save);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const body = { promotionChannelsVisibilityPrivacy: select.value };
+    for (const [key] of EDITABLE) body[key] = inputs[key].value.trim() || null;
+    save.disabled = true;
+    try {
+      await api(CHANNELS, body);
+      toast('Links saved');
+    } catch (err) {
+      failed("Your links didn't save.", err);
+    }
+    save.disabled = false;
+  });
+  return form;
 }
 
 function transactionsTab(type) {
@@ -236,11 +288,12 @@ export async function showAccount(root, params, alive) {
   try {
     const me = state.me || await api('https://users.roblox.com/v1/users/authenticated');
     state.me = state.me || { id: me.id, name: me.displayName || me.name };
-    const [user, email, description, blocked] = await Promise.all([
+    const [user, email, description, blocked, channels] = await Promise.all([
       api(`https://users.roblox.com/v1/users/${state.me.id}`),
       api('https://accountsettings.roblox.com/v1/email').catch(() => ({})),
       api('https://users.roblox.com/v1/description').catch(() => ({})),
       api(`${BLOCKING}/get-blocked-users?count=50`).catch(() => ({})),
+      api(CHANNELS).catch(() => ({})),
     ]);
     const blockedIds = blocked.data?.blockedUserIds || [];
     await Promise.all([faces(blockedIds), userNames(blockedIds)]);
@@ -333,6 +386,7 @@ export async function showAccount(root, params, alive) {
         stack.append(names, about);
         return stack;
       })()),
+      section('Social links', '', linksForm(channels)),
       section('Blocked people', blockedIds.length ? '' : 'You haven’t blocked anyone.', blockedList, blockedIds.length > 1 && rovalraOn('bulkUnblock') ? unblockEveryone(blockedList) : null),
       section('Session', '', session),
     );

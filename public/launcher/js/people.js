@@ -1,4 +1,5 @@
 import { api, button, card, compact, confirmDialog, el, faces, failed, gameArt, icon, image, joinServer, link, loadFailure, longDate, personTile, robloxUrl, rowSection, section, skeleton, state, thumbnails, toast, userNames } from './core.js';
+import { socialLinks } from './socials.js';
 import { itemDetails } from './market.js';
 import { previewStage } from './stage.js';
 import { openChatWith } from './social.js';
@@ -219,6 +220,11 @@ export async function showUser(root, { id }, alive) {
       }
     }
     main.append(counts);
+    const socials = el('div');
+    main.append(socials);
+    socialLinks(id).then(row => {
+      if (row && alive()) socials.replaceWith(row);
+    });
     if (rovalraOn('profiles')) limitedTotals(id).then(totals => {
       if (!totals || !alive()) return;
       for (const [label, value] of [['Value', totals.value], ['RAP', totals.rap]]) {
