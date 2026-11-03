@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { ENGINE_VERSION, ENGINE_DIR, BASE, PUBLIC_DIR } = require('../server/config');
+const { ENGINE_VERSION: CURRENT_VERSION, BASE } = require('../server/config');
 const { readZipEntry } = require('./zip');
 const { readPack, writePack, gate, variantId, namesToMask, TYPE } = require('./shader-pack');
 const { patch } = require('./spirv-patch');
@@ -21,7 +21,10 @@ const argValue = name => {
 const CHECK = args.includes('--check');
 const FORCE = args.includes('--force');
 const SKIP_SHQ = args.includes('--skip-shq');
-const WEB_PACK = path.join(ENGINE_DIR, 'shaders', 'shaders_glsles3_web.pack');
+const PUBLIC_DIR = path.resolve(argValue('--public') || path.join(BASE, 'public'));
+const ENGINE_VERSION = argValue('--engine-version') || CURRENT_VERSION;
+const STAGED = Boolean(argValue('--public'));
+const WEB_PACK = path.join(PUBLIC_DIR, 'engine', 'shaders', 'shaders_glsles3_web.pack');
 const CACHE = path.join(BASE, '.cache', 'shader-port');
 const GLSL_CACHE = path.join(CACHE, `glsl-v${CONVERTER_VERSION}`);
 const SETTINGS = 'https://clientsettingscdn.roblox.com/v2/client-version';
@@ -60,8 +63,8 @@ function release(version) {
 async function vulkanPack() {
   const given = argValue('--vulkan');
   if (given) return { pack: readPack(fs.readFileSync(path.resolve(given))), source: given };
-  const web = await getJson(`${SETTINGS}/WebClientApp`);
   const pinned = argValue('--windows');
+  const web = pinned ? {} : await getJson(`${SETTINGS}/WebClientApp`);
   const windows = pinned ? { clientVersionUpload: pinned, version: null } : await getJson(`${SETTINGS}/WindowsPlayer`);
   if (web.clientVersionUpload !== ENGINE_VERSION && !FORCE && !pinned) {
     throw new Error(`the web client moved on to ${web.clientVersionUpload}; pass --windows <version-hash> of a Windows build from the same release, or --force`);
@@ -288,7 +291,7 @@ function basePack() {
 }
 
 
-const WARMUP_LISTS = [path.join(PUBLIC_DIR, 'gen', 'shader-warmup.json'), path.join(BASE, '.cache', 'shader-warmup.json')];
+const WARMUP_LISTS = STAGED ? [path.join(PUBLIC_DIR, 'gen', 'shader-warmup.json')] : [path.join(PUBLIC_DIR, 'gen', 'shader-warmup.json'), path.join(BASE, '.cache', 'shader-warmup.json')];
 
 function pruneWarmup(pack) {
   const plain = glsl => glsl.replace(/layout\(std140\) uniform block_CB(\d+) \{ vec4 CB\d+\[(\d+)\]; \}[^\n]*/g, 'uniform vec4 CB$1[$2];').replace(/\s+/g, ' ').trim();

@@ -16,6 +16,8 @@ const MODELS = ['UniversalApp', 'InExperience'];
 const CACHE = path.join(BASE, '.cache', 'launcher');
 const STATE_FILE = path.join(CACHE, 'state.json');
 const STAGE = path.join(CACHE, 'stage');
+const PORTED_PLANS = path.join(CACHE, 'ported-plans');
+const PLAN_DIR = path.join(__dirname, 'backport');
 const PATCH_TOOL = path.join(__dirname, 'patch-engine.js');
 
 const log = message => console.log(`[launcher] ${message}`);
@@ -63,12 +65,32 @@ function moveInto(from, to) {
   fs.renameSync(temp, to);
 }
 
+async function portPatches(hash, incoming) {
+  const { portLauncherProfile } = require('./autoport/launcher');
+  const newModels = Object.fromEntries(incoming.map(({ name, model }) => [name, model]));
+  const result = await portLauncherProfile({ hash, newModels, engineDir: ENGINE_DIR, planDir: PLAN_DIR, log });
+  if (!result.ok) {
+    log(`the patches could not be ported: ${result.reason}`);
+    return null;
+  }
+  fs.rmSync(PORTED_PLANS, { recursive: true, force: true });
+  fs.mkdirSync(PORTED_PLANS, { recursive: true });
+  fs.writeFileSync(path.join(PORTED_PLANS, 'profile.json'), `${JSON.stringify(result.profile, null, 2)}\n`);
+  for (const { name, model } of incoming) fs.writeFileSync(modelPath(STAGE, name), model);
+  const patched = spawnSync(process.execPath, [PATCH_TOOL, '--bundle', STAGE, '--models-only', '--plans', PORTED_PLANS], { stdio: 'inherit' });
+  if (patched.status !== 0) {
+    log('the ported patches did not apply');
+    return null;
+  }
+  return result.profile;
+}
+
 async function main() {
   const windows = await (await fetch(VERSION_URL)).json();
   const hash = windows.clientVersionUpload;
   if (!hash || !windows.version) throw new Error('Roblox did not report a Windows build');
   const state = readState();
-  const summary = { windows: hash, engine: ENGINE_VERSION };
+  const summary = { windows: hash, engine: ENGINE_VERSION, modelsFrom: state.modelsFrom };
   if (!FORCE && state.windows === hash && state.engine === ENGINE_VERSION) {
     if (!QUIET) log(`up to date with Windows ${windows.version}`);
     return;
@@ -89,7 +111,7 @@ async function main() {
   }));
   const changed = incoming.filter(m => m.checksum.toString('utf8').trim() !== readText(checksumPath(ENGINE_DIR, m.name)));
   if (!changed.length) {
-    writeState(summary);
+    writeState({ ...summary, modelsFrom: hash });
     if (!QUIET) log(`up to date with Windows ${windows.version}`);
     return;
   }
@@ -102,23 +124,34 @@ async function main() {
     else fs.copyFileSync(modelPath(ENGINE_DIR, name), staged);
   }
   const patched = spawnSync(process.execPath, [PATCH_TOOL, '--bundle', STAGE, '--models-only'], { stdio: 'inherit' });
+  let portedProfile = null;
   if (patched.status !== 0) {
-    fs.rmSync(STAGE, { recursive: true, force: true });
-    writeState(summary);
-    log(`our patches no longer fit Windows ${windows.version}, keeping the current launcher. Re-measure them, then run npm run update-launcher -- --force`);
-    process.exitCode = 1;
-    return;
+    log(`our patches no longer fit Windows ${windows.version}, so porting them`);
+    try {
+      portedProfile = await portPatches(hash, incoming);
+    } catch (err) {
+      log(`the patches could not be ported: ${err.message}`);
+    }
+    fs.rmSync(PORTED_PLANS, { recursive: true, force: true });
+    if (!portedProfile) {
+      fs.rmSync(STAGE, { recursive: true, force: true });
+      writeState(summary);
+      log('keeping the current launcher. Run npm run autoport -- --force for a full report');
+      process.exitCode = 1;
+      return;
+    }
   }
 
   const configs = await download(PACKAGE_URL(hash, 'content-configs'));
-  for (const { name, checksum } of changed) {
+  for (const { name, checksum } of portedProfile ? incoming : changed) {
     moveInto(modelPath(STAGE, name), modelPath(ENGINE_DIR, name));
     writeAtomic(checksumPath(ENGINE_DIR, name), checksum);
     writeAtomic(configPath(ENGINE_DIR, name), readZipEntry(configs, `${name}PatchConfig/${name}PatchConfig.json`));
   }
   fs.rmSync(STAGE, { recursive: true, force: true });
-  writeState(summary);
-  log(`updated ${changed.map(m => m.name).join(' and ')} from Windows ${windows.version} (${hash})`);
+  if (portedProfile) writeAtomic(path.join(PLAN_DIR, 'profile.json'), `${JSON.stringify(portedProfile, null, 2)}\n`);
+  writeState({ ...summary, modelsFrom: hash });
+  log(`updated ${(portedProfile ? incoming : changed).map(m => m.name).join(' and ')} from Windows ${windows.version} (${hash})${portedProfile ? ' and ported the patch data in tools/backport/profile.json' : ''}`);
 }
 
 main().catch(err => {

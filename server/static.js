@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const { BASE, PUBLIC_DIR, ASSETS_DIR, ENGINE_DIR, ENGINE_URL, INDEX_FILE } = require('./config');
+const { BASE, PUBLIC_DIR, ASSETS_DIR, ENGINE_DIR, GEN_DIR, ENGINE_URL, INDEX_FILE } = require('./config');
 const { ISOLATION_HEADERS, hasToken, tokenCookie } = require('./shared');
 const { clientId, newClientCookie } = require('./delivered');
 const { leavePlace } = require('./place-cache');
@@ -676,7 +676,7 @@ function locateFile(urlPath) {
   }
 
   if (urlPath.split('/').some(seg => seg.startsWith('.'))) return null;
-  const localFile = path.join(PUBLIC_DIR, urlPath.slice(1));
+  const localFile = urlPath.startsWith('/gen/') ? path.join(GEN_DIR, urlPath.slice(5)) : path.join(PUBLIC_DIR, urlPath.slice(1));
   if (tryFile(localFile)) return localFile;
 
   // Fall back to the same filename elsewhere in the bundle (flattened legacy layout).

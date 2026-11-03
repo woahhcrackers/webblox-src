@@ -36,7 +36,7 @@ To use without the Node server, see [Wisp mode](docs/usage.md#wisp-mode).
   cache and Wisp mode.
 - [Internals](docs/internals.md) covers how requests and joins work, the engine fixes, the desktop
   shaders and the project layout.
-- [Maintaining](docs/maintaining.md) covers updating the engine and the launcher files.
+- [Maintaining](docs/maintaining.md) covers the engine auto-port tool and updating the launcher files.
 - [TODO.md](TODO.md) lists open issues.
 
 ## Troubleshooting

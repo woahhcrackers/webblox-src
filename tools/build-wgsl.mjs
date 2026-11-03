@@ -13,8 +13,10 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { readPack } = require('./shader-pack.js');
 const { shaderKey } = require('../public/js/gl-webgpu-key.js');
 
-const PACK = path.join(ROOT, 'public', 'engine', 'shaders', 'shaders_glsles3_web.pack');
-const OUT_DIR = path.join(ROOT, 'public', 'gen');
+const publicArg = process.argv.indexOf('--public');
+const PUBLIC = publicArg >= 0 ? path.resolve(process.argv[publicArg + 1]) : path.join(ROOT, 'public');
+const PACK = path.join(PUBLIC, 'engine', 'shaders', 'shaders_glsles3_web.pack');
+const OUT_DIR = path.join(PUBLIC, 'gen');
 const OUT_BIN = path.join(OUT_DIR, 'wgsl.txt');
 const OUT_INDEX = path.join(OUT_DIR, 'wgsl-index.json');
 const WORKERS = Math.max(2, os.cpus().length - 2);
@@ -73,7 +75,7 @@ async function main() {
     if (existing && existing.source !== source && !existing.conflictChecked) existing.conflictChecked = true;
     if (!existing) sources.set(key, { source, stage, name: pack.shaders[variant.shader].name });
   }
-  const extra = process.argv.slice(2);
+  const extra = process.argv.slice(2).filter((item, index, list) => item !== '--public' && list[index - 1] !== '--public');
   if (extra.length) addFiles(sources, extra);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'wgsl-'));
   const entries = [...sources.entries()];
@@ -100,8 +102,9 @@ async function main() {
   const index = {};
   const chunks = [];
   let offset = 0;
-  for (const [key, wgsl] of results) {
-    const bytes = Buffer.from(wgsl, 'latin1');
+  for (const [key] of entries) {
+    if (!results.has(key)) continue;
+    const bytes = Buffer.from(results.get(key), 'latin1');
     index[key] = [offset, bytes.length];
     chunks.push(bytes);
     offset += bytes.length;

@@ -4,7 +4,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const BASE = path.join(__dirname, '..', 'public');
+const publicArg = process.argv.indexOf('--public');
+const BASE = publicArg >= 0 ? path.resolve(process.argv[publicArg + 1]) : path.join(__dirname, '..', 'public');
 const ENGINE_DIR = path.join(BASE, 'engine');
 
 const files = new Map(); // rel -> { full, size }

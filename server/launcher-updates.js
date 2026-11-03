@@ -22,6 +22,7 @@ function check() {
 }
 
 function startLauncherUpdates() {
+  if (process.env.WEBBLOX_NO_LAUNCHER_UPDATES) return;
   check();
   setInterval(check, CHECK_MS).unref();
 }

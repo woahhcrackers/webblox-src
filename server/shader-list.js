@@ -2,10 +2,10 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const { BASE, PUBLIC_DIR } = require('./config');
+const { BASE, GEN_DIR } = require('./config');
 const { ISOLATION_HEADERS, readBody } = require('./shared');
 
-const SHIPPED_FILE = path.join(PUBLIC_DIR, 'gen', 'shader-warmup.json');
+const SHIPPED_FILE = path.join(GEN_DIR, 'shader-warmup.json');
 const LOCAL_FILE = path.join(BASE, '.cache', 'shader-warmup.json');
 const SHADER_LIMIT = 4000;
 const SHADER_SOURCE_MAX = 256 * 1024;

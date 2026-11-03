@@ -20,11 +20,6 @@ Native joins get a `gameFqdn` built in `server/join.js`, with the edge taken as 
 plus one. If a datacenter breaks that rule, joins there fail with "Opening handshake failed" in
 the console; log the web join's real `gameFqdn` for that place to see the new pattern.
 
-### 21. Re-derive the home screen backport on each engine update
-`tools/backport` only applies to the exact `WebClient.wasm` it was built from. Each new engine
-build needs the scripts re-run (docs/maintaining.md, "Updating the engine") until Roblox ships the home
-screen in the web client again.
-
 ## Open — rendering
 
 ### 2. Some VFX render with the wrong colour
@@ -240,12 +235,16 @@ no cache bleed.
       fixed: `CLAMP_TO_BORDER` wrapping as repeat, depth blits ignoring rects and formats, packed 16-bit uploads,
       and the render worker failing to load on a fresh profile. See "Light list" and "Depth clamp" in
       `docs/internals.md`.
+- [x] **Engine auto-port.** `npm run autoport` moves every patch to a new web client build, builds a complete
+      stage, checks it against what the JavaScript assumes and installs it with `--apply`. It rebuilds the live
+      engine byte for byte from the pristine download, and undoes shuffled test builds to the same bytes. It has
+      not met a real newer build yet, because Roblox has not shipped one. See "Updating the engine" in
+      `docs/maintaining.md`.
 - [x] **Main-thread rendering split.** The patched engine skips light culling the render worker already does,
       reads particle curve tables directly instead of looking them up per particle, and can draw shadow tiles on a second
       thread with its own GL ring. A governor runs that thread only when main is the limit and the overlap pays off.
       At Level 10, main takes 3 to 8 ms a frame in 10 of the 11 games tested. Grow a Garden's title view is the
-      exception at 20 ms, mostly particles. See "Shadow thread" in `docs/internals.md`. A new engine build needs
-      `tools/backport/render-threads.py` re-derived.
+      exception at 20 ms, mostly particles. See "Shadow thread" in `docs/internals.md`.
 - [x] **Blurry built-in materials.** On web, Grass, Wood, Concrete and the other built-in materials
       are hard-coded `rbxassetid://` texture packs that stream in. `FIntTM2NotSupportedUserMask` =
       3186654 and `FIntTM2SupportedUserMask` = 16 load them whole, and `FIntMaxCloudAssetDimension`

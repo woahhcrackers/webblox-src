@@ -13,8 +13,23 @@ const args = process.argv.slice(2);
 const has = name => args.includes(`--${name}`);
 const HEADED = has('headed');
 const TIMEOUT_S = 90;
-const THEME_ADDRESS = 24207536;
-const OUT = path.join(BASE, '.cache', 'smoke.png');
+const valueOf = name => {
+  const at = args.indexOf(`--${name}`);
+  return at >= 0 ? args[at + 1] : null;
+};
+const STAGE = valueOf('stage') ? path.resolve(valueOf('stage')) : null;
+const PLANS = STAGE ? path.join(STAGE, 'plans') : path.join(__dirname, 'backport');
+const PROFILE = JSON.parse(fs.readFileSync(path.join(PLANS, 'profile.json'), 'utf8'));
+const THEME_ADDRESS = PROFILE.themeAddress;
+const OUT = STAGE ? path.join(STAGE, 'smoke.png') : path.join(BASE, '.cache', 'smoke.png');
+const STAGE_ENV = STAGE ? {
+  WEBBLOX_ENGINE_DIR: path.join(STAGE, 'public', 'engine'),
+  WEBBLOX_GEN_DIR: path.join(STAGE, 'public', 'gen'),
+  WEBBLOX_INDEX_FILE: path.join(STAGE, 'public', 'index.html'),
+  WEBBLOX_ENGINE_VERSION: PROFILE.version,
+  WEBBLOX_NO_LAUNCHER_UPDATES: '1',
+} : {};
+const PATCH_ARGS = STAGE ? ['--bundle', path.join(STAGE, 'public', 'engine'), '--plans', PLANS] : [];
 
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -108,7 +123,7 @@ async function main() {
 
   let patchOutput = '';
   try {
-    patchOutput = execFileSync(process.execPath, [path.join(__dirname, 'patch-engine.js'), '--check'], { encoding: 'utf8' });
+    patchOutput = execFileSync(process.execPath, [path.join(__dirname, 'patch-engine.js'), '--check', ...PATCH_ARGS], { encoding: 'utf8' });
   } catch (err) {
     patchOutput = String(err.stdout || err.message);
   }
@@ -122,7 +137,7 @@ async function main() {
   }
 
   const port = await freePort();
-  const server = spawn(process.execPath, [path.join(BASE, 'server')], { cwd: BASE, env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, [path.join(BASE, 'server')], { cwd: BASE, env: { ...process.env, ...STAGE_ENV, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let serverLog = '';
   server.stdout.on('data', d => { serverLog += d; });
   server.stderr.on('data', d => { serverLog += d; });

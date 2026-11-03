@@ -326,7 +326,7 @@ timestamps aren't reliable on Apple GPUs, so removing passes in a replay is the 
 webblox/
 ├── public/      site root: index.html, sw.js, js/, gen/, launcher/, the engine bundle
 ├── server/      Node server: proxy, join, settings, static files, cache
-├── tools/       patch-engine.js, smoke.js, update-engine.js, update-launcher.js, prep.js, bench.js, lua/, backport/
+├── tools/       patch-engine.js, smoke.js, update-engine.js, update-launcher.js, prep.js, bench.js, lua/, backport/, autoport/
 ├── fun/         the local asset viewer
 ├── art/         logo and loader artwork the patch tool uses
 ├── bench/       benchmark results from tools/bench.js

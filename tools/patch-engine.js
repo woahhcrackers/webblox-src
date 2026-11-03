@@ -2,15 +2,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { decodePng, encodePng } = require('./png');
 const { blake2b } = require('./blake2b');
 const { encodeForRoblox, COMPILE_FLAGS } = require('./luau-bytecode');
+const { spliceBackport, spliceRenderThreads, spliceSystemTheme, applyLightingGates } = require('./autoport/wasm/splice');
 
 const ROOT = path.join(__dirname, '..');
-const { ENGINE_VERSION } = require('../server/config');
-
-const PATCHED_VERSION = 'version-75f1039cb4964863';
 
 const args = process.argv.slice(2);
 const CHECK = args.includes('--check');
@@ -27,7 +26,8 @@ function findBundle() {
 }
 
 const BUNDLE = findBundle();
-const BUNDLE_VERSION = argValue('--bundle') ? path.basename(BUNDLE) : ENGINE_VERSION;
+const PLANS_DIR = path.resolve(argValue('--plans') || path.join(__dirname, 'backport'));
+const PROFILE = JSON.parse(fs.readFileSync(path.join(PLANS_DIR, 'profile.json'), 'utf8'));
 const results = [];
 const report = (name, status, detail = '') => results.push({ name, status, detail });
 
@@ -162,15 +162,10 @@ function areaResample(src, sw, sh, dw, dh) {
 
 const SHEET_DIR = ['ExtraContent', 'LuaPackages', 'Packages', '_Index', 'FoundationImages', 'FoundationImages', 'SpriteSheets'];
 const SPRITE_TOLERANCE = 40;
-const WORDMARK_BOXES = [
-  { sheet: 'img_set_1x_1.png', x: 0, y: 456, w: 188, h: 36, visibleY: 461, visible: 26 },
-  { sheet: 'img_set_2x_3.png', x: 0, y: 403, w: 376, h: 70, visibleY: 412, visible: 52 },
-  { sheet: 'img_set_3x_3.png', x: 0, y: 883, w: 564, h: 105, visibleY: 897, visible: 78 },
-];
+const WORDMARK_BOXES = PROFILE.wordmarkBoxes;
 
 function patchWordmarkSprites() {
   const name = 'Home header wordmark sprites';
-  if (BUNDLE_VERSION !== PATCHED_VERSION) return report(name, 'FAILED', `sprite positions were measured on ${PATCHED_VERSION}; re-derive them for this engine`);
   if (!fs.existsSync(LOGO)) return report(name, 'FAILED', `logo source not found: ${LOGO}`);
   const logo = logoCoverage();
   let changed = 0;
@@ -212,12 +207,8 @@ const loadnPair = (x, y) => {
   return b;
 };
 const double = n => { const b = Buffer.alloc(8); b.writeDoubleLE(n); return b; };
-const RECT_EDITS = [
-  { offset: [[0, 456], [0, 461]], size: [[188, 36], [188, 26]] },
-  { offset: [[0, 402], [0, 412]], size: [[376, 72], [376, 52]] },
-  { offset: [[0, 882], [0, 897]], size: [[564, 108], [564, 78]] },
-];
-const ASPECT = [double(188 / 36), double(188 / 26)];
+const RECT_EDITS = PROFILE.rectEdits;
+const ASPECT = PROFILE.aspect ? PROFILE.aspect.map(([w, h]) => double(w / h)) : null;
 
 function replaceAll(buf, from, to) {
   let count = 0;
@@ -228,16 +219,7 @@ function replaceAll(buf, from, to) {
   return count;
 }
 
-const BYTECODE_EDITS = [
-  {
-    from: Buffer.from('020000004d01030e0300000065006800fb0302009f0301020e030700fb0300004d03034904000000520402009f0302025201030065005e00', 'hex'),
-    to: Buffer.from('020000004d01030e0300000065006800fb0302009f03010200000000fb0300004d03034904000000520402009f0302025201030065005e00', 'hex'),
-  },
-  {
-    from: Buffer.from('fb0100004d010107000000004d0101de01000000fb0200004d020207000000004d0202ba020000000e020600520201000e020400f001020003000080a9020001', 'hex'),
-    to: Buffer.from('6f010c0065003400000000004d0101de01000000fb0200004d020207000000004d0202ba020000000e020600520201000e020400f001020003000080a9020001', 'hex'),
-  },
-];
+const BYTECODE_EDITS = PROFILE.bytecodeEdits.map(edit => ({ from: Buffer.from(edit.from, 'hex'), to: Buffer.from(edit.to, 'hex') }));
 
 function patchScriptSource(src) {
   const out = Buffer.from(src);
@@ -258,8 +240,10 @@ function patchScriptSource(src) {
       if (s >= 0 && s - i <= 48) applied++;
     }
   }
-  edits += replaceAll(out, ASPECT[0], ASPECT[1]);
-  if (out.includes(ASPECT[1])) applied++;
+  if (ASPECT) {
+    edits += replaceAll(out, ASPECT[0], ASPECT[1]);
+    if (out.includes(ASPECT[1])) applied++;
+  }
   for (const edit of BYTECODE_EDITS) {
     edits += replaceAll(out, edit.from, edit.to);
     if (out.includes(edit.to)) applied++;
@@ -333,9 +317,7 @@ function luauModule(name) {
   }
 }
 
-const SCRIPT_REPLACEMENTS = {
-  PlayerChoiceTranslationSettingInitializer: 'GraphicsSettings',
-};
+const SCRIPT_REPLACEMENTS = PROFILE.scriptReplacements;
 
 function patchModelFile(rel, replacements = {}) {
   const name = `Lua header patch: ${path.basename(rel)}`;
@@ -401,7 +383,7 @@ function patchModelFile(rel, replacements = {}) {
   const missing = Object.keys(replacements).filter(script => !replaced.has(script));
   if (missing.length) return report(name, 'FAILED', `script(s) not found: ${missing.join(', ')}`);
   if (!edits) {
-    return applied ? report(name, 'already applied') : report(name, 'FAILED', 'neither the original nor the patched bytecode was found; re-derive the rect and aspect constants');
+    return applied ? report(name, 'already applied') : report(name, 'FAILED', 'neither the original nor the patched bytecode was found; run npm run autoport');
   }
   const parts = [body.subarray(0, prefixLen)];
   for (const src of sources) {
@@ -424,26 +406,7 @@ function patchModelFile(rel, replacements = {}) {
   report(name, CHECK ? 'needed' : 'applied', `${edits} edit(s) in ${changedIndexes.length} script(s)`);
 }
 
-const REQUIRED_FLAGS = {
-  FFlagEnableCoreContentBadge2: 'False',
-  FFlagDebugSkipPostTtiSignatureVerification: 'True',
-  DFFlagDebugSkipPostTtiSignatureVerification: 'True',
-  FFlagDebugSkipOtaPatchVerification: 'True',
-  DFFlagDebugSkipOtaPatchVerification: 'True',
-  DFIntNumConcurrentBatchWorkflowsPerAssetProviderInstance: '16',
-  FFlagUIGpuGradient12: 'False',
-  FFlagNetworkPerfTestClientAnalysis5: 'False',
-  FIntTM2NotSupportedUserMask: '3186654',
-  FIntTM2SupportedUserMask: '16',
-  FIntMaxCloudAssetDimension: '4096',
-  FFlagSmoothClusterUseTextureArrays: 'True',
-  FFlagRenderLightIndexTexture2D: 'False',
-  DFFlagRenderShadowMapInvertChartProcessingOrder: 'True',
-  FFlagRenderFixCullHandleTransfer: 'True',
-  FFlagShadowFValuesEnabled: 'True',
-  FFlagTerrainShadowSkirtMainCamera: 'True',
-  FIntGLESUboBufferPaddingBytes: '16384',
-};
+const REQUIRED_FLAGS = PROFILE.requiredFlags;
 
 function patchFlags() {
   const name = 'WebFlags.json overrides';
@@ -457,22 +420,7 @@ function patchFlags() {
   report(name, CHECK ? 'needed' : 'applied', `${missing.length} flag(s) set`);
 }
 
-const WORDING = [
-  ['"aria-label","Loading Roblox"', '"aria-label","Loading WebBlox"', 1],
-  ['t?"Joining experience":"Roblox"', 't?"Joining experience":""', 1],
-  ['`Downloading Roblox\\u2026', '`Downloading WebBlox\\u2026', 2],
-  ['"aria-label","Unable to join Roblox"', '"aria-label","Unable to join WebBlox"', 1],
-  ['"Roblox is already running in another tab.', '"WebBlox is already running in another tab.', 1],
-  ['async function Qe(){let e=await Ye();return e==="contended"?{kind:"contended"}:e!==null?{kind:"acquired",lease:e,mechanism:"navigator-locks"}:Ze()}', 'async function Qe(){return{kind:"unavailable"}}', 1],
-  ['"Preparing Roblox\\u2026"', '"Preparing WebBlox\\u2026"', 1],
-  ['"Failed to load Roblox. Please reload the page."', '"Failed to load WebBlox. Please reload the page."', 1],
-  ['window.close(),window.location.replace("about:blank")', 'window.__webbloxExit()', 3],
-  ['textContent="Close tab"', 'textContent="Leave"', 1],
-  ['n=t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0', 'n=Number(t.headers.get("X-Decoded-Length"))||(t.headers.get("Content-Encoding")?0:Number(t.headers.get("Content-Length"))||0)', 1],
-  ['${o(t)} / ${o(n)} MB (${Math.round(t/n*100)}%)', '${Math.round(t/n*100)}%', 1],
-  ['t.src=o)}async reportPresentationFailure', 't.src=window.__webbloxImageUrl?window.__webbloxImageUrl(o):o)}async reportPresentationFailure', 1],
-  ['parseFloat(new URLSearchParams(window.location.search).get("renderScale")||"")', 'parseFloat(new URLSearchParams(window.location.search).get("renderScale")||window.__webbloxRenderScale||"")', 1],
-];
+const WORDING = PROFILE.wording;
 
 function patchStrings(name, fileName, list) {
   const file = path.join(BUNDLE, fileName);
@@ -499,366 +447,54 @@ function patchWording() {
   patchStrings('Loader patches in WasmPlayer.js', 'WasmPlayer.js', WORDING);
 }
 
-const WEBCLIENT = [
-  ['function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var r=1,t=0;e.port1.onmessage=async function(){var n=performance.now()-t;n<r&&await new Promise(function(a){setTimeout(a,r-n)}),t=performance.now();try{await l._main_loop_iteration()}catch(a){console.error("main_loop_iteration threw",a)}e.port2.postMessage(0)},e.port2.postMessage(0)}}', 'function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var b=!1,t=0,f=typeof requestAnimationFrame=="function"&&typeof document!="undefined";async function k(){if(b||window.__webbloxFrameHold&&window.__webbloxFrameHold(k))return;b=!0;var s=performance.now();Ze.fresh&&Ze.fresh();var g=window.__webgpuGL;g&&(g.inIteration=!0);try{await l._main_loop_iteration()}catch(a){console.error("main_loop_iteration threw",a)}g&&g.frameEnd();t=performance.now(),b=!1;window.__webbloxFrameLate&&window.__webbloxFrameLate(t-s,k)}function d(){requestAnimationFrame(d),k()}e.port1.onmessage=function(){(!f||document.hidden||performance.now()-t>100)&&k(),setTimeout(function(){e.port2.postMessage(0)},16)},f&&requestAnimationFrame(d),e.port2.postMessage(0)}}', 1],
-  ['Ze=()=>performance.timeOrigin+performance.now()', 'Ze=typeof document=="undefined"?()=>performance.timeOrigin+performance.now():((e,n=0,c=0,f=()=>(n++&15)==0?c=e+performance.now():c)=>(f.fresh=()=>{n=0},f))(performance.timeOrigin)', 1],
-  ['function jr(){a_(),Ee.__instrumented||(Ee.__instrumented=!0,O.instrumentWasmImports(Ee));var e=', 'function jr(){a_(),Ee.__instrumented||(Ee.__instrumented=!0,O.instrumentWasmImports(Ee));typeof window<"u"&&(window.__webbloxImportPatches||[]).forEach(p=>p(Ee,Ce));typeof window>"u"&&globalThis.__wbThreadGl&&(importScripts(location.origin+"/js/gl-ops.js",location.origin+"/js/gl-thread.js"),globalThis.__wbInstallThreadGl(Ee,Ce));var e=', 1],
-  ['e.postMessage({cmd:1,handlers:t,wasmMemory:Ce,wasmModule:fe})', 'e.postMessage({cmd:1,handlers:t,wasmMemory:Ce,wasmModule:fe,wbGl:globalThis.__webbloxThreadGl})', 1],
-  ['Ce=t.wasmMemory,Gr(),fe=t.wasmModule,zr(),ri(),Nr()', 'Ce=t.wasmMemory,Gr(),fe=t.wasmModule,globalThis.__wbThreadGl=t.wbGl,zr(),ri(),Nr()', 1],
-  ['try{await di(t.start_routine,t.arg)}', 'try{t.arg===2119827488?await globalThis.__wbHelperLoop(ie,Ce):await di(t.start_routine,t.arg)}', 1],
-  ['n_(ie),fe=c,ie}function r(s)', 'n_(ie),fe=c,globalThis.__webbloxEngineExports=ie,ie}function r(s)', 1],
-  ['console.log("[WebView JS] Setting iframe src to:",s),D.src=s', 'console.log("[WebView JS] Setting iframe src to:",s),D.src=window.__webbloxWebViewUrl?window.__webbloxWebViewUrl(s):s', 1],
-];
+const WEBCLIENT = PROFILE.webClient;
 
 function patchWebClient() {
   patchStrings('WebClient.js patches (web views, main loop)', 'WebClient.js', WEBCLIENT);
 }
 
-const BACKPORT_DIR = path.join(__dirname, 'backport');
-
-function readLeb(buf, i, signed = false) {
-  let r = 0n, s = 0n, b;
-  do {
-    b = buf[i++];
-    r |= BigInt(b & 0x7f) << s;
-    s += 7n;
-  } while (b & 0x80);
-  if (signed && (b & 0x40)) r -= 1n << s;
-  return [Number(r), i];
+function sha256(data) {
+  return crypto.createHash('sha256').update(data).digest('hex');
 }
 
-function writeLeb(v, signed = false) {
-  const out = [];
-  let x = BigInt(v);
-  for (;;) {
-    const b = Number(x & 0x7fn);
-    x >>= 7n;
-    const done = signed ? ((x === 0n && !(b & 0x40)) || (x === -1n && (b & 0x40))) : x === 0n;
-    out.push(done ? b : b | 0x80);
-    if (done) return Buffer.from(out);
-  }
+function readPlan(name) {
+  return JSON.parse(fs.readFileSync(path.join(PLANS_DIR, name), 'utf8'));
 }
 
-function wasmSections(buf) {
-  const list = [];
-  let i = 8;
-  while (i < buf.length) {
-    const id = buf[i];
-    const [size, j] = readLeb(buf, i + 1);
-    list.push({ id, body: buf.subarray(j, j + size) });
-    i = j + size;
-  }
-  return list;
-}
-
-function vecEntries(body) {
-  const [count, start] = readLeb(body, 0);
-  return { count, start };
-}
-
-function codeBodies(body) {
-  const { count, start } = vecEntries(body);
-  const out = [];
-  let k = start;
-  for (let n = 0; n < count; n++) {
-    const [size, j] = readLeb(body, k);
-    out.push(body.subarray(k, j + size));
-    k = j + size;
-  }
-  return out;
-}
-
-function spliceBackport(src, bodiesWasm, plan) {
-  const sections = wasmSections(src);
-  const ported = wasmSections(bodiesWasm);
-  const portedBodies = codeBodies(ported.find(s => s.id === 10).body);
-  const fsec = ported.find(s => s.id === 3).body;
-  const portedTypes = [];
-  let { count, start } = vecEntries(fsec);
-  for (let n = 0, k = start; n < count; n++) {
-    const [t, j] = readLeb(fsec, k);
-    portedTypes.push(t);
-    k = j;
-  }
-  const code = sections.find(s => s.id === 10).body;
-  const original = codeBodies(code);
-  const defined = original.length;
-  const replace = new Map();
-  const appendBodies = [];
-  const appendTypes = [];
-  plan.order.forEach((idx, n) => {
-    if (idx < plan.imports + defined) replace.set(idx - plan.imports, portedBodies[n]);
-    else {
-      appendBodies.push(portedBodies[n]);
-      appendTypes.push(portedTypes[n]);
-    }
-  });
-  const mainPattern = Buffer.from(plan.mainPatternHex, 'hex');
-  const mainReplacement = Buffer.from(plan.mainReplacementHex, 'hex');
-  const out = [src.subarray(0, 8)];
-  for (const { id, body } of sections) {
-    let next = body;
-    if (id === 3) {
-      const v = vecEntries(body);
-      next = Buffer.concat([writeLeb(v.count + appendTypes.length), body.subarray(v.start), ...appendTypes.map(t => writeLeb(t))]);
-    } else if (id === 4) {
-      const v = vecEntries(body);
-      const flags = body[v.start + 1];
-      const [min, k] = readLeb(body, v.start + 2);
-      let rest = body.subarray(k);
-      const grown = min + plan.tableAdd.length;
-      if (flags & 1) rest = Buffer.concat([writeLeb(grown), rest.subarray(readLeb(rest, 0)[1])]);
-      next = Buffer.concat([writeLeb(1), Buffer.from([0x70, flags]), writeLeb(grown), rest]);
-    } else if (id === 9) {
-      const v = vecEntries(body);
-      const [, afterConst] = readLeb(body, v.start + 2, true);
-      const expr = body.subarray(v.start, afterConst + 1);
-      const [n, k] = readLeb(body, afterConst + 1);
-      next = Buffer.concat([writeLeb(1), expr, writeLeb(n + plan.tableAdd.length), body.subarray(k), ...plan.tableAdd.map(f => writeLeb(f))]);
-    } else if (id === 10) {
-      const parts = [writeLeb(defined + appendBodies.length)];
-      original.forEach((b, n) => {
-        let entry = replace.get(n) || b;
-        if (n === plan.mainIndex - plan.imports) {
-          const at = entry.indexOf(mainPattern);
-          if (at < 0 || entry.indexOf(mainPattern, at + 1) >= 0) throw new Error('main exit sequence not found exactly once');
-          entry = Buffer.concat([entry.subarray(0, at), mainReplacement, entry.subarray(at + mainPattern.length)]);
-        }
-        parts.push(entry);
-      });
-      next = Buffer.concat([...parts, ...appendBodies]);
-    } else if (id === 11) {
-      const v = vecEntries(body);
-      const segs = Buffer.from(body.subarray(v.start));
-      const sbrk = Buffer.alloc(4);
-      sbrk.writeUInt32LE(plan.dataBase);
-      const at = segs.indexOf(sbrk);
-      if (at < 0 || segs.indexOf(sbrk, at + 1) >= 0) throw new Error('heap start not found exactly once in the data section');
-      segs.writeUInt32LE(plan.dataBase + plan.reserve, at);
-      const blob = Buffer.from(plan.dataHex, 'hex');
-      const seg = Buffer.concat([Buffer.from([0x00, 0x41]), writeLeb(plan.dataBase, true), Buffer.from([0x0b]), writeLeb(blob.length), blob]);
-      next = Buffer.concat([writeLeb(v.count + 1), segs, seg]);
-    } else if (id === 12) {
-      next = writeLeb(vecEntries(body).count + 1);
-    }
-    out.push(Buffer.from([id]), writeLeb(next.length), next);
-  }
-  return Buffer.concat(out);
-}
-
-const RENDER_THREAD_EXPORT = 'wb_thread_create';
-
-function hasRenderThreads(data) {
-  return data.includes(RENDER_THREAD_EXPORT);
-}
-
-function spliceRenderThreads(src, plan) {
-  const sections = wasmSections(src);
-  const original = codeBodies(sections.find(s => s.id === 10).body);
-  const bare = entry => entry.subarray(readLeb(entry, 0)[1]);
-  const sized = body => Buffer.concat([writeLeb(body.length), body]);
-  const edited = new Map(plan.edits.map(edit => {
-    const body = bare(original[edit.func - plan.imports]);
-    const kept = [body.subarray(0, edit.keepStart), Buffer.from(edit.hex, 'hex'), body.subarray(body.length - edit.keepEnd)];
-    return [edit.func - plan.imports, Buffer.concat(kept)];
-  }));
-  const added = plan.added.map(entry => (entry.moved === undefined ? Buffer.from(entry.hex, 'hex') : bare(original[entry.moved - plan.imports])));
-  const out = [src.subarray(0, 8)];
-  for (const { id, body } of sections) {
-    let next = body;
-    if (id === 3) {
-      const v = vecEntries(body);
-      next = Buffer.concat([writeLeb(v.count + added.length), body.subarray(v.start), ...plan.added.map(entry => writeLeb(entry.type))]);
-    } else if (id === 7) {
-      const v = vecEntries(body);
-      const entries = plan.exports.map(([name, func]) => Buffer.concat([writeLeb(name.length), Buffer.from(name), Buffer.from([0]), writeLeb(func)]));
-      next = Buffer.concat([writeLeb(v.count + entries.length), body.subarray(v.start), ...entries]);
-    } else if (id === 10) {
-      const parts = original.map((entry, index) => (edited.has(index) ? sized(edited.get(index)) : entry));
-      next = Buffer.concat([writeLeb(original.length + added.length), ...parts, ...added.map(sized)]);
-    }
-    out.push(Buffer.from([id]), writeLeb(next.length), next);
-  }
-  return Buffer.concat(out);
-}
-
-function patchRenderThreads() {
-  const name = 'Render threads in WebClient.wasm';
-  const file = path.join(BUNDLE, 'WebClient.wasm');
-  const planFile = path.join(BACKPORT_DIR, 'render-threads-plan.json');
-  if (!fs.existsSync(file)) return report(name, 'FAILED', 'WebClient.wasm not found');
-  if (!fs.existsSync(planFile)) return report(name, 'FAILED', 'tools/backport/render-threads-plan.json not found');
-  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
-  const data = fs.readFileSync(file);
-  const sha = buf => require('crypto').createHash('sha256').update(buf).digest('hex');
-  const hash = sha(data);
-  if (hash === plan.patchedSha256) return report(name, 'already applied');
-  if (hash !== plan.sourceSha256) return report(name, 'FAILED', 'WebClient.wasm is not the build the plan was derived from; re-derive it with tools/backport/render-threads.py');
-  const out = spliceRenderThreads(data, plan);
-  if (sha(out) !== plan.patchedSha256) return report(name, 'FAILED', 'spliced binary does not match the recorded result');
-  writeFile(file, out);
-  report(name, CHECK ? 'needed' : 'applied', `${plan.edits.length} function edit(s), ${plan.added.length} new function(s)`);
-}
-
-function patchHomeScreenBackport() {
-  const name = 'Home screen backport in WebClient.wasm';
-  const file = path.join(BUNDLE, 'WebClient.wasm');
-  const planFile = path.join(BACKPORT_DIR, 'luaapp-plan.json');
-  if (!fs.existsSync(file)) return report(name, 'FAILED', 'WebClient.wasm not found');
-  if (!fs.existsSync(planFile)) return report(name, 'FAILED', 'tools/backport/luaapp-plan.json not found');
-  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
-  const data = fs.readFileSync(file);
-  if (hasRenderThreads(data)) return report(name, 'already applied');
-  const sha = buf => require('crypto').createHash('sha256').update(buf).digest('hex');
-  const hash = sha(withoutLightingGates(data, plan.imports));
-  if (hash === plan.patchedSha256 || hash === SYSTEM_THEME.patchedSha256) return report(name, 'already applied');
-  if (hash !== plan.sourceSha256) return report(name, 'FAILED', 'WebClient.wasm is not the build the backport was derived from; re-derive it with tools/backport');
-  const out = spliceBackport(data, fs.readFileSync(path.join(BACKPORT_DIR, 'luaapp-bodies.wasm')), plan);
-  if (sha(out) !== plan.patchedSha256) return report(name, 'FAILED', 'spliced binary does not match the recorded result');
-  writeFile(file, out);
-  report(name, CHECK ? 'needed' : 'applied', `${plan.order.length} function(s), ${plan.tableAdd.length} table slot(s)`);
-}
-
-const SYSTEM_THEME = {
-  vtableSlots: [5868, 5869, 5870, 5871],
-  typeIndex: 2,
-  valueOffset: 3600,
-  patchedSha256: 'bedba389f4e922999ff630c4e21ab7bc05c46a29755cb237b9bdf0a11358daa2',
-};
-
-function u32s(list) {
-  const b = Buffer.alloc(list.length * 4);
-  list.forEach((v, i) => b.writeUInt32LE(v, i * 4));
-  return b;
-}
-
-function patchSystemTheme() {
-  const name = 'System theme provider in WebClient.wasm';
-  const file = path.join(BUNDLE, 'WebClient.wasm');
-  const plan = JSON.parse(fs.readFileSync(path.join(BACKPORT_DIR, 'luaapp-plan.json'), 'utf8'));
-  const src = fs.readFileSync(file);
-  const sections = wasmSections(src);
-  const elem = sections.find(s => s.id === 9).body;
-  const ev = vecEntries(elem);
-  const [elemBase, afterConst] = readLeb(elem, ev.start + 2, true);
-  const [elemCount] = readLeb(elem, afterConst + 1);
-  const data = sections.find(s => s.id === 11).body;
-  const original = u32s(SYSTEM_THEME.vtableSlots);
-  const at = data.indexOf(original);
-  if (at < 0) {
-    const s = SYSTEM_THEME.vtableSlots;
-    const patchedPrefix = u32s([s[0], s[1]]);
-    for (let i = data.indexOf(patchedPrefix); i >= 0; i = data.indexOf(patchedPrefix, i + 1)) {
-      const slot2 = data.readUInt32LE(i + 8), slot3 = data.readUInt32LE(i + 12);
-      if (slot3 === slot2 + 1 && slot2 >= elemBase + elemCount - 2) return report(name, 'already applied');
-    }
-    return report(name, 'FAILED', 'provider vtable not found; re-derive SYSTEM_THEME for this engine');
-  }
-  if (data.indexOf(original, at + 1) >= 0) return report(name, 'FAILED', 'provider vtable pattern is not unique');
-  const types = sections.find(s => s.id === 1).body;
-  const tv = vecEntries(types);
-  let k = tv.start;
-  for (let n = 0; n < SYSTEM_THEME.typeIndex; n++) {
-    const [np, a] = readLeb(types, k + 1);
-    const [nr, b] = readLeb(types, a + np);
-    k = b + nr;
-  }
-  if (!types.subarray(k, k + 5).equals(Buffer.from([0x60, 0x01, 0x7f, 0x01, 0x7f]))) return report(name, 'FAILED', 'type index does not match (i32) -> i32');
-  const address = plan.dataBase + SYSTEM_THEME.valueOffset;
-  const fnBody = code => Buffer.concat([writeLeb(code.length + 1), Buffer.from([0x00]), code]);
-  const bodies = [
-    fnBody(Buffer.concat([Buffer.from([0x41]), writeLeb(address, true), Buffer.from([0x28, 0x02, 0x00, 0x0b])])),
-    fnBody(Buffer.from([0x41, 0x01, 0x0b])),
+function wasmStages() {
+  const home = readPlan('luaapp-plan.json');
+  const threads = readPlan('render-threads-plan.json');
+  const stages = [
+    { id: 'home', name: 'Home screen backport in WebClient.wasm', sha: home.patchedSha256, apply: data => spliceBackport(data, fs.readFileSync(path.join(PLANS_DIR, 'luaapp-bodies.wasm')), home), detail: `${home.order.length} function(s), ${home.tableAdd.length} table slot(s)` },
   ];
-  const fsec = sections.find(s => s.id === 3).body;
-  const firstNew = plan.imports + vecEntries(fsec).count;
-  const newFuncs = bodies.map((_, i) => firstNew + i);
-  const newSlots = newFuncs.map((_, i) => elemBase + elemCount + i);
-  const out = [src.subarray(0, 8)];
-  for (const { id, body } of sections) {
-    let next = body;
-    if (id === 3) {
-      const v = vecEntries(body);
-      next = Buffer.concat([writeLeb(v.count + bodies.length), body.subarray(v.start), ...bodies.map(() => writeLeb(SYSTEM_THEME.typeIndex))]);
-    } else if (id === 4) {
-      const v = vecEntries(body);
-      const flags = body[v.start + 1];
-      const [min, j] = readLeb(body, v.start + 2);
-      let rest = body.subarray(j);
-      const grown = min + bodies.length;
-      if (flags & 1) rest = Buffer.concat([writeLeb(grown), rest.subarray(readLeb(rest, 0)[1])]);
-      next = Buffer.concat([writeLeb(1), Buffer.from([0x70, flags]), writeLeb(grown), rest]);
-    } else if (id === 9) {
-      const [n, j] = readLeb(body, afterConst + 1);
-      next = Buffer.concat([writeLeb(1), body.subarray(ev.start, afterConst + 1), writeLeb(n + bodies.length), body.subarray(j), ...newFuncs.map(f => writeLeb(f))]);
-    } else if (id === 10) {
-      const v = vecEntries(body);
-      next = Buffer.concat([writeLeb(v.count + bodies.length), body.subarray(v.start), ...bodies]);
-    } else if (id === 11) {
-      next = Buffer.from(body);
-      next.writeUInt32LE(newSlots[0], at + 8);
-      next.writeUInt32LE(newSlots[1], at + 12);
-    }
-    out.push(Buffer.from([id]), writeLeb(next.length), next);
-  }
-  writeFile(file, Buffer.concat(out));
-  report(name, CHECK ? 'needed' : 'applied', `theme value at ${address}`);
+  if (PROFILE.systemTheme) stages.push({ id: 'theme', name: 'System theme provider in WebClient.wasm', sha: PROFILE.systemTheme.patchedSha256, apply: data => spliceSystemTheme(data, PROFILE.systemTheme, home), detail: `theme value at ${PROFILE.themeAddress}` });
+  if (PROFILE.lightingGates) stages.push({ id: 'gates', name: 'Future lighting gates in WebClient.wasm', sha: threads.sourceSha256, apply: data => applyLightingGates(data, PROFILE.lightingGates, home.imports), detail: `${PROFILE.lightingGates.length} edit(s)` });
+  stages.push({ id: 'threads', name: 'Render threads in WebClient.wasm', sha: threads.patchedSha256, apply: data => spliceRenderThreads(data, threads), detail: `${threads.edits.length} function edit(s), ${threads.added.length} new function(s)` });
+  return { stages, hashes: [home.sourceSha256, ...stages.map(stage => stage.sha)] };
 }
 
-const API_ALLOWLIST_FLAG = 8196232;
-const VULKAN_DESKTOP_NAME = 1118337;
-const WEB_SHADER_PACK_NAME = 2155619;
-const leb32 = v => Buffer.concat([Buffer.from([0x41]), writeLeb(v, true)]);
-const LIGHTING_GATES = [19808, 19724].flatMap(func => [
-  { func, from: Buffer.concat([leb32(API_ALLOWLIST_FLAG), Buffer.from([0x2d, 0x00, 0x00, 0x41, 0x01, 0x46])]), to: Buffer.concat([leb32(API_ALLOWLIST_FLAG), Buffer.from([0x2d, 0x00, 0x00, 0x41, 0x02, 0x46])]) },
-  { func, from: Buffer.concat([leb32(VULKAN_DESKTOP_NAME), Buffer.from([0x10])]), to: Buffer.concat([leb32(WEB_SHADER_PACK_NAME), Buffer.from([0x10])]) },
-]).concat([
-  { func: 19724, from: Buffer.from([0x2d, 0x00, 0x5e, 0x41, 0x01, 0x47, 0x0d, 0x00]), to: Buffer.from([0x2d, 0x00, 0x5e, 0x41, 0x01, 0x46, 0x0d, 0x00]) },
-]);
-
-function functionBodies(buf, imports) {
-  const code = wasmSections(buf).find(s => s.id === 10).body;
-  const map = new Map();
-  codeBodies(code).forEach((body, i) => map.set(imports + i, body));
-  return map;
-}
-
-function gateState(body, edit) {
-  const count = needle => {
-    let n = 0;
-    for (let i = body.indexOf(needle); i >= 0; i = body.indexOf(needle, i + 1)) n++;
-    return n;
-  };
-  return { from: count(edit.from), to: count(edit.to) };
-}
-
-function withoutLightingGates(data, imports) {
-  const copy = Buffer.from(data);
-  const bodies = functionBodies(copy, imports);
-  for (const edit of LIGHTING_GATES) {
-    const body = bodies.get(edit.func);
-    const at = body ? body.indexOf(edit.to) : -1;
-    if (at >= 0) edit.from.copy(body, at);
-  }
-  return copy;
-}
-
-function patchLightingGates() {
-  const name = 'Future lighting gates in WebClient.wasm';
+function patchWasm() {
   const file = path.join(BUNDLE, 'WebClient.wasm');
-  const plan = JSON.parse(fs.readFileSync(path.join(BACKPORT_DIR, 'luaapp-plan.json'), 'utf8'));
-  const data = fs.readFileSync(file);
-  const bodies = functionBodies(data, plan.imports);
-  const states = LIGHTING_GATES.map(edit => ({ edit, body: bodies.get(edit.func), state: bodies.has(edit.func) ? gateState(bodies.get(edit.func), edit) : null }));
-  const done = s => s.state && s.state.to === 1 && s.state.from === 0;
-  const pending = s => s.state && s.state.from === 1 && s.state.to === 0;
-  if (states.every(done)) return report(name, 'already applied');
-  const bad = states.find(s => !done(s) && !pending(s));
-  if (bad) return report(name, 'FAILED', `function ${bad.edit.func} does not hold the expected API allowlist; re-derive LIGHTING_GATES for this engine`);
-  const todo = states.filter(pending);
-  for (const { edit, body } of todo) edit.to.copy(body, body.indexOf(edit.from));
-  writeFile(file, data);
-  report(name, CHECK ? 'needed' : 'applied', `${todo.length} edit(s) in ${new Set(todo.map(s => s.edit.func)).size} function(s)`);
+  const { stages, hashes } = wasmStages();
+  if (!fs.existsSync(file)) {
+    for (const stage of stages) report(stage.name, 'FAILED', 'WebClient.wasm not found');
+    return;
+  }
+  let data = fs.readFileSync(file);
+  const at = hashes.indexOf(sha256(data));
+  if (at < 0) {
+    for (const stage of stages) report(stage.name, 'FAILED', 'WebClient.wasm is not a build this profile was made for; run npm run autoport');
+    return;
+  }
+  let wrote = false;
+  stages.forEach((stage, index) => {
+    if (index + 1 <= at) return report(stage.name, 'already applied');
+    data = stage.apply(data);
+    if (sha256(data) !== stage.sha) throw new Error(`${stage.name}: the result does not match the recorded hash`);
+    wrote = true;
+    report(stage.name, CHECK ? 'needed' : 'applied', stage.detail);
+  });
+  if (wrote) writeFile(file, data);
 }
 
 const modelSteps = [
@@ -867,10 +503,7 @@ const modelSteps = [
 ];
 
 const steps = args.includes('--models-only') ? modelSteps : [
-  patchHomeScreenBackport,
-  patchSystemTheme,
-  patchLightingGates,
-  patchRenderThreads,
+  patchWasm,
   patchTextEncodedTextures,
   patchAuthLogo,
   patchWordmarkSprites,
@@ -892,6 +525,6 @@ const width = Math.max(...results.map(r => r.name.length));
 for (const r of results) console.log(`  ${r.name.padEnd(width)}  ${r.status}${r.detail ? `  (${r.detail})` : ''}`);
 const failed = results.filter(r => r.status === 'FAILED').length;
 if (failed) {
-  console.log(`\n${failed} patch(es) failed. The engine probably changed; the messages above say what to re-derive.`);
+  console.log(`\n${failed} patch(es) failed. The engine probably changed. Run npm run autoport to port them.`);
   process.exitCode = 1;
 }
