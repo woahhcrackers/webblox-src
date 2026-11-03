@@ -1,10 +1,16 @@
-import { api, button, card, compact, confirmDialog, el, faces, failed, gameArt, hiddenGames, icon, image, joinPrivate, joinServer, link, loadFailure, longDate, play, rememberGame, robloxUrl, rowSection, send, setGameHidden, skeleton, state, tabs, thumbnails, toast, userNames } from './core.js';
+import { api, button, card, compact, confirmDialog, dropdown, el, faces, failed, gameArt, hiddenGames, icon, image, joinPrivate, joinServer, link, loadFailure, longDate, play, rememberGame, robloxUrl, rowSection, send, setGameHidden, skeleton, state, tabs, thumbnails, toast, userNames } from './core.js';
+import { robuxAmount } from './market.js';
 import { sendToUser } from './social.js';
 import { renderXboxGame } from './xbox-game.js';
 
 const IMAGE_WAIT_MS = 400;
 
 const ROBUX_CURRENCY = 1;
+const PASS_PAGES = 10;
+const SERVER_PAGE = 25;
+const SERVER_FACES = 6;
+const SERVER_SORTS = [['Desc', 'Most players'], ['Asc', 'Fewest players']];
+const headshots = {};
 
 function aboutTab(info, guide, voice) {
   const box = el('div', 'tab-body');
@@ -62,32 +68,63 @@ async function buyPass(pass, row) {
   }
 }
 
+function passCard(pass, art, universeId) {
+  const item = el('article', 'pass');
+  const open = link('pass-main', `#/pass/${pass.id}${universeId ? `/${universeId}` : ''}`);
+  const text = el('span', 'pass-text');
+  text.append(el('strong', '', pass.displayName || pass.name));
+  if (pass.isOwned) text.append(el('span', 'pass-price owned', 'Owned'));
+  else if (pass.isForSale && pass.price !== null) text.append(robuxAmount(pass.price, 'robux-amount pass-price'));
+  else text.append(el('span', 'pass-price', 'Off sale'));
+  open.append(image(art, '', true), text);
+  item.append(open);
+  if (!pass.isOwned && pass.isForSale && pass.price !== null) {
+    const buy = button('more pass-buy', 'Buy');
+    buy.setAttribute('aria-label', `Buy ${pass.displayName || pass.name} for ${pass.price.toLocaleString('en')} Robux`);
+    buy.addEventListener('click', () => buyPass(pass, buy));
+    item.append(buy);
+  }
+  return item;
+}
+
 function storeTab(universeId) {
   const box = el('div', 'tab-body');
   box.append(el('p', 'section-note', 'Loading passes…'));
   (async () => {
     try {
-      const { gamePasses = [] } = await api(`https://apis.roblox.com/game-passes/v1/universes/${universeId}/game-passes?passView=Full&pageSize=50`);
+      const gamePasses = [];
+      let pageToken = '';
+      for (let page = 0; page < PASS_PAGES; page++) {
+        const result = await api(`https://apis.roblox.com/game-passes/v1/universes/${universeId}/game-passes?passView=Full&pageSize=50${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`);
+        gamePasses.push(...(result.gamePasses || []));
+        pageToken = result.nextPageToken || '';
+        if (!pageToken) break;
+      }
       if (!gamePasses.length) {
         box.replaceChildren(el('p', 'section-note', "This game doesn't sell any passes."));
         return;
       }
       const icons = await thumbnails(gamePasses.map(p => ({ key: String(p.id), request: { targetId: p.id, type: 'GamePass', size: '150x150' } }))).catch(() => ({}));
+      const available = pass => pass.isOwned || (pass.isForSale && pass.price !== null);
+      const shown = gamePasses.filter(available);
+      const hidden = gamePasses.filter(pass => !available(pass));
       const grid = el('div', 'passes');
-      for (const pass of gamePasses) {
-        const item = el('article', 'pass');
-        const text = el('div', 'pass-text');
-        text.append(el('h3', '', pass.displayName || pass.name));
-        if (pass.isOwned) text.append(el('p', 'pass-price', 'Owned'));
-        else if (pass.isForSale && pass.price !== null) {
-          const buy = button('buy', `${compact(pass.price)} Robux`);
-          buy.addEventListener('click', () => buyPass(pass, buy));
-          text.append(buy);
-        } else text.append(el('p', 'pass-price', 'Not for sale'));
-        item.append(image(icons[pass.id], '', true), text);
-        grid.append(item);
+      grid.append(...shown.map(pass => passCard(pass, icons[pass.id], universeId)));
+      const parts = [shown.length ? grid : el('p', 'section-note', "None of this game's passes are for sale right now.")];
+      if (hidden.length) {
+        const more = el('div', 'passes passes-offsale');
+        more.hidden = true;
+        more.append(...hidden.map(pass => passCard(pass, icons[pass.id], universeId)));
+        const toggle = button('chip passes-toggle', `Show ${hidden.length} off-sale ${hidden.length === 1 ? 'pass' : 'passes'}`);
+        toggle.setAttribute('aria-pressed', 'false');
+        toggle.addEventListener('click', () => {
+          more.hidden = !more.hidden;
+          toggle.setAttribute('aria-pressed', String(!more.hidden));
+          toggle.textContent = more.hidden ? `Show ${hidden.length} off-sale ${hidden.length === 1 ? 'pass' : 'passes'}` : 'Hide off-sale passes';
+        });
+        parts.push(toggle, more);
       }
-      box.replaceChildren(grid);
+      box.replaceChildren(...parts);
     } catch (err) {
       box.replaceChildren(el('p', 'section-note', "Passes didn't load. Try again in a moment."));
       console.warn('[launcher] store failed:', err.message);
@@ -96,78 +133,340 @@ function storeTab(universeId) {
   return box;
 }
 
-function serverRow(server, label, onJoin) {
-  const row = el('div', 'server');
-  const text = el('div', 'server-text');
-  text.append(el('strong', '', label));
-  const extra = [server.ping ? `${server.ping} ms ping` : '', server.owner ? `Owner: ${server.owner.displayName}` : ''].filter(Boolean).join('. ');
-  if (extra) text.append(el('span', '', extra));
-  const meter = el('span', 'meter');
-  const fill = el('span');
-  fill.style.width = `${server.maxPlayers ? Math.min(100, (server.playing / server.maxPlayers) * 100) : 0}%`;
-  meter.append(fill);
-  const join = button('join', 'Join');
-  join.setAttribute('aria-label', `Join ${label}`);
+export async function showPass(root, { id, universeId }, alive) {
+  skeleton(root);
+  try {
+    const [info, owned, place, art] = await Promise.all([
+      api(`https://apis.roblox.com/game-passes/v1/game-passes/${id}/product-info`),
+      state.me ? api(`https://inventory.roblox.com/v1/users/${state.me.id}/items/GamePass/${id}/is-owned`).catch(() => null) : null,
+      universeId ? api(`https://games.roblox.com/v1/games?universeIds=${universeId}`).then(result => result.data?.[0] || null, () => null) : null,
+      thumbnails([{ key: 'pass', request: { targetId: Number(id), type: 'GamePass', size: '150x150' } }]).catch(() => ({})),
+    ]);
+    const big = info.IconImageAssetId ? await thumbnails([{ key: 'icon', request: { targetId: info.IconImageAssetId, type: 'Asset', size: '420x420' } }]).catch(() => ({})) : {};
+    const placeIcon = place ? (await thumbnails([{ key: 'game', request: { targetId: place.id, type: 'GameIcon', size: '150x150' } }]).catch(() => ({}))).game : null;
+    if (!alive()) return;
+    const name = info.Name || 'Pass';
+    const reload = () => showPass(root, { id, universeId }, alive);
+    const back = button('back');
+    back.append(icon('chevron-large-left'), 'Back');
+    back.addEventListener('click', () => {
+      if (history.length > 1) history.back();
+      else location.hash = universeId ? `#/game/${universeId}` : '#/';
+    });
+    const media = el('div', 'item-media');
+    const frame = el('div', 'pass-art');
+    frame.append(image(big.icon || art.pass, name));
+    media.append(frame);
+    if (place) {
+      const use = link('pass-place', `#/game/${place.id}`);
+      const words = el('span', 'pass-place-text');
+      words.append(el('span', '', 'Use this pass in'), el('strong', '', place.name));
+      use.append(image(placeIcon, '', true), words);
+      media.append(use);
+    }
+    const social = el('div', 'item-social');
+    const share = button('text-action');
+    share.append(icon('chain-link'), 'Copy link');
+    share.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(robloxUrl(`/game-pass/${id}`));
+        toast('Link copied');
+      } catch {
+        toast("Couldn't copy the link.", true);
+      }
+    });
+    const outside = link('text-action', robloxUrl(`/game-pass/${id}`));
+    outside.target = '_blank';
+    outside.rel = 'noopener';
+    outside.append(icon('arrow-up-right-from-square'), 'Open on Roblox');
+    social.append(share, outside);
+    media.append(social);
+    const infoBox = el('div', 'item-info');
+    const title = el('div', 'item-title');
+    title.append(el('h1', '', name));
+    const by = el('p', 'by');
+    const creator = info.Creator || {};
+    by.append(link('', creator.CreatorType === 'Group' ? `#/group/${creator.CreatorTargetId}` : `#/user/${creator.CreatorTargetId}`, `By ${creator.Name || 'Roblox'}`));
+    infoBox.append(title, by);
+    if (owned === true) {
+      const tags = el('div', 'item-tags');
+      tags.append(el('span', 'item-tag owned', 'You own this'));
+      infoBox.append(tags);
+    }
+    const priceRow = el('div', 'item-price');
+    const forSale = info.IsForSale && info.PriceInRobux !== null;
+    if (forSale) {
+      priceRow.append(robuxAmount(info.PriceInRobux));
+      if (info.UserBasePriceInRobux > info.PriceInRobux) priceRow.append(el('s', 'pass-was', info.UserBasePriceInRobux.toLocaleString('en')));
+    } else priceRow.append('Off sale');
+    infoBox.append(priceRow);
+    const discount = (info.PriceDiscountDetails || [])[0];
+    if (forSale && discount?.Percent) infoBox.append(el('p', 'section-note pass-discount', `${discount.Percent}% off with Roblox Plus`));
+    const actions = el('div', 'item-actions');
+    if (owned === true) {
+      if (place) actions.append(link('play', `#/game/${place.id}`, 'Play to use it'));
+      actions.append(link('more', '#/inventory/passes', 'Inventory'));
+    } else if (forSale) {
+      const buy = button('play', 'Buy');
+      buy.addEventListener('click', async () => {
+        await buyPass({ displayName: name, price: info.PriceInRobux, productId: info.ProductId, creator: { creatorId: creator.CreatorTargetId ?? creator.Id } }, buy);
+        if (!buy.isConnected) reload();
+      });
+      actions.append(buy);
+    }
+    if (actions.children.length) infoBox.append(actions);
+    const details = el('dl', 'item-details');
+    for (const [label, value] of [['Type', 'Pass'], ['Created', info.Created ? longDate(info.Created) : null], ['Updated', info.Updated ? longDate(info.Updated) : null]]) {
+      if (!value) continue;
+      const row = el('div');
+      row.append(el('dt', '', label), el('dd', '', value));
+      details.append(row);
+    }
+    if (info.Description) {
+      const row = el('div', 'item-description');
+      const text = el('dd', 'description clipped', info.Description);
+      row.append(el('dt', '', 'Description'), text);
+      details.append(row);
+      requestAnimationFrame(() => {
+        if (text.scrollHeight <= text.clientHeight + 2) return;
+        const more = button('text-action pass-more', 'Read more');
+        more.addEventListener('click', () => {
+          const open = text.classList.toggle('clipped');
+          more.textContent = open ? 'Read more' : 'Show less';
+        });
+        text.after(more);
+      });
+    }
+    infoBox.append(details);
+    const top = el('div', 'item-top');
+    top.append(media, infoBox);
+    const page = el('div', 'item-page pass-page');
+    page.append(back, top);
+    root.replaceChildren(page);
+  } catch (err) {
+    if (alive()) loadFailure(root, err, () => showPass(root, { id, universeId }, alive));
+  }
+}
+
+async function tokenFaces(tokens) {
+  const wanted = [...new Set(tokens)].filter(token => !headshots[token]);
+  if (!wanted.length) return;
+  Object.assign(headshots, await thumbnails(wanted.map(token => ({ key: token, request: { token, targetId: 0, type: 'AvatarHeadShot', size: '150x150' } }))).catch(() => ({})));
+}
+
+function serverCard(server, { friends = [], onJoin }) {
+  const node = el('article', 'server-card');
+  const people = el('div', 'server-faces');
+  const known = new Set(friends.map(friend => friend.playerToken).filter(Boolean));
+  const pictures = [
+    ...friends.map(friend => state.faces[friend.id]),
+    ...(server.playerTokens || []).filter(token => !known.has(token)).map(token => headshots[token]),
+  ];
+  const playing = server.playing ?? pictures.length;
+  const shown = pictures.slice(0, playing > SERVER_FACES ? SERVER_FACES - 1 : SERVER_FACES);
+  people.append(...shown.map(src => image(src, '', true)));
+  if (playing > shown.length) people.append(el('span', 'server-more', `+${playing - shown.length}`));
+  node.append(people);
+  if (friends.length) node.append(el('span', 'server-friends', `With ${friends.map(friend => state.names[friend.id]?.displayName || friend.displayName || 'a friend').join(', ')}`));
+  if (server.maxPlayers) {
+    const count = el('div', 'server-count');
+    count.append(el('span', '', `${playing} of ${server.maxPlayers} people`));
+    if (server.ping) count.append(el('span', 'server-ping', `${server.ping} ms`));
+    const meter = el('span', 'server-meter');
+    const fill = el('span');
+    fill.style.width = `${Math.min(100, (playing / server.maxPlayers) * 100)}%`;
+    meter.append(fill);
+    node.append(count, meter);
+  }
+  const join = button('more server-join', 'Join');
+  join.setAttribute('aria-label', `Join server with ${playing} people`);
   join.addEventListener('click', onJoin);
-  row.append(text, meter, join);
+  node.append(join);
+  return node;
+}
+
+function serverSection(title, tools) {
+  const box = el('section', 'server-section');
+  const head = el('header', 'server-head');
+  head.append(el('h3', '', title));
+  if (tools) head.append(tools);
+  const grid = el('div', 'server-grid');
+  const status = el('p', 'section-note server-status');
+  box.append(head, grid, status);
+  return { box, grid, status };
+}
+
+async function friendServers(placeId) {
+  const found = await api(`https://games.roblox.com/v1/games/${placeId}/servers/Friend?limit=100`).then(page => page.data || [], () => []);
+  const servers = new Map(found.map(server => [server.id, { server, friends: server.players || [] }]));
+  for (const friend of state.friends) {
+    if (!friend.serverId || String(friend.rootPlaceId) !== String(placeId)) continue;
+    const entry = servers.get(friend.serverId) || { server: { id: friend.serverId, placeId: friend.placeId }, friends: [] };
+    if (!entry.friends.some(known => String(known.id) === String(friend.id))) entry.friends.push({ id: friend.id });
+    servers.set(friend.serverId, entry);
+  }
+  return [...servers.values()];
+}
+
+function privateRow(placeId, server) {
+  const row = el('div', 'private-row');
+  const face = el('span', 'private-face');
+  face.append(image(state.faces[server.owner?.id], '', true));
+  const text = el('span', 'private-text');
+  text.append(el('strong', '', server.name || 'Private server'), el('span', '', server.accessCode ? `${server.playing || 0} of ${server.maxPlayers} people, by ${server.owner?.displayName || 'someone'}` : 'Inactive'));
+  const join = button('more server-join', 'Join');
+  join.disabled = !server.accessCode;
+  join.setAttribute('aria-label', `Join ${server.name || 'private server'}`);
+  join.addEventListener('click', () => joinPrivate(placeId, server.accessCode));
+  row.append(face, text, join);
   return row;
 }
 
-function serversTab(placeId, kind) {
-  const box = el('div', 'tab-body');
-  const list = el('div', 'servers');
-  const status = el('p', 'section-note', 'Loading servers…');
-  const more = button('more', 'Show more servers');
+function privateServers(placeId) {
+  const box = el('section', 'server-section private-servers');
+  const head = el('header', 'server-head');
+  head.append(el('h3', '', 'Your private servers'));
+  const list = el('div', 'private-list');
+  const more = button('more', 'Show more');
   more.hidden = true;
-  box.append(list, status, more);
+  box.append(head, list, more);
+  box.hidden = true;
   let cursor = '';
   const load = async () => {
     more.disabled = true;
     try {
-      const url = kind === 'private'
-        ? `https://games.roblox.com/v1/games/${placeId}/private-servers?limit=25`
-        : `https://games.roblox.com/v1/games/${placeId}/servers/Public?limit=25&sortOrder=Desc`;
-      const page = await api(`${url}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
-      status.hidden = true;
-      for (const server of page.data || []) {
-        if (kind === 'private') {
-          if (!server.accessCode) continue;
-          list.append(serverRow(server, `${server.name || 'Private server'}, ${server.playing} of ${server.maxPlayers} players`, () => joinPrivate(placeId, server.accessCode)));
-        } else {
-          list.append(serverRow(server, `${server.playing} of ${server.maxPlayers} players`, () => joinServer(placeId, server.id)));
-        }
-      }
-      if (!list.children.length) {
-        status.textContent = kind === 'private' ? "You don't have any private servers for this game." : 'No public servers are running right now. Press Play to start one.';
-        status.hidden = false;
-      }
+      const page = await api(`https://games.roblox.com/v1/games/${placeId}/private-servers?limit=${SERVER_PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      const servers = page.data || [];
+      await faces(servers.map(server => server.owner?.id).filter(Boolean));
+      list.append(...servers.map(server => privateRow(placeId, server)));
+      box.hidden = !list.children.length;
       cursor = page.nextPageCursor || '';
       more.hidden = !cursor;
-      more.disabled = false;
     } catch (err) {
-      status.textContent = "Servers didn't load. Try again in a moment.";
-      status.hidden = false;
-      more.disabled = false;
-      console.warn('[launcher] servers failed:', err.message);
+      console.warn('[launcher] private servers failed:', err.message);
     }
+    more.disabled = false;
   };
   more.addEventListener('click', load);
   load();
   return box;
 }
 
+export async function joinRandom(placeId) {
+  try {
+    const page = await api(`https://games.roblox.com/v1/games/${placeId}/servers/Public?limit=100&sortOrder=Desc&excludeFullGames=true`);
+    const open = (page.data || []).filter(server => server.id && server.playing < server.maxPlayers);
+    if (!open.length) {
+      play(placeId);
+      return;
+    }
+    joinServer(placeId, open[Math.floor(Math.random() * open.length)].id);
+  } catch (err) {
+    failed("Couldn't find a server to join.", err);
+  }
+}
+
+function serversTab(placeId) {
+  const box = el('div', 'tab-body servers-tab');
+  const friendsPart = serverSection('Servers your friends are in');
+  let sort = 'Desc';
+  let hideFull = true;
+  let cursor = '';
+  let token = 0;
+  const tools = el('div', 'server-tools');
+  const full = button('chip', 'Hide full servers');
+  full.setAttribute('aria-pressed', 'true');
+  full.addEventListener('click', () => {
+    hideFull = !hideFull;
+    full.setAttribute('aria-pressed', String(hideFull));
+    reload();
+  });
+  const refresh = button('icon-button server-refresh');
+  refresh.setAttribute('aria-label', 'Refresh servers');
+  refresh.title = 'Refresh';
+  refresh.append(icon('arrow-spin-clockwise'));
+  refresh.addEventListener('click', () => {
+    loadFriends();
+    reload();
+  });
+  tools.append(dropdown({ label: 'Sort servers', options: SERVER_SORTS, value: sort, className: 'dropdown-chip', onPick: value => {
+    sort = value;
+    reload();
+  } }), full, refresh);
+  const others = serverSection('Other servers', tools);
+  const more = button('more', 'Show more servers');
+  more.hidden = true;
+  box.append(privateServers(placeId), friendsPart.box, others.box, more);
+  const loadFriends = async () => {
+    friendsPart.status.textContent = 'Looking for friends…';
+    const entries = await friendServers(placeId);
+    await Promise.all([tokenFaces(entries.flatMap(entry => entry.server.playerTokens || [])), faces(entries.flatMap(entry => entry.friends.map(friend => friend.id)))]);
+    friendsPart.grid.replaceChildren(...entries.map(({ server, friends }) => serverCard(server, { friends, onJoin: () => joinServer(server.placeId || placeId, server.id) })));
+    friendsPart.status.textContent = entries.length ? '' : "None of your friends are playing this right now.";
+  };
+  const page = async () => {
+    const mine = token;
+    more.disabled = true;
+    try {
+      const result = await api(`https://games.roblox.com/v1/games/${placeId}/servers/Public?limit=${SERVER_PAGE}&sortOrder=${sort}${hideFull ? '&excludeFullGames=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      const servers = result.data || [];
+      await tokenFaces(servers.flatMap(server => server.playerTokens || []));
+      if (mine !== token) return;
+      others.grid.append(...servers.map(server => serverCard(server, { onJoin: () => joinServer(placeId, server.id) })));
+      others.status.textContent = others.grid.children.length ? '' : 'No public servers are running right now. Press Play to start one.';
+      cursor = result.nextPageCursor || '';
+      more.hidden = !cursor;
+    } catch (err) {
+      if (mine !== token) return;
+      others.status.textContent = "Servers didn't load. Try again in a moment.";
+      console.warn('[launcher] servers failed:', err.message);
+    }
+    more.disabled = false;
+  };
+  const reload = () => {
+    token++;
+    cursor = '';
+    others.grid.replaceChildren();
+    others.status.textContent = 'Loading servers…';
+    more.hidden = true;
+    page();
+  };
+  more.addEventListener('click', page);
+  loadFriends();
+  reload();
+  return box;
+}
+
 function eventsTab(events) {
   const box = el('div', 'tab-body');
-  const list = el('div', 'list-rows');
-  for (const event of events) {
-    const row = el('div', 'list-row plain');
-    const text = el('span', 'list-text');
-    text.append(el('strong', '', event.displayTitle || event.title), el('span', '', `${longDate(event.eventTime.startUtc)} to ${longDate(event.eventTime.endUtc)}`));
-    if (event.displaySubtitle) text.append(el('span', '', event.displaySubtitle));
-    row.append(text);
-    list.append(row);
-  }
+  const list = el('div', 'event-list');
+  const now = Date.now();
+  const cards = events.map(event => {
+    const node = link('event-card', robloxUrl(`/events/${event.id}`));
+    node.target = '_blank';
+    node.rel = 'noopener';
+    const art = el('span', 'event-art');
+    const text = el('span', 'event-text');
+    const start = Date.parse(event.eventTime.startUtc);
+    const end = Date.parse(event.eventTime.endUtc);
+    const status = now < start ? 'Upcoming' : now > end ? 'Ended' : 'Live now';
+    text.append(el('span', `event-status${status === 'Live now' ? ' live' : ''}`, status), el('strong', '', event.displayTitle || event.title), el('span', 'event-when', `${longDate(event.eventTime.startUtc)} to ${longDate(event.eventTime.endUtc)}`));
+    if (event.displaySubtitle) text.append(el('span', 'event-sub', event.displaySubtitle));
+    node.append(art, text);
+    return { node, art, media: event.thumbnails?.[0]?.mediaId };
+  });
+  list.append(...cards.map(entry => entry.node));
   box.append(list);
+  const wanted = cards.filter(entry => entry.media);
+  if (wanted.length) {
+    thumbnails(wanted.map(entry => ({ key: String(entry.media), request: { targetId: entry.media, type: 'Asset', size: '768x432' } }))).then(found => {
+      for (const entry of wanted) {
+        if (!found[entry.media]) continue;
+        entry.art.append(image(found[entry.media]));
+        entry.node.classList.add('has-art');
+      }
+    }, () => {});
+  }
   return box;
 }
 
@@ -178,17 +477,32 @@ function gallery(art, media, name) {
   main.append(picture);
   wrap.append(main);
   if (media.length > 1) {
+    let current = 0;
     const strip = el('div', 'gallery-strip');
+    const show = index => {
+      current = (index + media.length) % media.length;
+      picture.src = media[current];
+      items.forEach((item, i) => item.setAttribute('aria-pressed', String(i === current)));
+      strip.scrollLeft = items[current].offsetLeft - strip.offsetLeft - (strip.clientWidth - items[current].offsetWidth) / 2;
+    };
     const items = media.map((url, index) => {
       const thumb = button('gallery-thumb');
       thumb.setAttribute('aria-label', `Show image ${index + 1} of ${media.length}`);
       thumb.setAttribute('aria-pressed', String(index === 0));
       thumb.append(image(url));
-      thumb.addEventListener('click', () => {
-        picture.src = url;
-        items.forEach((item, i) => item.setAttribute('aria-pressed', String(i === index)));
-      });
+      thumb.addEventListener('click', () => show(index));
       return thumb;
+    });
+    for (const [step, glyph, label] of [[-1, 'chevron-large-left', 'Previous image'], [1, 'chevron-large-right', 'Next image']]) {
+      const arrow = button(`gallery-arrow ${step < 0 ? 'prev' : 'next'}`);
+      arrow.setAttribute('aria-label', label);
+      arrow.append(icon(glyph));
+      arrow.addEventListener('click', () => show(current + step));
+      main.append(arrow);
+    }
+    main.addEventListener('keydown', event => {
+      if (event.key === 'ArrowLeft') show(current - 1);
+      if (event.key === 'ArrowRight') show(current + 1);
     });
     strip.append(...items);
     wrap.append(strip);
@@ -334,7 +648,7 @@ function moreActions(info) {
 
 function render(root, game, loaded, related) {
   if (loaded && document.documentElement.dataset.theme === 'xbox') {
-    renderXboxGame(root, game, loaded, related, { storeTab, serversTab, eventsTab, inviteDialog });
+    renderXboxGame(root, game, loaded, related, { storeTab, serversTab, eventsTab, inviteDialog, joinRandom });
     return;
   }
   const page = el('div', 'game-page');
@@ -359,25 +673,41 @@ function render(root, game, loaded, related) {
     }
     side.append(by);
   }
+  const controls = el('div', 'game-controls');
   const placeId = loaded?.info.rootPlaceId || game?.rootPlaceId;
   const start = button('play big');
   start.append(icon('play-large', true), 'Play');
   start.disabled = !placeId;
   start.addEventListener('click', () => play(placeId));
-  side.append(start);
+  const random = button('play big play-random');
+  random.setAttribute('aria-label', 'Join a random server');
+  random.title = 'Join a random server';
+  random.append(icon('shuffle'));
+  random.disabled = !placeId;
+  random.addEventListener('click', async () => {
+    if (random.getAttribute('aria-busy') === 'true') return;
+    random.setAttribute('aria-busy', 'true');
+    await joinRandom(placeId);
+    random.removeAttribute('aria-busy');
+  });
+  const playRow = el('div', 'play-split');
+  playRow.append(start, random);
+  controls.append(playRow);
   const friend = loaded?.friend;
   if (friend?.serverId) {
     const name = state.names[friend.id]?.displayName || 'friend';
     const join = button('more big', `Join ${name}`);
     join.addEventListener('click', () => joinServer(friend.placeId || friend.rootPlaceId, friend.serverId));
-    side.append(join);
+    controls.append(join);
   }
   if (loaded?.status?.isPlayable === false) {
     console.warn('[launcher] not playable:', loaded.status.playabilityStatus);
     start.disabled = true;
+    random.disabled = true;
     start.replaceChildren("Can't play");
-    side.append(el('p', 'reason', loaded.status.unplayableDisplayText || "This game isn't available to your account right now."));
+    controls.append(el('p', 'reason', loaded.status.unplayableDisplayText || "This game isn't available to your account right now."));
   }
+  side.append(controls);
   if (loaded) {
     const actions = el('div', 'game-actions');
     const universe = loaded.info.id;
@@ -388,7 +718,7 @@ function render(root, game, loaded, related) {
     if (loaded.follow && (loaded.follow.CanFollow || loaded.follow.IsFollowing)) {
       actions.append(toggle('Follow', 'Following', 'bell', Boolean(loaded.follow.IsFollowing), on => send(`https://followings.roblox.com/v1/users/${state.me.id}/universes/${universe}`, on ? 'POST' : 'DELETE')));
     }
-    side.append(actions, moreActions(loaded.info));
+    controls.append(actions, moreActions(loaded.info));
   }
   top.append(gallery(state.art[game?.universeId] || loaded?.media[0], loaded?.media || [], game?.name || ''), side);
   page.append(back, top);
@@ -396,8 +726,7 @@ function render(root, game, loaded, related) {
     const entries = [
       ['About', () => aboutTab(loaded.info, loaded.guide, loaded.voice)],
       ['Store', () => storeTab(loaded.info.id)],
-      ['Servers', () => serversTab(loaded.info.rootPlaceId, 'public')],
-      ['Private servers', () => serversTab(loaded.info.rootPlaceId, 'private')],
+      ['Servers', () => serversTab(loaded.info.rootPlaceId)],
     ];
     if (loaded.events?.length) entries.push(['Events', () => eventsTab(loaded.events)]);
     page.append(tabs(entries));

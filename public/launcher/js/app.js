@@ -1,8 +1,13 @@
-import { ROBLOX_LAUNCHER, api, refreshArt, button, card, clearJoin, compact, el, faces, gameArt, gameIcons, hiddenGames, icon, image, joinServer, link, loadFailure, personTile, rememberGame, rowSection, section, sessionId, skeleton, squareCard, state, thumbnails, userNames } from './core.js';
-import { showGame } from './game.js';
-import { showFriends, showGroup, showCommunities, showUser } from './people.js';
+import { ROBLOX_LAUNCHER, api, refreshArt, button, card, clearJoin, compact, el, faces, gameArt, gameIcons, hiddenGames, icon, image, joinServer, link, loadFailure, personTile, rememberGame, rowSection, section, sessionId, skeleton, squareCard, state, thumbnails, toast, userNames } from './core.js';
+import { showGame, showPass } from './game.js';
+import { showUser } from './people.js';
+import { showConnections } from './connections.js';
+import { showCommunities, showGroup } from './groups.js';
 import { showAvatar } from './avatar.js';
 import { showItem, showMarket } from './market.js';
+import { showTradeComposer, showTrades } from './trades.js';
+import { showInventory } from './inventory.js';
+import { rovalkOn } from './values.js';
 import { showChat, showNotifications } from './social.js';
 import { showAccount, showRobux, showSettings, showWeb, signOut } from './account.js';
 import { refreshThemePreviews, watchTheme } from './themes.js';
@@ -28,6 +33,8 @@ const NAV = [
   ['charts', 'Charts', 'chart-three-vertical-bars', '#/charts'],
   ['avatar', 'Avatar', 'person-standing', '#/avatar'],
   ['market', 'Marketplace', 'shopping-basket', '#/marketplace'],
+  ['inventory', 'Inventory', 'backpack', '#/inventory'],
+  ['trades', 'Trades', 'arrows-swap', '#/trades'],
   ['chat', 'Chat', 'speech-bubble-round', '#/chat'],
   ['friends', 'Friends', 'two-people', '#/friends'],
   ['communities', 'Communities', 'three-people', '#/communities'],
@@ -108,17 +115,32 @@ function friendTile(friend, xbox) {
   const row = el('div', 'friend-row');
   row.append(open);
   const placeId = friend.placeId || friend.rootPlaceId;
-  if (!inGame || !placeId || !friend.serverId) return row;
-  const join = button('friend-join', 'Join');
-  join.setAttribute('aria-label', `Join ${name}`);
-  join.addEventListener('click', () => joinServer(placeId, friend.serverId));
+  const canJoin = inGame && placeId && friend.serverId;
   if (xbox) {
+    if (!canJoin) return row;
+    const join = button('friend-join', 'Join');
+    join.setAttribute('aria-label', `Join ${name}`);
+    join.addEventListener('click', () => joinServer(placeId, friend.serverId));
     row.append(join);
     return row;
   }
   const pop = el('div', 'friend-pop');
-  if (state.icons[friend.universeId]) pop.append(image(state.icons[friend.universeId]));
-  pop.append(el('span', 'friend-pop-name', friend.game || 'Playing'), join);
+  if (inGame) {
+    const game = link('friend-pop-game', `#/game/${friend.universeId}`);
+    const art = el('span', 'friend-pop-art');
+    if (state.icons[friend.universeId]) art.append(image(state.icons[friend.universeId]));
+    const words = el('span', 'friend-pop-words');
+    words.append(el('span', 'friend-pop-who', `${name} is playing`), el('strong', 'friend-pop-name', friend.game || 'a Roblox game'));
+    game.append(art, words);
+    pop.append(game);
+  }
+  if (canJoin) {
+    const join = button('play friend-pop-button', 'Join');
+    join.setAttribute('aria-label', `Join ${name}`);
+    join.addEventListener('click', () => joinServer(placeId, friend.serverId));
+    pop.append(join);
+  }
+  pop.append(link('more friend-pop-button', `#/chat/friend/${friend.id}`, 'Chat'), link('friend-pop-button friend-pop-profile', `#/user/${friend.id}`, 'View Profile'));
   row.append(pop);
   return row;
 }
@@ -223,6 +245,8 @@ function renderMe() {
   for (const [label, name, href, phoneOnly] of [
     ['Messages', 'envelope', '#/notifications/messages'],
     ['Marketplace', 'shopping-basket', '#/marketplace', true],
+    ['Inventory', 'backpack', '#/inventory', true],
+    ['Trades', 'arrows-swap', '#/trades', true],
     ['Communities', 'three-people', '#/communities', true],
     ['Robux', 'robux', '#/robux'],
     ['Settings', 'gear', '#/settings'],
@@ -248,13 +272,16 @@ function renderMe() {
 
 async function refreshCounts() {
   if (!state.me || document.visibilityState === 'hidden') return;
-  const [notifications, requests, chat, messages] = await Promise.all([
+  const [notifications, requests, chat, messages, trades] = await Promise.all([
     api('https://notifications.roblox.com/v2/stream-notifications/unread-count').catch(() => ({})),
     api('https://friends.roblox.com/v1/user/friend-requests/count').catch(() => ({})),
     api('https://apis.roblox.com/platform-chat-api/v1/get-conversation-metadata').catch(() => ({})),
     api('https://privatemessages.roblox.com/v1/messages/unread/count').catch(() => ({})),
+    api('https://trades.roblox.com/v1/trades/Inbound/count').catch(() => ({})),
   ]);
-  state.counts = { notifications: (notifications.unreadNotifications || 0) + (messages.count || 0), friends: requests.count || 0, chat: chat.global_unread_message_count || 0 };
+  const newTrades = (trades.count || 0) - (state.counts.trades ?? trades.count ?? 0);
+  if (newTrades > 0 && rovalkOn('notifications')) toast(newTrades === 1 ? 'You got a new trade. Open Trades to see it.' : `You got ${newTrades} new trades. Open Trades to see them.`);
+  state.counts = { notifications: (notifications.unreadNotifications || 0) + (messages.count || 0), friends: requests.count || 0, chat: chat.global_unread_message_count || 0, trades: trades.count || 0 };
   renderRail();
   renderMe();
   saveShell();
@@ -531,12 +558,18 @@ function currentRoute() {
     case 'game': return { page: 'game', run: showGame, params: { id: second, friend: third === 'friend' ? fourth : null } };
     case 'avatar': return { page: 'avatar', nav: 'avatar', run: showAvatar, params: {} };
     case 'marketplace': return { page: 'market', nav: 'market', run: showMarket, params: {} };
+    case 'inventory': return { page: 'inventory', nav: 'inventory', run: showInventory, params: { category: second, sub: third } };
+    case 'trades':
+      if (second === 'new') return { page: 'trade', nav: 'trades', run: showTradeComposer, params: { userId: third } };
+      if (second === 'counter') return { page: 'trade', nav: 'trades', run: showTradeComposer, params: { tradeId: third } };
+      return { page: 'trades', nav: 'trades', run: showTrades, params: { tab: second } };
+    case 'pass': return { page: 'pass', run: showPass, params: { id: second, universeId: third } };
     case 'item': return { page: 'item', nav: 'market', run: showItem, params: { type: second, id: third } };
     case 'chat': return { page: 'chat', nav: 'chat', run: showChat, params: { id: second === 'friend' ? `friend:${third}` : second } };
-    case 'friends': return { page: 'friends', nav: 'friends', run: showFriends, params: { tab: second } };
-    case 'user': return { page: 'user', run: showUser, params: { id: second } };
+    case 'friends': return { page: 'friends', nav: 'friends', run: showConnections, params: { tab: second } };
+    case 'user': return third ? { page: 'connections', run: showConnections, params: { userId: second, tab: third } } : { page: 'user', run: showUser, params: { id: second } };
     case 'communities': return { page: 'communities', nav: 'communities', run: showCommunities, params: {} };
-    case 'group': return { page: 'group', nav: 'communities', run: showGroup, params: { id: second } };
+    case 'group': return { page: 'group', nav: 'communities', run: showGroup, params: { id: second, tab: third } };
     case 'notifications': return { page: 'notifications', run: showNotifications, params: { tab: second } };
     case 'settings': return { page: 'settings', nav: 'settings', run: showSettings, params: {} };
     case 'robux': return { page: 'robux', nav: 'robux', run: showRobux, params: {} };

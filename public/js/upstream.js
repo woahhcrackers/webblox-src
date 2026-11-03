@@ -1,6 +1,3 @@
-// Page side of the service worker's cross-origin relay: every request the engine makes to
-// Roblox goes out through Cobalt's wisp client (cb_fetch). Holds the join, header and cache
-// logic the Node server handles in node mode.
 (() => {
   const JAR_KEY = 'cobalt-cookies';
   const SESSION_DOMAINS = ['roblox.com', 'rbxcdn.com', 'robloxlabs.com'];
@@ -27,7 +24,6 @@
     localStorage.setItem(JAR_KEY, JSON.stringify(all));
   }
 
-  // The session lives only in Cobalt's cookie jar (this origin's localStorage).
   const ROBLOSECURITY_PREFIX = '_|WARNING:-DO-NOT-SHARE-THIS.';
   const MARK = '<svg viewBox="157 157 710 710" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M307.201 157.281L157.281 716.799L716.799 866.719L866.719 307.201L307.201 157.281ZM569.242 611.157L412.893 569.242L454.807 412.893L611.219 454.807L569.242 611.157Z"/></svg>';
 
@@ -131,7 +127,6 @@
     return copy;
   };
 
-  // --- response cache -------------------------------------------------------------
   const cache = new Map();
   const CACHE_LIMIT = 512 * 1024 * 1024;
   const ENTRY_LIMIT = 64 * 1024 * 1024;
@@ -292,7 +287,6 @@
     return r && { status: r.status, statusText: r.statusText, headers: r.headers, body: r.body.slice(0) };
   }
 
-  // --- join -----------------------------------------------------------------------
   function qdmuxFqdn(joinScript) {
     const udmux = joinScript.UdmuxEndpoints && joinScript.UdmuxEndpoints[0];
     const nst = String(joinScript.NetStackTokenValue || '');
@@ -377,7 +371,6 @@
     }
   }
 
-  // --- request --------------------------------------------------------------------
   async function upstream({ url, method, headers, body }) {
     await sessionReady;
     const target = new URL(url);
@@ -423,7 +416,6 @@
 
     if (key) {
       let ttl = cacheTtl(method, r.headers);
-      // Batch lookups answer 200 even when individual assets are refused; keep those briefly.
       if (/\/v1\/(assets\/batch|users)$/.test(target.pathname) &&
           new TextDecoder().decode(r.body).includes('"errors"')) ttl = Math.min(ttl, 60 * 1000);
       cacheSet(key, { status: r.status, statusText: r.statusText, headers: resHeaders, body: r.body.slice(0) }, ttl);

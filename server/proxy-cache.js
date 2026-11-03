@@ -3,31 +3,22 @@ const crypto = require('crypto');
 const { ISOLATION_HEADERS } = require('./shared');
 const { decode, accepts } = require('./upstream');
 
-// ---------------------------------------------------------------------------
-// Asset response cache.
-// One join issues ~950 proxied requests, and the asset lookups repeat on every reload.
-// Keeping the responses in memory removes both the latency and the upstream traffic.
-// Bodies are kept exactly as upstream sent them, compressed or not, so a hit costs a copy to
-// the socket and nothing else.
-// ---------------------------------------------------------------------------
-const proxyCache = new Map(); // key -> { status, headers, body, encoding, expires, gz, gzPending }
+const proxyCache = new Map();
 const PROXY_CACHE_LIMIT = 256 * 1024 * 1024;
 const SERVED_GRACE_MS = 30 * 1000;
 const PROXY_ENTRY_LIMIT = 64 * 1024 * 1024;
 let proxyCacheBytes = 0;
 const proxyStats = { hits: 0, misses: 0, coalesced: 0, bytesServed: 0, prefetched: 0, prefetchSkipped: 0, retired: 0 };
-// Requests for the same key that are currently on the wire to Roblox.
 const inflight = new Map();
 
 const CACHEABLE_HOST = /(^|\.)(rbxcdn\.com|assetdelivery\.roblox\.com|contentdelivery\.roblox\.com|thumbnails\.roblox\.com|assetgame\.roblox\.com|clientsettingscdn\.roblox\.com|clientsettings\.roblox\.com|users\.roblox\.com)$/i;
-// Diagnostics: treat every origin as cacheable so the proxy cache and its request
-// coalescing can be measured against a local upstream. Never enable it for normal use.
 const PROXY_CACHE_ALL = process.env.PROXY_CACHE_ALL === '1';
 const BATCH_PATH = /\/v1\/assets\/batch$/;
 const USERS_PATH = /\/v1\/users$/;
 const THUMBNAIL_BATCH = /^thumbnails\.roblox\.com\/v1\/batch$/;
 const PERSONAL_THUMBNAIL = /Avatar|Outfit/;
 const THUMBNAIL_TTL_MS = 5 * 60 * 1000;
+const LIVE_THUMBNAIL = /^thumbnails\.roblox\.com\/v1\/.*-3d$/;
 const STEADY_API = [
   [/^avatar\.roblox\.com\/v1\/avatar-rules$/, 60 * 60 * 1000],
   [/^catalog\.roblox\.com\/v1\/(categories|subcategories)$/, 60 * 60 * 1000],
@@ -49,12 +40,11 @@ function isThumbnailBatch(method, url, body) {
 }
 
 function proxyCacheKey(method, url, targetUrl, body) {
+  if (LIVE_THUMBNAIL.test(url.hostname + url.pathname)) return null;
   if (steadyApiTtl(method, url)) return `G ${targetUrl}`;
   if (!PROXY_CACHE_ALL && !CACHEABLE_HOST.test(url.hostname)) return null;
   if (isThumbnailBatch(method, url, body)) return `P ${targetUrl} ${crypto.createHash('sha1').update(body || Buffer.alloc(0)).digest('hex')}`;
   if (method === 'GET' || method === 'HEAD') return `G ${targetUrl}`;
-  // Batch lookups answer with short-lived signed URLs; the user lookup is a pure function of
-  // the requested id list, and the engine re-requests it on every join (which earns a 429).
   if (method === 'POST' && (BATCH_PATH.test(url.pathname) || USERS_PATH.test(url.pathname))) {
     return `P ${targetUrl} ${crypto.createHash('sha1').update(body || Buffer.alloc(0)).digest('hex')}`;
   }
@@ -66,7 +56,6 @@ function proxyCacheTtl(method, headers) {
   const m = cc.match(/max-age=(\d+)/i);
   if (m) return Math.min(Number(m[1]), 30 * 24 * 3600) * 1000;
   if (/no-store/i.test(cc)) return 0;
-  // Batch asset lookups answer with short-lived signed URLs; a few minutes is safe.
   if (method === 'POST') return 10 * 60 * 1000;
   if (/no-cache/i.test(cc)) return 60 * 1000;
   return 60 * 60 * 1000;
@@ -76,9 +65,6 @@ const gzipAsync = data => new Promise((resolve, reject) => {
   zlib.gzip(data, { level: 6 }, (err, out) => (err ? reject(err) : resolve(out)));
 });
 
-// Everything here crosses loopback, so compression only pays while it is cheap. A 2 MB body
-// costs about a millisecond to move and roughly fifteen to gzip, so it is served as-is;
-// small JSON and JS still benefit and are compressed once per cache entry.
 const ENCODE_MIN = 64 * 1024;
 const ENCODE_MAX = 512 * 1024;
 const TEXTUAL = /json|javascript|text|xml|svg/i;
@@ -137,10 +123,6 @@ function proxyCacheGet(key) {
   return hit;
 }
 
-// Immutable CDN payloads (rbxcdn paths are content-addressed by hash) can be cached by the
-// browser itself, so a reload stops asking this server at all.
-// Diagnostics: PROXY_BROWSER_CACHE=0 keeps proxied assets out of the browser cache, so a
-// repeated join measures a first visit instead of a reload.
 const PROXY_BROWSER_CACHE = process.env.PROXY_BROWSER_CACHE !== '0';
 function browserCacheControl(hostname) {
   if (!PROXY_BROWSER_CACHE) return 'no-store';

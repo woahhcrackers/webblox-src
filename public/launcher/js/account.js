@@ -1,5 +1,6 @@
 import { ROBLOX_LAUNCHER, forgetWispSession, wispMode, api,button, compact, confirmDialog, el, failed, faces, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, section, send, skeleton, state, tabs, toast, userNames } from './core.js';
 import { loaderPicker, themePicker, uiEraPicker } from './themes.js';
+import { rovalkSettings } from './values.js';
 
 const WEB_PAGES = {
   robux: ['Buy Robux', '/upgrades/robux'],
@@ -119,6 +120,7 @@ export async function showSettings(root, params, alive) {
         parts.push(section(title, '', list));
       }
     }
+    parts.push(section('Trading tools', 'RoValk, built in. Ported from github.com/KDJDEV/RoValk (MIT).', rovalkSettings()));
     parts.push(section('More on Roblox', '', webLinks(['settings', 'security', 'privacy', 'parental', 'billing'])));
     const classic = el('div', 'list-rows');
     const classicRow = link('list-row', ROBLOX_LAUNCHER);

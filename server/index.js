@@ -34,7 +34,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Proxy route: /__proxy__/https://...
   if (req.url.startsWith(PROXY_PREFIX)) {
     const targetUrl = req.url.slice(PROXY_PREFIX.length);
     if (isEngineSettingsUrl(targetUrl)) {
@@ -45,8 +44,6 @@ const server = http.createServer((req, res) => {
       handleScene(req, res, targetUrl);
       return;
     }
-    // handleProxy awaits now, so a rejection must not become an unhandled one and take the
-    // process down mid-join.
     handleProxy(req, res, targetUrl).catch(err => {
       console.error('[proxy] unhandled:', err.message);
       if (!res.headersSent) res.writeHead(502, ISOLATION_HEADERS);
@@ -99,7 +96,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Stub endpoints that the engine expects but we don't need
   if (urlPath === '/perf-collect/ingest' || urlPath.startsWith('/perf-collect/')) {
     res.writeHead(200, { 'Content-Type': 'application/json', ...ISOLATION_HEADERS });
     res.end('{}');
@@ -112,7 +108,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Live counters, used by tools/bench.js and handy when a join feels slow.
   if (urlPath === '/__cache') {
     const query = Object.fromEntries(url.searchParams);
     const result = placeCache.search(query, key => proxyCache.has(`G https://${key}`));
@@ -172,14 +167,12 @@ const server = http.createServer((req, res) => {
 
   const filePath = eraAssetAtUrl(req, urlPath) || resolveFile(urlPath);
   if (!filePath) {
-    // These are requested speculatively by the client; log each path only once.
     if (!missingAssetLog.has(urlPath)) {
       missingAssetLog.add(urlPath);
       console.log(`[404] ${req.method} ${urlPath}`);
     }
     res.writeHead(404, {
       'Content-Type': 'text/plain',
-      // The engine asks for the same absent content files again on every join.
       'Cache-Control': 'public, max-age=60',
       ...ISOLATION_HEADERS,
     });
@@ -203,8 +196,6 @@ const server = http.createServer((req, res) => {
   }
 });
 
-// A join makes ~850 small requests; keep the connections warm and disable Nagle so the
-// tiny JSON responses are not delayed by the 40ms coalescing window.
 server.keepAliveTimeout = 65 * 1000;
 server.headersTimeout = 70 * 1000;
 server.on('connection', (socket) => { try { socket.setNoDelay(true); } catch {} });

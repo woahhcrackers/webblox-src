@@ -70,16 +70,99 @@ export const chunks = (list, size) => {
 };
 export const robloxUrl = path => `https://www.roblox.com${path}`;
 
-async function call(url, method, body, csrf) {
-  const headers = {};
+async function call(url, method, body, csrf, extra) {
+  const headers = { ...extra };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (csrf) headers['X-CSRF-TOKEN'] = csrf;
-  return fetch(`/__proxy__/${url}`, { method, headers, cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body) });
+  return fetch(`/__proxy__/${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+}
+
+const TWO_STEP = 'https://twostepverification.roblox.com/v1/users';
+const TWO_STEP_MEDIA = { Email: 'email', 0: 'email', SMS: 'sms', 1: 'sms', Authenticator: 'authenticator', 2: 'authenticator' };
+const TWO_STEP_PROMPTS = {
+  authenticator: 'Enter the 6-digit code from your authenticator app.',
+  email: 'Roblox emailed you a 6-digit code. Enter it here.',
+  sms: 'Roblox texted you a 6-digit code. Enter it here.',
+};
+
+function codeDialog(text, check) {
+  return new Promise(resolve => {
+    const dialog = el('dialog', 'dialog');
+    const form = el('form', 'code-form');
+    const field = el('input', 'filter-search');
+    field.inputMode = 'numeric';
+    field.autocomplete = 'one-time-code';
+    field.maxLength = 8;
+    field.placeholder = 'Code';
+    field.setAttribute('aria-label', 'Verification code');
+    const problem = el('p', 'reason');
+    problem.hidden = true;
+    const cancel = button('more', 'Cancel');
+    const accept = button('play', 'Verify');
+    accept.type = 'submit';
+    const row = el('div', 'dialog-actions');
+    row.append(cancel, accept);
+    form.append(field, problem, row);
+    dialog.append(el('h2', '', '2-step verification'), el('p', '', text), form);
+    const finish = value => {
+      dialog.close();
+      dialog.remove();
+      resolve(value);
+    };
+    cancel.addEventListener('click', () => finish(null));
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      finish(null);
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const code = field.value.replace(/\s/g, '');
+      if (!code) return;
+      accept.disabled = true;
+      try {
+        finish(await check(code));
+      } catch (err) {
+        problem.textContent = err.message || "That code didn't work.";
+        problem.hidden = false;
+        accept.disabled = false;
+        field.select();
+      }
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    field.focus();
+  });
+}
+
+async function solveTwoStep(headers) {
+  const challengeId = headers.get('rblx-challenge-id');
+  const meta = JSON.parse(atob(headers.get('rblx-challenge-metadata')));
+  const userId = meta.userId || state.me?.id;
+  const actionType = meta.actionType || 'Generic';
+  const config = await api(`${TWO_STEP}/${userId}/configuration?challengeId=${meta.challengeId}&actionType=${actionType}`).catch(() => ({}));
+  const enabled = (config.methods || []).filter(m => m.enabled).map(m => TWO_STEP_MEDIA[m.mediaType]);
+  const media = TWO_STEP_MEDIA[config.primaryMediaType] || enabled.find(Boolean);
+  if (!media) throw new Error('Roblox asked for a verification method WebBlox does not support. Finish this on roblox.com.');
+  if (media !== 'authenticator') await api(`${TWO_STEP}/${userId}/challenges/${media}/send-code`, { challengeId: meta.challengeId, actionType });
+  const answer = await codeDialog(TWO_STEP_PROMPTS[media], async code => {
+    const { verificationToken } = await api(`${TWO_STEP}/${userId}/challenges/${media}/verify`, { challengeId: meta.challengeId, actionType, code });
+    return JSON.stringify({ verificationToken, rememberDevice: false, challengeId: meta.challengeId, actionType });
+  });
+  if (!answer) throw new Error('Verification was cancelled.');
+  await api('https://apis.roblox.com/challenge/v1/continue', { challengeId, challengeType: 'twostepverification', challengeMetadata: answer });
+  return { 'rblx-challenge-id': challengeId, 'rblx-challenge-type': 'twostepverification', 'rblx-challenge-metadata': btoa(answer) };
 }
 
 export async function send(url, method, body) {
+  let csrf;
   let res = await call(url, method, body);
-  if (res.status === 403 && res.headers.get('x-csrf-token')) res = await call(url, method, body, res.headers.get('x-csrf-token'));
+  if (res.status === 403 && res.headers.get('x-csrf-token')) {
+    csrf = res.headers.get('x-csrf-token');
+    res = await call(url, method, body, csrf);
+  }
+  if (res.status === 403 && res.headers.get('rblx-challenge-type') === 'twostepverification' && res.headers.get('rblx-challenge-metadata')) {
+    res = await call(url, method, body, csrf, await solveTwoStep(res.headers));
+  }
   if (!res.ok) {
     let detail = '';
     try {
@@ -473,6 +556,90 @@ export function pageHead(title, note) {
   head.append(el('h1', '', title));
   if (note) head.append(el('p', 'section-note', note));
   return head;
+}
+
+export function dropdown({ label, options, value, onPick, search, extra, describe, className }) {
+  const wrap = el('div', className ? `dropdown ${className}` : 'dropdown');
+  const trigger = button('dropdown-button');
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  const text = el('span', 'dropdown-value');
+  const chevron = icon('chevron-large-right');
+  chevron.classList.add('dropdown-chevron');
+  trigger.append(text, chevron);
+  const menu = el('div', 'dropdown-menu');
+  menu.popover = 'auto';
+  menu.setAttribute('role', 'listbox');
+  menu.setAttribute('aria-label', label);
+  trigger.popoverTargetElement = menu;
+  let current = value;
+  const choices = options.map(([key, name]) => {
+    const option = button('dropdown-option');
+    option.setAttribute('role', 'option');
+    option.dataset.value = key;
+    const mark = icon('check', true);
+    mark.classList.add('dropdown-check');
+    option.append(el('span', '', name), mark);
+    option.addEventListener('click', () => pick(key));
+    return option;
+  });
+  const paint = () => {
+    const known = options.find(([key]) => key === current);
+    text.textContent = known ? known[1] : describe ? describe(current) : current;
+    trigger.setAttribute('aria-label', `${label}: ${text.textContent}`);
+    for (const option of choices) option.setAttribute('aria-selected', String(option.dataset.value === current));
+  };
+  function pick(next) {
+    current = next;
+    paint();
+    menu.hidePopover();
+    onPick(next);
+  }
+  if (search) {
+    const form = el('form', 'dropdown-search');
+    const field = el('input');
+    field.type = 'search';
+    field.placeholder = search;
+    field.autocomplete = 'off';
+    field.spellcheck = false;
+    field.setAttribute('aria-label', search);
+    form.append(field);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const typed = field.value.trim();
+      if (typed) pick(typed);
+    });
+    menu.append(form);
+  }
+  if (extra) menu.append(extra(pick));
+  menu.append(...choices);
+  const close = event => {
+    if (!menu.contains(event.target)) menu.hidePopover();
+  };
+  menu.addEventListener('toggle', event => {
+    const open = event.newState === 'open';
+    trigger.setAttribute('aria-expanded', String(open));
+    if (!open) {
+      removeEventListener('scroll', close, true);
+      return;
+    }
+    const box = trigger.getBoundingClientRect();
+    menu.style.minWidth = `${box.width}px`;
+    menu.style.top = `${box.bottom + 6}px`;
+    menu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - menu.offsetWidth - 8))}px`;
+    addEventListener('scroll', close, { capture: true, passive: true });
+    (menu.querySelector('input') || menu.querySelector('[aria-selected="true"]') || choices[0])?.focus();
+  });
+  menu.addEventListener('keydown', event => {
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const at = choices.indexOf(document.activeElement);
+    choices[(at + step + choices.length) % choices.length].focus();
+  });
+  wrap.append(trigger, menu);
+  paint();
+  return wrap;
 }
 
 export function loadMore(label, load) {

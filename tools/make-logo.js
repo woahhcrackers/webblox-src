@@ -1,11 +1,3 @@
-// Rebuild the auth-screen logo: trim the transparent padding from the supplied wordmark, fit
-// it to the slot the stock 476x88 asset occupies, and emit the same format Roblox ships
-// (8-bit palette + tRNS) so the engine's texture loader sees a file shaped like the original.
-//
-// The wordmark is white on transparency, so only its alpha channel is resampled; the palette
-// is a single white whose per-index transparency carries the antialiasing.
-//
-//   node tools/make-logo.js "art/new logo.png" <asset path>
 const fs = require('fs');
 const zlib = require('zlib');
 
@@ -101,7 +93,6 @@ function decode(file) {
   return { width, height, px };
 }
 
-// Bilinear resample of a single 8-bit channel (coverage), which is all this logo needs.
 function resampleAlpha(alpha, width, height, scale) {
   const w = Math.max(1, Math.round(width * scale));
   const h = Math.max(1, Math.round(height * scale));
@@ -131,8 +122,6 @@ if (!srcPath || !dstPath) {
 
 const src = decode(srcPath);
 
-// Coverage plane + confirmation that the artwork itself is white (a coloured wordmark would
-// be flattened by the single-entry palette).
 const coverage = new Uint8Array(src.width * src.height);
 let worstInk = 0;
 for (let i = 0; i < src.width * src.height; i++) {
@@ -143,9 +132,6 @@ for (let i = 0; i < src.width * src.height; i++) {
     if (delta > worstInk) worstInk = delta;
   }
 }
-// The supplied artwork is white with a few compression-level near-white pixels (2% of the ink
-// sits within 32 of 255), which the single-entry palette renders as white. A genuinely
-// coloured wordmark would sit far outside that band.
 if (worstInk > 48) throw new Error(`wordmark is not white (ink is ${worstInk} below white); palette encoding only supports a white logo`);
 if (worstInk > 8) console.log(`note: near-white ink, worst channel ${255 - worstInk}`);
 
@@ -169,7 +155,7 @@ const scaled = resampleAlpha(cropped, cropW, cropH, scale);
 const ox = Math.floor((W - scaled.width) / 2);
 const oy = Math.floor((H - scaled.height) / 2);
 
-const indices = Buffer.alloc(W * H); // palette index == alpha (all glyph pixels are white)
+const indices = Buffer.alloc(W * H);
 for (let y = 0; y < scaled.height; y++) {
   for (let x = 0; x < scaled.width; x++) {
     const px = ox + x, py = oy + y;

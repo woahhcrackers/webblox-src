@@ -4,10 +4,6 @@ const { proxyCache, proxyStats, inflight, CACHEABLE_HOST, proxyCacheTtl, browser
 const upstream = require('./upstream');
 const { wasDelivered } = require('./delivered');
 
-// The browser opens at most six connections to this origin, so the engine's asset downloads
-// ran six at a time at ~200 ms each upstream: about thirty assets a second, whatever the line
-// speed. Every asset URL is known as soon as its batch lookup answers, so the server starts
-// those downloads itself, many at once, and the engine's six connections get cache hits.
 const PREFETCH = process.env.PREFETCH !== '0';
 const PREFETCH_CONCURRENCY = 32;
 const prefetchQueue = [];
@@ -81,8 +77,6 @@ function pumpPrefetch() {
   }
 }
 
-// The engine asked for something still waiting in the queue: it is needed now, so it skips
-// the line instead of waiting behind assets nobody has asked for yet.
 function promotePrefetch(key) {
   const job = prefetchJobs.get(key);
   if (job && !job.started) runPrefetch(job);

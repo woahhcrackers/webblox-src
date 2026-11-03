@@ -28,7 +28,6 @@ function qdmuxFqdn(joinScript) {
   return `${token}-${hex(machine)}-${Number(joinScript.NetStackPort).toString(16)}.${hex(octets)}.qdmux.roblox.com`;
 }
 
-// Never log join credentials: responses carry ClientTicket and TokenValue.
 function summarizeJoin(text) {
   try {
     const j = JSON.parse(text);

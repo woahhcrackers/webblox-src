@@ -1,6 +1,3 @@
-// One-off: indexes the engine bundle so the static service worker can resolve files the way
-// the old server did. Writes public/gen/routes.json (rel -> served path) and the reconciled
-// public/gen/WebClient.metadata.json. Re-run after changing the engine bundle.
 const fs = require('fs');
 const path = require('path');
 
@@ -8,8 +5,8 @@ const publicArg = process.argv.indexOf('--public');
 const BASE = publicArg >= 0 ? path.resolve(process.argv[publicArg + 1]) : path.join(__dirname, '..', 'public');
 const ENGINE_DIR = path.join(BASE, 'engine');
 
-const files = new Map(); // rel -> { full, size }
-const byName = new Map(); // lowercase basename -> [rel]
+const files = new Map();
+const byName = new Map();
 
 function walk(dir, prefix) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

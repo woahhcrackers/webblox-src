@@ -381,8 +381,7 @@ export function renderXboxGame(root, game, loaded, related, parts) {
   }
   items.push(
     lazyColumn('xg-col-store', 'Store', () => parts.storeTab(info.id)),
-    lazyColumn('xg-col-servers', 'Servers', () => parts.serversTab(info.rootPlaceId, 'public')),
-    lazyColumn('xg-col-private', 'Private Servers', () => parts.serversTab(info.rootPlaceId, 'private')),
+    lazyColumn('xg-col-servers', 'Servers', () => parts.serversTab(info.rootPlaceId)),
   );
   if (loaded.events?.length) items.push(lazyColumn('xg-col-events', 'Events', () => parts.eventsTab(loaded.events)));
   items.push(divider(), detailsColumn(info, loaded.guide, loaded.voice));
@@ -399,7 +398,10 @@ export function renderXboxGame(root, game, loaded, related, parts) {
   const start = shellButton('Play', 'green');
   start.disabled = !placeId || loaded.status?.isPlayable === false;
   start.addEventListener('click', () => play(placeId));
-  buttons.append(start);
+  const random = shellButton('Random Server');
+  random.disabled = start.disabled;
+  random.addEventListener('click', () => parts.joinRandom(placeId));
+  buttons.append(start, random);
   const friend = loaded.friend;
   if (friend?.serverId) {
     const join = shellButton(`Join ${state.names[friend.id]?.displayName || 'friend'}`, 'green');

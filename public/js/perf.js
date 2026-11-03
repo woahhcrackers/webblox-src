@@ -1,16 +1,3 @@
-// Client-side performance layer. Loaded before the engine, because the WebGL context is
-// created by WasmPlayer.js and its attributes cannot be changed afterwards.
-//
-//   1. creates the context as a full-screen game surface rather than a default web page
-//      (no MSAA, no alpha compositing, discrete GPU);
-//   2. samples frame times *and* the engine's own render time, and detects the display's
-//      refresh rate so "16.7 ms" can be judged against the right budget;
-//   3. can adapt render resolution to the budget, but only when asked to (?adaptive=1); the
-//      default is one fixed native ratio, because a runtime resize is visible to the player;
-//   4. optionally caps the frame rate, which is the only way to stop a high-refresh display
-//      from making the engine draw frames the native client would never draw.
-//
-// URL switches: ?msaa=1 ?alpha=1 ?desync=1 ?adaptive=1 ?scale=0.75 ?fps=60 ?hud=1
 (() => {
   'use strict';
 
@@ -25,17 +12,6 @@
     return Number.isFinite(v) ? v : fallback;
   };
 
-  // --- 1. context attributes -------------------------------------------------
-  // WasmPlayer creates the context itself with `{powerPreference:'high-performance'}` and
-  // every other attribute at its default. The engine's own requested attributes are then
-  // discarded, because a canvas keeps the context it was first given. The defaults cost real
-  // fill rate here: antialias:true allocates a multisampled backbuffer that is resolved every
-  // frame, and alpha:true makes the compositor blend a full-screen opaque canvas with the
-  // page underneath it. Both are pure overhead for a game that covers the whole viewport.
-  //
-  // stencil must stay: the engine imports glStencilFunc/glStencilOp/glStencilMask and clips its
-  // 2D UI with them. Turning it off costs about 2 MB and silently deletes everything inside a
-  // clipping frame — TextBox text, list contents — while the unclipped frame still draws.
   const FORCED = {
     powerPreference: 'high-performance',
     antialias: flag('msaa', false),
@@ -48,8 +24,6 @@
     failIfMajorPerformanceCaveat: false,
   };
 
-  // Captured before any patching: the display-cadence probe must measure the panel, not a
-  // frame cap installed further down.
   const nativeRafGlobal = window.requestAnimationFrame.bind(window);
 
   const nativeGetContext = HTMLCanvasElement.prototype.getContext;
@@ -75,15 +49,6 @@
     };
   }
 
-  // --- 2. frame cap ----------------------------------------------------------
-  // The engine's main loop is emscripten's, in rAF timing mode, so it renders once per
-  // display refresh. On a 180 Hz panel that is three frames for every one the native client
-  // draws at its 60 fps default, i.e. three times the GPU work for output nobody asked for.
-  // Capping is therefore the largest single saving available here.
-  //
-  // The cap is rounded to an even divisor of the refresh rate, which is what keeps the
-  // cadence regular: 180 -> 60, 144 -> 72, 120 -> 60, 60 -> 60. An off-divisor cap (say 60
-  // on 144 Hz) alternates 2- and 3-refresh frames, which reads as judder.
   let savedFps = 60;
   try {
     const saved = JSON.parse(localStorage.getItem('webblox.settings'));
@@ -135,7 +100,6 @@
     capActive = capFps > 0;
   }
 
-  // The in-game settings page changes the cap while the engine runs.
   window.__webbloxSetFps = fps => {
     if (!(fps >= 0)) return;
     capFps = fps;
@@ -246,8 +210,7 @@
     };
   }
 
-  // --- 3. sampling -----------------------------------------------------------
-  const SAMPLE_LIMIT = 480;          // ~8 s at 60 fps
+  const SAMPLE_LIMIT = 480;
   const samples = new Float32Array(SAMPLE_LIMIT);
   const engineSamples = new Float32Array(SAMPLE_LIMIT);
   let sampleCount = 0;
@@ -265,9 +228,6 @@
     if (sampleCount < SAMPLE_LIMIT) sampleCount++;
   }
 
-  // Querying this every frame would be a mistake: on the engine side it reads a render-time
-  // counter, and polling it 60 times a second is exactly the kind of thing that costs more
-  // than it measures. Ten hertz is plenty for a governor that decides once a second.
   let engineMsCached = 0;
   let engineMsAt = 0;
   function engineRenderMs() {
@@ -293,12 +253,11 @@
   function noteFrame(ts) {
     if (lastFrameAt) {
       const dt = ts - lastFrameAt;
-      // A gap over a second is a tab switch or a debugger pause, not a frame.
       if (dt > 0 && dt < 1000) {
         pushSample(dt);
         frameNumber++;
         if (dt > worstFrameMs) worstFrameMs = dt;
-        if (dt > 34) hitches++;      // two dropped frames at 60 Hz
+        if (dt > 34) hitches++;
       }
     } else {
       firstFrameAt = ts;
@@ -306,10 +265,6 @@
     lastFrameAt = ts;
   }
 
-  // --- 4. display budget -----------------------------------------------------
-  // Everything below is judged against the cadence the display actually runs at. Comparing
-  // against a hardcoded 16.7 ms is wrong on a 120/144 Hz panel: 16.7 ms there is 8.3 ms of
-  // headroom, not a dropped frame.
   const rawDeltas = [];
   let displayMs = 1000 / 60;
   let displayKnown = false;
@@ -332,11 +287,6 @@
   let lastProbeAt = 0;
   nativeRafGlobal(probe);
 
-  // A divisor of the refresh rate keeps the cadence perfectly even, but only if it lands near
-  // the target. On a 90 Hz panel the divisors are 90, 45, 30: picking "the largest one under
-  // 60" yields 45 fps, which is slower than the native client and feels it. So a divisor is
-  // used only within 10% below to 20% above the target; otherwise the exact target is taken
-  // and the cadence is allowed to repeat (60 on 90 Hz is 2,2,3 refreshes — still vsync-locked).
   function chooseCapHz(refreshHz, target) {
     if (!(refreshHz > 0)) return target;
     if (Math.abs(refreshHz - target) <= target * 0.03) return refreshHz;
@@ -365,25 +315,13 @@
     return capActive ? capInterval : displayMs;
   }
 
-  // --- 5. adaptive resolution ------------------------------------------------
-  // WasmPlayer exposes the ratio as a plain property on the engine's Module object:
-  //   m.getEffectiveDevicePixelRatio = () => Math.min(devicePixelRatio, cap) * renderScale
-  // and applyPendingResize() re-reads it whenever the canvas' ResizeObserver fires. Replacing
-  // that property therefore changes render resolution without touching the engine.
   const canvas = document.getElementById('canvas');
   const pinned = num('scale', null);
-  // Off unless asked for. This is not a micro-optimisation: the engine re-lays-out its whole
-  // surface whenever the effective ratio changes, so a governor that steps resolution on a
-  // cadence it has misjudged reads as the picture zooming in and out every few seconds — and
-  // one low step makes everything soft until it climbs back. Sharp and stable by default;
-  // ?adaptive=1 opts in, ?scale=0.75 pins a single value.
   const adaptive = flag('adaptive', false) && pinned === null;
   const MIN_RATIO = 0.5;
-  const MAX_RATIO = 1.31;      // the engine's own cap for non-mobile clients
+  const MAX_RATIO = 1.31;
   const STORE_KEY = 'local.renderRatio';
 
-  // Earlier builds persisted the chosen downscale here, so a single bad session left every
-  // later load soft for as long as that value survived. It is not read any more; clear it.
   try { localStorage.removeItem(STORE_KEY); } catch {}
 
   let ratio = pinned !== null ? clamp(pinned, MIN_RATIO, 2) : 0;
@@ -395,8 +333,6 @@
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
-  // The ResizeObserver the engine watches fires on content-box changes. One pixel of padding
-  // is invisible but is enough to make it re-evaluate the ratio and resize the backbuffer.
   function nudgeResize() {
     if (!canvas || resizeNudgePending) return;
     resizeNudgePending = true;
@@ -422,8 +358,6 @@
     return true;
   }
 
-  // With neither adaptation nor a pinned scale there is nothing to override, and leaving the
-  // engine's own ratio untouched is the safest possible behaviour.
   const wantsHook = adaptive || pinned !== null;
   if (wantsHook) {
     const hookPoll = setInterval(() => {
@@ -432,17 +366,12 @@
     setTimeout(() => clearInterval(hookPoll), 60000);
   }
 
-  // One decision per second, with hysteresis so it does not oscillate around the target.
   const governor = setInterval(() => {
     if (!adaptive || !installed || sampleCount < 60) return;
-    if (performance.now() - firstFrameAt < 4000) return;   // asset streaming + shader compile
+    if (performance.now() - firstFrameAt < 4000) return;
     if (performance.now() - lastChangeAt < 1200) return;
 
     const budget = budgetMs();
-    // Only the engine's own render time is usable here. Frame time is what the cap produces,
-    // so it sits at the budget whether the machine is comfortable or drowning: a feedback loop
-    // built on it sees "over budget" forever and walks the ratio down to the floor. If the
-    // engine cannot report its render time, there is no signal, so adaptation must not run.
     const cost = percentileOf(engineSamples, 0.95);
     if (!(cost > 0)) {
       if (!governor.warned) {
@@ -457,7 +386,6 @@
       stableWindows = 0;
       apply('down', cost);
     } else if (cost < budget * 0.7) {
-      // Only climb back after several comfortable windows in a row.
       if (++stableWindows >= 3 && ratio < capRatio) {
         ratio = clamp(ratio * 1.06, MIN_RATIO, capRatio);
         stableWindows = 0;
@@ -476,7 +404,6 @@
     } catch {}
   }
 
-  // --- 6. reporting ----------------------------------------------------------
   function gpuInfo() {
     try {
       const gl = canvas && (canvas.getContext('webgl2') || null);
@@ -530,15 +457,12 @@
     hitches = 0; worstFrameMs = 0; frameNumber = 0;
   };
 
-  // Long main-thread tasks explain stutter that is not the renderer's fault (GC, texture
-  // decode, JSON parsing during a join). Attribution beats guessing.
   try {
     new PerformanceObserver(list => {
       report.__longTasks = (report.__longTasks || 0) + list.getEntries().length;
     }).observe({ entryTypes: ['longtask'] });
   } catch {}
 
-  // --- 7. HUD ----------------------------------------------------------------
   if (flag('hud', false)) {
     const hud = document.createElement('div');
     hud.id = 'local-perf-hud';

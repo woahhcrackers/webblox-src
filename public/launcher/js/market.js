@@ -1,11 +1,27 @@
-import { api, button, compact, confirmDialog, el, failed, icon, image, link, loadFailure, loadMore, longDate, pageHead, robloxUrl, rowSection, section, send, skeleton, state, thumbnails, toast } from './core.js';
+import { api, button, chunks, compact, confirmDialog, dropdown, el, faces, failed, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, rowSection, section, send, skeleton, state, thumbnails, toast } from './core.js';
 import { previewStage } from './stage.js';
+import { itemValues, loadValues, rolimonsItem, rovalkOn } from './values.js';
 
 const ROBUX_CURRENCY = 1;
+const MARKET_PAGE = 60;
+const MARKET_CURATED = 120;
+const MARKET_PRELOAD_PX = 800;
+const MARKET_RETRY_MS = 1500;
 
 const CART_KEY = 'webblox.launcher.cart';
 const SALES = 'https://apis.roblox.com/marketplace-sales/v1/item';
 const COLLECTIBLE_RESTRICTIONS = new Set(['Limited', 'LimitedUnique', 'Collectible']);
+const DAY_MS = 86400000;
+const CHART_RANGES = [['30', '30D'], ['90', '90D'], ['180', '180D'], ['all', 'All']];
+const MENU_URL = 'https://catalog.roblox.com/v1/search/navigation-menu-items';
+const FILTERS_KEY = 'webblox.launcher.market';
+const SORTS = [['0', 'Relevance'], ['1', 'Most favorited'], ['2', 'Bestselling'], ['3', 'Recently published'], ['5', 'Price: high to low'], ['4', 'Price: low to high']];
+const PRICES = [['', 'Any price'], ['free', 'Free'], ['1-100', '1 to 100'], ['100-1000', '100 to 1,000'], ['1000-10000', '1,000 to 10,000'], ['10000-', '10,000 and up']];
+const SALES_TYPES = [['1', 'All items'], ['2', 'Limiteds']];
+const CREATORS = [['', 'All creators'], ['Roblox', 'Roblox']];
+const STOCK = [['false', 'For sale'], ['true', 'Include off sale']];
+const DEFAULT_FILTERS = { category: 'All', subcategory: '', keyword: '', sort: '0', price: '', sales: '1', creator: '', offsale: 'false' };
+let catalogMenu = null;
 const BUNDLE_TYPES = { BodyParts: 'Character', AvatarAnimations: 'Animations', Shoes: 'Shoes', DynamicHead: 'Head' };
 const cartListeners = new Set();
 
@@ -26,12 +42,31 @@ function saveCart(items) {
 
 const inCart = item => loadCart().some(entry => entry.id === item.id && entry.itemType === item.itemType);
 
-const robuxAmount = (value, className = 'robux-amount') => {
+export const robuxAmount = (value, className = 'robux-amount') => {
   const node = el('span', className);
   node.setAttribute('aria-label', `${value.toLocaleString('en')} Robux`);
   node.append(icon('robux'), value.toLocaleString('en'));
   return node;
 };
+
+export function serialBadge(serial, stock) {
+  const node = el('span', 'serial-badge');
+  node.setAttribute('role', 'img');
+  const words = `Serial ${serial ? `#${serial.toLocaleString('en')}` : 'N/A'}${stock ? ` / ${stock.toLocaleString('en')}` : ''}`;
+  node.setAttribute('aria-label', words);
+  node.append(icon('sparkle', true));
+  if (serial) node.append(el('span', 'serial-number', `#${serial.toLocaleString('en')}`));
+  node.append(el('span', 'item-tip', words));
+  return node;
+}
+
+export function holdBadge() {
+  const node = el('span', 'hold-badge');
+  node.setAttribute('role', 'img');
+  node.setAttribute('aria-label', "On hold, can't be traded yet");
+  node.append(icon('clock'), el('span', 'item-tip', "On hold, can't be traded yet"));
+  return node;
+}
 
 const itemPrice = item => item.lowestPrice ?? item.price ?? 0;
 
@@ -158,78 +193,140 @@ async function openCart() {
   paint();
 }
 
-function priceChart(points) {
-  const data = points.map(point => ({ value: point.value, date: new Date(point.date) })).sort((a, b) => a.date - b.date);
-  const values = data.map(point => point.value);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const start = data[0].date.getTime();
-  const span = Math.max(1, data[data.length - 1].date.getTime() - start);
-  const x = point => ((point.date.getTime() - start) / span) * 100;
-  const y = point => 96 - ((point.value - min) / Math.max(1, max - min)) * 92;
+const svgNode = (tag, attributes) => {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+};
+
+function chartPoints(list) {
+  return (list || []).map(point => ({ value: point.value, time: new Date(point.date).getTime() })).filter(point => Number.isFinite(point.time) && point.value > 0).sort((a, b) => a.time - b.time);
+}
+
+function priceChart(history) {
+  const prices = chartPoints(history.priceDataPoints);
+  const volumes = chartPoints(history.volumeDataPoints);
   const wrap = el('div', 'price-chart');
-  wrap.setAttribute('role', 'img');
-  wrap.setAttribute('aria-label', `Resale price from ${longDate(data[0].date)} to ${longDate(data[data.length - 1].date)}, between ${min.toLocaleString('en')} and ${max.toLocaleString('en')} Robux.`);
+  const head = el('div', 'price-chart-head');
+  const legend = el('div', 'price-legend');
+  legend.append(el('span', 'price-key line', 'Average price'), el('span', 'price-key bars', 'Sales'));
+  const ranges = el('div', 'price-ranges');
+  ranges.setAttribute('role', 'group');
+  ranges.setAttribute('aria-label', 'Time range');
   const plot = el('div', 'price-plot');
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 100 100');
-  svg.setAttribute('preserveAspectRatio', 'none');
-  const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-  line.setAttribute('points', data.map(point => `${x(point).toFixed(2)},${y(point).toFixed(2)}`).join(' '));
-  line.setAttribute('fill', 'none');
-  line.setAttribute('vector-effect', 'non-scaling-stroke');
-  svg.append(line);
-  const cross = el('span', 'price-cross');
-  const dot = el('span', 'price-dot');
-  const tip = el('span', 'price-tip');
-  cross.hidden = true;
-  dot.hidden = true;
-  tip.hidden = true;
-  plot.append(svg, cross, dot, tip);
-  plot.addEventListener('pointermove', event => {
-    const box = plot.getBoundingClientRect();
-    const at = ((event.clientX - box.left) / box.width) * 100;
-    const point = data.reduce((best, item) => (Math.abs(x(item) - at) < Math.abs(x(best) - at) ? item : best), data[0]);
-    const left = x(point);
-    cross.hidden = false;
-    dot.hidden = false;
-    tip.hidden = false;
-    cross.style.left = `${left}%`;
-    dot.style.left = `${left}%`;
-    dot.style.top = `${y(point)}%`;
-    tip.textContent = `${point.value.toLocaleString('en')} Robux, ${longDate(point.date)}`;
-    tip.style.left = `${Math.min(70, Math.max(0, left))}%`;
-  });
-  plot.addEventListener('pointerleave', () => {
-    cross.hidden = true;
-    dot.hidden = true;
-    tip.hidden = true;
-  });
-  const scale = el('div', 'price-scale');
-  scale.append(el('span', '', longDate(data[0].date)), el('span', '', `Low ${compact(min)}, high ${compact(max)}`), el('span', '', longDate(data[data.length - 1].date)));
-  wrap.append(plot, scale);
+  const axis = el('div', 'price-axis');
+  head.append(legend, ranges);
+  wrap.append(head, plot, axis);
+  let range = '180';
+
+  const draw = () => {
+    const end = Date.now();
+    const start = range === 'all' ? Math.min(prices[0]?.time ?? end, end - 30 * DAY_MS) - DAY_MS : end - Number(range) * DAY_MS;
+    const span = end - start;
+    const shown = prices.filter(point => point.time >= start);
+    const sold = volumes.filter(point => point.time >= start);
+    const x = time => ((time - start) / span) * 100;
+    let low = Math.min(...shown.map(point => point.value));
+    let high = Math.max(...shown.map(point => point.value));
+    if (low === high) {
+      low *= 0.8;
+      high *= 1.2;
+    }
+    const y = value => 6 + (1 - (value - low) / (high - low)) * 64;
+    const most = Math.max(1, ...sold.map(point => point.value));
+    const svg = svgNode('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    const labels = el('div', 'price-labels');
+    plot.replaceChildren(svg, labels);
+    axis.replaceChildren();
+    for (const step of [0, 0.5, 1]) {
+      const value = high - (high - low) * step;
+      svg.append(svgNode('line', { x1: 0, x2: 100, y1: y(value), y2: y(value), class: 'price-grid', 'vector-effect': 'non-scaling-stroke' }));
+      const label = el('span', '', shown.length ? compact(value) : '');
+      label.style.top = `${y(value)}%`;
+      labels.append(label);
+    }
+    const width = Math.max(0.4, Math.min(2, 100 / (span / DAY_MS) * 0.6));
+    for (const point of sold) {
+      const height = (point.value / most) * 20;
+      svg.append(svgNode('rect', { x: x(point.time) - width / 2, y: 100 - height, width, height, class: 'price-bar' }));
+    }
+    if (shown.length > 1) svg.append(svgNode('polyline', { points: shown.map(point => `${x(point.time).toFixed(2)},${y(point.value).toFixed(2)}`).join(' '), class: 'price-line', 'vector-effect': 'non-scaling-stroke' }));
+    for (const point of shown.length === 1 ? shown : []) {
+      const dot = el('span', 'price-dot');
+      dot.style.left = `${x(point.time)}%`;
+      dot.style.top = `${y(point.value)}%`;
+      plot.append(dot);
+    }
+    if (!shown.length) plot.append(el('p', 'price-empty', 'No sales in this period'));
+    const format = span > 300 * DAY_MS ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' };
+    for (let tick = 0; tick <= 4; tick++) axis.append(el('span', '', new Date(start + (span * tick) / 4).toLocaleDateString('en', format)));
+    const cross = el('span', 'price-cross');
+    const marker = el('span', 'price-dot');
+    const tip = el('span', 'price-tip');
+    for (const node of [cross, marker, tip]) node.hidden = true;
+    plot.append(cross, marker, tip);
+    plot.onpointermove = event => {
+      if (!shown.length) return;
+      const box = plot.getBoundingClientRect();
+      const at = ((event.clientX - box.left) / box.width) * 100;
+      const point = shown.reduce((best, item) => (Math.abs(x(item.time) - at) < Math.abs(x(best.time) - at) ? item : best));
+      const count = sold.find(item => Math.abs(item.time - point.time) < DAY_MS / 2)?.value;
+      const left = x(point.time);
+      for (const node of [cross, marker, tip]) node.hidden = false;
+      cross.style.left = `${left}%`;
+      marker.style.left = `${left}%`;
+      marker.style.top = `${y(point.value)}%`;
+      tip.replaceChildren(el('strong', '', `${point.value.toLocaleString('en')} Robux`), el('span', '', `${longDate(point.time)}${count ? `, ${count.toLocaleString('en')} sold` : ''}`));
+      tip.style.left = `${left}%`;
+      tip.classList.toggle('flip', left > 60);
+    };
+    plot.onpointerleave = () => {
+      for (const node of [cross, marker, tip]) node.hidden = true;
+    };
+    for (const node of ranges.children) node.setAttribute('aria-pressed', String(node.dataset.range === range));
+  };
+
+  for (const [value, label] of CHART_RANGES) {
+    const node = button('price-range', label);
+    node.dataset.range = value;
+    node.addEventListener('click', () => {
+      range = value;
+      draw();
+    });
+    ranges.append(node);
+  }
+  draw();
   return wrap;
 }
 
-function resaleSection(item, resale, listings, onBought) {
-  const body = el('div', 'resale');
+function resaleSections(item, resale, history, listings, onBought) {
+  const sections = [];
   const facts = el('dl', 'facts');
-  for (const [label, value] of [['Lowest price', item.lowestResalePrice], ['Average sale', resale?.recentAveragePrice], ['Original price', resale?.originalPrice], ['Total sales', resale?.sales]]) {
+  for (const [label, value] of [['Lowest price', item.lowestResalePrice || null], ['Average price', resale?.recentAveragePrice ?? history?.recentAveragePrice], ['Original price', resale?.originalPrice], ['Sold', resale?.sales]]) {
     if (value === undefined || value === null) continue;
     const row = el('div');
-    row.append(el('dt', '', label), el('dd', '', value.toLocaleString('en')));
+    row.append(el('dt', '', label), el('dd', '', Math.round(value).toLocaleString('en')));
     facts.append(row);
   }
-  body.append(facts);
-  if (resale?.priceDataPoints?.length > 1) body.append(priceChart(resale.priceDataPoints));
+  const body = el('div', 'resale');
+  if (history && (history.priceDataPoints?.length || history.volumeDataPoints?.length)) body.append(priceChart(history));
+  if (facts.children.length) body.append(facts);
+  if (body.children.length) sections.push(section('Price history', '', body));
   if (listings.length) {
-    const rows = el('div', 'list-rows');
+    const rows = el('div', 'resellers');
     for (const listing of listings) {
-      const row = el('div', 'list-row plain');
-      const text = el('span', 'list-text');
-      text.append(el('strong', '', listing.seller?.name || 'Seller'), el('span', '', listing.serialNumber ? `Serial #${listing.serialNumber}` : 'Reseller'));
-      const buy = button('join');
-      buy.append(`Buy for ${listing.price.toLocaleString('en')}`);
+      const row = el('div', 'reseller');
+      const seller = listing.seller || {};
+      const profile = seller.sellerType === 'Group' ? `#/group/${seller.sellerId}` : `#/user/${seller.sellerId}`;
+      const face = link('reseller-face', profile);
+      face.setAttribute('aria-hidden', 'true');
+      face.tabIndex = -1;
+      face.append(image(state.faces[seller.sellerId], '', true));
+      const text = el('span', 'reseller-text');
+      const serial = listing.serialNumber ? `Serial #${listing.serialNumber.toLocaleString('en')}${item.totalQuantity ? ` of ${item.totalQuantity.toLocaleString('en')}` : ''}` : 'No serial';
+      text.append(link('reseller-name', profile, seller.name || 'Seller'), el('span', '', serial));
+      const buy = button('reseller-buy', 'Buy');
+      buy.setAttribute('aria-label', `Buy from ${seller.name || 'this seller'} for ${listing.price.toLocaleString('en')} Robux`);
       buy.addEventListener('click', async () => {
         const yes = await confirmDialog(`Buy ${item.name}?`, `This spends ${listing.price.toLocaleString('en')} Robux, paid to ${listing.seller?.name || 'the seller'}. You have ${(state.robux ?? 0).toLocaleString('en')}.`, `Spend ${listing.price.toLocaleString('en')} Robux`);
         if (!yes) return;
@@ -243,12 +340,12 @@ function resaleSection(item, resale, listings, onBought) {
           failed('The purchase failed.', err);
         }
       });
-      row.append(text, buy);
+      row.append(face, text, robuxAmount(listing.price, 'robux-amount reseller-price'), buy);
       rows.append(row);
     }
-    body.append(rows);
+    sections.push(section('Resellers', '', rows));
   }
-  return section('Resale', '', body);
+  return sections;
 }
 
 async function relatedItems(rows) {
@@ -294,8 +391,10 @@ export async function showItem(root, { type, id }, alive) {
       api('https://avatar.roblox.com/v1/avatar-rules').catch(() => ({})),
       api(`https://avatar.roblox.com/v1/users/${state.me.id}/currently-wearing`).catch(() => ({})),
       thumbnails([{ key: 'large', request: { targetId: Number(id), type: itemType === 'Bundle' ? 'BundleThumbnail' : 'Asset', size: '420x420' } }]).catch(() => ({})),
+      rovalkOn('itemPages') ? loadValues() : null,
     ]);
     if (!alive()) return;
+    const roli = rovalkOn('itemPages') ? itemValues(itemType, id) : null;
 
     const restricted = (item.itemRestrictions || []).some(tag => COLLECTIBLE_RESTRICTIONS.has(tag));
     const outfit = (item.bundledItems || []).find(part => part.type === 'UserOutfit');
@@ -384,6 +483,8 @@ export async function showItem(root, { type, id }, alive) {
     report.append(icon('flag'), 'Report');
     social.append(fav, share, outside, report);
     const media = el('div', 'item-media');
+    const cornerTag = limitedTag(item);
+    if (cornerTag) stage.node.append(cornerTag);
     media.append(stage.node, social);
 
     const info = el('div', 'item-info');
@@ -399,7 +500,7 @@ export async function showItem(root, { type, id }, alive) {
     info.append(titleRow, by);
     const tags = el('div', 'item-tags');
     for (const tag of item.itemRestrictions || []) {
-      const label = { Limited: 'Limited', LimitedUnique: 'Limited U', Collectible: 'Limited', Rthro: 'Rthro', Live: 'Live' }[tag];
+      const label = { Rthro: 'Rthro', Live: 'Live' }[tag];
       if (label) tags.append(el('span', 'item-tag', label));
     }
     if (owned === true) tags.append(el('span', 'item-tag owned', 'You own this'));
@@ -511,7 +612,13 @@ export async function showItem(root, { type, id }, alive) {
       : (rules.wearableAssetTypes || []).find(entry => entry.id === item.assetType)?.name || economy?.AssetTypeId && `Type ${economy.AssetTypeId}`;
     const placement = (item.taxonomy || []).map(entry => entry.taxonomyName).join(', ');
     const details = el('dl', 'item-details');
+    const flags = roli && rovalkOn('flags') ? [roli.rare && 'Rare', roli.projected && 'Projected'].filter(Boolean).join(', ') : '';
     for (const [label, value] of [
+      ['Value', roli ? (roli.value ? roli.value.toLocaleString('en') : 'Not valued') : null],
+      ['RAP', roli?.rap > 0 ? roli.rap.toLocaleString('en') : null],
+      ['Demand', roli?.demand],
+      ['Trend', roli?.trend],
+      ['Flags', flags],
       ['Tradable', restricted ? 'Yes' : 'No'],
       ['Type', typeName],
       ['Placement', placement],
@@ -533,6 +640,15 @@ export async function showItem(root, { type, id }, alive) {
       row.append(el('dt', '', 'Description'), el('dd', 'description', item.description));
       details.append(row);
     }
+    if (roli && itemType === 'Asset' && rovalkOn('links')) {
+      const row = el('div');
+      const out = link('text-action', rolimonsItem(id), 'Open on Rolimons');
+      out.target = '_blank';
+      out.rel = 'noopener';
+      row.append(el('dt', '', 'Rolimons'), el('dd', '', ''));
+      row.lastChild.append(out);
+      details.append(row);
+    }
     info.append(details);
 
     const page = el('div', 'item-page');
@@ -543,9 +659,14 @@ export async function showItem(root, { type, id }, alive) {
     stage.start();
 
     const extras = [];
-    if (hasResale || (restricted && itemType === 'Asset')) {
-      const resale = itemType === 'Asset' ? await api(`https://economy.roblox.com/v1/assets/${id}/resale-data`).catch(() => null) : null;
-      if (resale || listings.length) extras.push(resaleSection(item, resale, listings, reload));
+    if (hasResale || restricted) {
+      const [resale, recent] = await Promise.all([
+        itemType === 'Asset' ? api(`https://economy.roblox.com/v1/assets/${id}/resale-data`).catch(() => null) : null,
+        item.collectibleItemId ? api(`${SALES}/${item.collectibleItemId}/resale-data`).catch(() => null) : null,
+        faces(listings.filter(listing => listing.seller?.sellerType !== 'Group').map(listing => listing.seller?.sellerId)),
+      ]);
+      const history = recent?.priceDataPoints?.length ? recent : resale;
+      extras.push(...resaleSections(item, resale, history, listings, reload));
     }
     const parts = (item.bundledItems || []).filter(part => part.type === 'Asset');
     if (parts.length) {
@@ -587,10 +708,22 @@ async function itemThumbs(items) {
   return thumbnails(items.map(request)).catch(() => ({}));
 }
 
+function limitedTag(item) {
+  const restrictions = item.itemRestrictions || [];
+  if (!restrictions.some(tag => COLLECTIBLE_RESTRICTIONS.has(tag))) return null;
+  const unique = restrictions.includes('LimitedUnique');
+  const node = el('span', `item-label ${unique ? 'limited-unique' : 'limited'}`);
+  node.setAttribute('role', 'img');
+  node.setAttribute('aria-label', unique ? 'Limited U' : 'Limited');
+  return node;
+}
+
 function marketTile(item, thumbs) {
   const node = link('item-tile', `#/item/${item.itemType}/${item.id}`);
   const frame = el('span', 'item-image');
   frame.append(image(thumbs[`${item.itemType}:${item.id}`], '', true));
+  const limited = limitedTag(item);
+  if (limited) frame.append(limited);
   const price = el('small');
   if (/Robux/.test(priceText(item))) price.append(robuxAmount(itemPrice(item)));
   else price.textContent = priceText(item);
@@ -598,74 +731,200 @@ function marketTile(item, thumbs) {
   return node;
 }
 
+async function searchPage(url, tries = 3) {
+  try {
+    return await api(url);
+  } catch (err) {
+    if (err.status !== 429 || tries <= 1) throw err;
+    await new Promise(resolve => setTimeout(resolve, MARKET_RETRY_MS * (4 - tries)));
+    return searchPage(url, tries - 1);
+  }
+}
+
+function savedFilters() {
+  try {
+    return { ...DEFAULT_FILTERS, ...JSON.parse(sessionStorage.getItem(FILTERS_KEY)) };
+  } catch {
+    return { ...DEFAULT_FILTERS };
+  }
+}
+
+function searchQuery(filter, cursor) {
+  const curated = filter.category === 'All' && filter.sort === '0' && !filter.keyword && !filter.subcategory;
+  const query = new URLSearchParams({ category: filter.category, limit: String(curated ? MARKET_CURATED : MARKET_PAGE), sortType: filter.sort, salesTypeFilter: filter.sales, includeNotForSale: filter.offsale });
+  if (filter.subcategory) query.set('subcategory', filter.subcategory);
+  if (filter.keyword) query.set('keyword', filter.keyword);
+  if (filter.creator) query.set('creatorName', filter.creator);
+  if (filter.sort === '1' || filter.sort === '2') query.set('sortAggregation', '5');
+  if (filter.price) {
+    const [min, max] = filter.price === 'free' ? ['0', '0'] : filter.price.split('-');
+    if (min) query.set('minPrice', min);
+    if (max) query.set('maxPrice', max);
+  }
+  if (cursor) query.set('cursor', cursor);
+  return query;
+}
+
+function chip(label, pressed, onPick) {
+  const node = button('chip', label);
+  node.setAttribute('aria-pressed', String(pressed));
+  node.addEventListener('click', onPick);
+  return node;
+}
+
 export async function showMarket(root, params, alive) {
   skeleton(root);
-  const filter = { category: 'All', sort: '0', keyword: '' };
+  const filter = savedFilters();
   const grid = el('div', 'item-grid market');
   const status = el('p', 'section-note', '');
-  const moreSlot = el('div');
+  const moreSlot = el('span', 'market-sentinel');
+  const categoryRow = el('div', 'chips market-categories');
+  const subRow = el('div', 'chips market-subcategories');
+  const bar = el('div', 'filters market-filters');
   let token = 0;
-  const load = async () => {
-    const mine = ++token;
-    grid.replaceChildren();
-    moreSlot.replaceChildren();
-    status.textContent = 'Loading…';
-    let cursor = '';
-    const page = async () => {
-      const query = new URLSearchParams({ category: filter.category, limit: '30', sortType: filter.sort, includeNotForSale: 'false' });
-      if (filter.keyword) query.set('keyword', filter.keyword);
-      if (cursor) query.set('cursor', cursor);
-      const result = await api(`https://catalog.roblox.com/v1/search/items?${query}`);
-      const items = await itemDetails(result.data || []);
+  let categories = [];
+  const save = () => {
+    try {
+      sessionStorage.setItem(FILTERS_KEY, JSON.stringify(filter));
+    } catch {}
+  };
+  let cursor = '';
+  let busy = false;
+  const page = async () => {
+    if (busy) return;
+    const mine = token;
+    busy = true;
+    try {
+      const result = await searchPage(`https://catalog.roblox.com/v1/search/items?${searchQuery(filter, cursor)}`);
+      const items = (await Promise.all(chunks(result.data || [], MARKET_PAGE).map(itemDetails))).flat();
       const thumbs = await itemThumbs(items);
-      if (mine !== token || !alive()) return false;
+      if (mine !== token || !alive()) return;
       grid.append(...items.map(item => marketTile(item, thumbs)));
       cursor = result.nextPageCursor || '';
-      status.textContent = grid.children.length ? '' : 'Nothing matches that. Try another search.';
-      return Boolean(cursor);
-    };
-    try {
-      if (await page()) moreSlot.replaceChildren(loadMore('Show more', page));
+      status.textContent = grid.children.length ? '' : 'Nothing matches these filters.';
     } catch (err) {
-      status.textContent = "The Marketplace didn't load. Try again in a moment.";
+      if (mine !== token) return;
+      cursor = '';
+      status.textContent = grid.children.length ? "More items didn't load. Try again in a moment." : "The Marketplace didn't load. Try again in a moment.";
       console.warn('[launcher] marketplace failed:', err.message);
+    } finally {
+      if (mine === token) busy = false;
     }
+    if (mine === token && cursor && moreSlot.getBoundingClientRect().top < innerHeight + MARKET_PRELOAD_PX) page();
+  };
+  const load = () => {
+    token++;
+    busy = false;
+    cursor = '';
+    save();
+    grid.replaceChildren();
+    status.textContent = 'Loading…';
+    page();
+  };
+  const watcher = new IntersectionObserver(([entry]) => {
+    if (!alive()) watcher.disconnect();
+    else if (entry.isIntersecting && cursor) page();
+  }, { rootMargin: `${MARKET_PRELOAD_PX}px 0px` });
+  const paintCategories = () => {
+    categoryRow.replaceChildren(...categories.map(entry => chip(entry.name, entry.category === filter.category, () => {
+      filter.category = entry.category;
+      filter.subcategory = '';
+      paintCategories();
+      load();
+    })));
+    const current = categories.find(entry => entry.category === filter.category);
+    const subs = (current?.subcategories || []).filter(sub => sub.subcategory);
+    subRow.hidden = !subs.length;
+    subRow.replaceChildren(
+      chip(`All ${current?.name.toLowerCase() || 'items'}`, !filter.subcategory, () => {
+        filter.subcategory = '';
+        paintCategories();
+        load();
+      }),
+      ...subs.map(sub => chip(sub.name, sub.subcategory === filter.subcategory, () => {
+        filter.subcategory = sub.subcategory;
+        paintCategories();
+        load();
+      })),
+    );
+  };
+  const select = (label, options, key, more = {}) => dropdown({
+    label,
+    options,
+    value: filter[key],
+    ...more,
+    onPick: value => {
+      filter[key] = value;
+      load();
+    },
+  });
+  const priceRange = pick => {
+    const form = el('form', 'dropdown-range');
+    const field = placeholder => {
+      const input = el('input');
+      input.type = 'number';
+      input.min = '0';
+      input.step = '1';
+      input.inputMode = 'numeric';
+      input.placeholder = placeholder;
+      input.setAttribute('aria-label', `${placeholder} price`);
+      return input;
+    };
+    const low = field('Min');
+    const high = field('Max');
+    const [savedLow, savedHigh] = /^\d*-\d*$/.test(filter.price) ? filter.price.split('-') : ['', ''];
+    low.value = savedLow;
+    high.value = savedHigh;
+    const apply = button('dropdown-apply', 'Apply');
+    apply.type = 'submit';
+    form.append(low, el('span', 'dropdown-range-dash', 'to'), high, apply);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const from = low.value === '' ? '' : String(Math.max(0, Math.floor(Number(low.value))));
+      const to = high.value === '' ? '' : String(Math.max(0, Math.floor(Number(high.value))));
+      if (from || to) pick(`${from}-${to}`);
+    });
+    return form;
+  };
+  const describePrice = value => {
+    const [from, to] = value.split('-').map(part => (part === '' ? '' : Number(part).toLocaleString('en')));
+    if (from && to) return `${from} to ${to}`;
+    return from ? `${from} and up` : `Up to ${to}`;
   };
   try {
-    const categories = await api('https://catalog.roblox.com/v1/categories').catch(() => []);
+    catalogMenu ||= api(MENU_URL).catch(() => null);
+    const menu = await catalogMenu;
     if (!alive()) return;
-    const bar = el('form', 'filters');
+    categories = (menu?.categories || []).filter(entry => entry.category && entry.isSearchable);
+    if (!categories.length) categories = [{ category: 'All', name: 'All', subcategories: [] }];
+    if (!categories.some(entry => entry.category === filter.category)) Object.assign(filter, { category: 'All', subcategory: '' });
+    const form = el('form', 'market-search');
     const search = el('input', 'filter-search');
     search.type = 'search';
     search.placeholder = 'Search the Marketplace';
+    search.value = filter.keyword;
     search.setAttribute('aria-label', 'Search the Marketplace');
-    const select = (label, options, key) => {
-      const wrap = el('label', 'filter');
-      wrap.append(el('span', '', label));
-      const node = el('select');
-      for (const [value, text] of options) {
-        const option = el('option', '', text);
-        option.value = value;
-        node.append(option);
-      }
-      node.addEventListener('change', () => {
-        filter[key] = node.value;
-        load();
-      });
-      wrap.append(node);
-      return wrap;
-    };
-    const categoryOptions = [['All', 'All']].concat((Array.isArray(categories) ? categories : []).filter(c => c.isSearchable && c.category !== 'All').map(c => [c.category, c.name]));
-    bar.append(search, select('Category', categoryOptions, 'category'), select('Sort', [['0', 'Relevance'], ['1', 'Most favorited'], ['2', 'Best selling'], ['3', 'Recently added'], ['4', 'Price: high to low'], ['5', 'Price: low to high']], 'sort'));
-    bar.addEventListener('submit', event => {
+    form.append(search);
+    form.addEventListener('submit', event => {
       event.preventDefault();
       filter.keyword = search.value.trim();
       load();
     });
+    search.addEventListener('search', () => {
+      if (!search.value && filter.keyword) {
+        filter.keyword = '';
+        load();
+      }
+    });
+    bar.append(select('Sort', SORTS, 'sort'), select('Price', PRICES, 'price', { extra: priceRange, describe: describePrice }), select('Sales type', SALES_TYPES, 'sales'), select('Creator', CREATORS, 'creator', { search: 'Search a creator' }), select('Availability', STOCK, 'offsale'));
     const head = pageHead('Marketplace');
     head.classList.add('with-action');
     head.append(cartButton());
-    root.replaceChildren(head, bar, grid, status, moreSlot);
+    paintCategories();
+    const controls = el('div', 'market-controls');
+    controls.append(form, categoryRow, subRow, bar);
+    root.replaceChildren(head, controls, grid, status, moreSlot);
+    watcher.observe(moreSlot);
     load();
   } catch (err) {
     if (alive()) loadFailure(root, err, () => showMarket(root, params, alive));

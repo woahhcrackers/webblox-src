@@ -339,7 +339,6 @@ html[data-theme='xbox'] .item-tile small { padding: 0 10px 8px; font-size: 17px;
 
 html[data-theme='xbox'] .item-grid { gap: 12px; }
 
-
 html[data-theme='xbox'] .avatar-frame { border-radius: 0; }
 
 html[data-theme='xbox'] .wearing { border-top: 1px solid #54636d; }
@@ -421,7 +420,7 @@ html[data-theme='xbox'] .play:focus-visible::after, html[data-theme='xbox'] .joi
 
   html[data-theme='xbox'] .rail-item { flex: none; flex-direction: row; min-width: 0; min-height: 0; padding: 0 0 5px; font-size: 26px; }
 
-  html[data-theme='xbox'] .rail-item[data-nav='market'], html[data-theme='xbox'] .rail-item[data-nav='communities'] { display: flex; }
+  html[data-theme='xbox'] .rail-item[data-nav='market'], html[data-theme='xbox'] .rail-item[data-nav='inventory'], html[data-theme='xbox'] .rail-item[data-nav='trades'], html[data-theme='xbox'] .rail-item[data-nav='communities'] { display: flex; }
 
   html[data-theme='xbox'] .xbox-sound { right: 10px; bottom: 10px; min-height: 36px; font-size: 16px; }
 
@@ -895,25 +894,7 @@ html[data-theme='xbox'] .avatar-panel .body-panel { padding-bottom: 80px; }
   html[data-theme='xbox'] body[data-page='charts'] .content > .section .section-head { height: calc(var(--u) * 36); min-height: 30px; margin-bottom: 0; }
 
   html[data-theme='xbox'] body[data-page='charts'] .content > .section > .row { grid-auto-flow: column; grid-template-columns: none; grid-template-rows: repeat(2, calc(var(--u) * 298)); grid-auto-columns: calc(var(--u) * 298); gap: calc(var(--u) * 14); }
-
-  html[data-theme='xbox'] body[data-page='friends'] .list-rows { display: grid; grid-auto-flow: column; grid-template-rows: repeat(5, calc(var(--u) * 114)); grid-auto-columns: calc(var(--u) * 446); column-gap: calc(var(--u) * 50); row-gap: calc(var(--u) * 10); padding: 8px; margin: -8px; overflow: auto hidden; overscroll-behavior-x: none; scrollbar-width: none; box-sizing: content-box; }
-
-  html[data-theme='xbox'] body[data-page='friends'] .list-rows::-webkit-scrollbar { display: none; }
 }
-
-html[data-theme='xbox'] body[data-page='friends'] .list-row { position: relative; min-height: 0; padding: 0; background: none; }
-
-html[data-theme='xbox'] body[data-page='friends'] .list-row::after { content: ''; position: absolute; right: 0; bottom: 0; left: calc(var(--u) * 122); height: 2px; background: #4e4e4e; pointer-events: none; }
-
-html[data-theme='xbox'] body[data-page='friends'] .list-main { gap: calc(var(--u) * 18); min-width: 0; }
-
-html[data-theme='xbox'] body[data-page='friends'] .list-main img { width: calc(var(--u) * 104); min-width: 56px; height: calc(var(--u) * 104); min-height: 56px; background: #274552; border-radius: 0; }
-
-html[data-theme='xbox'] body[data-page='friends'] .list-text strong { font-size: clamp(20px, calc(var(--u) * 42), 42px); font-weight: 400; line-height: 1.1; }
-
-html[data-theme='xbox'] body[data-page='friends'] .list-text span { display: block; overflow: hidden; font-size: clamp(17px, calc(var(--u) * 32), 32px); line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; color: #e6e6e6; }
-
-html[data-theme='xbox'] body[data-page='friends'] .list-text .playing { color: #3fc679; }
 
 .avatar-frame.awaiting-3d .xa-glow { visibility: hidden; }
 
@@ -922,3 +903,138 @@ html[data-theme='xbox'] .avatar-frame.awaiting-3d .xa-glow { display: none; }
 html[data-theme='xbox'] .avatar-try { right: 28px; bottom: 28px; display: flex; align-items: center; justify-content: center; min-width: 110px; min-height: 48px; padding: 0 20px; font-size: 20px; line-height: 1; z-index: 3; }
 
 html[data-theme='xbox'] .avatar-try[aria-pressed='true'] { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .content { --art: #274552; }
+
+html[data-theme='xbox'] :is(.connections-head h1, .communities-head h1, .inventory-head h1, .trades-side-head h1, .trade-request-title, .group-info h1) { font-size: clamp(24px, 1.8vw, 34px); font-weight: 400; line-height: 1.2; text-transform: uppercase; }
+
+html[data-theme='xbox'] :is(.inventory-title, .communities-section h2, .group-games h2, .manage-head h3, .trade-offer h3, .trades-title, .inventory-nav-label) { font-weight: 400; }
+
+html[data-theme='xbox'] :is(.connection, .community-card, .member-row, .manage-panel, .group-shout, .trades-row, .trades-allowance, .trade-stat) { background: rgba(255, 255, 255, 0.125); border: 0; border-radius: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); transition: none; }
+
+html[data-theme='xbox'] :is(.connection, .community-card, .trades-row):hover { background: rgba(255, 255, 255, 0.25); border: 0; }
+
+html[data-theme='xbox'] :is(.connection-grid, .community-grid, .member-list) { gap: 10px; }
+
+html[data-theme='xbox'] .trades-row { margin-bottom: 6px; box-shadow: none; }
+
+html[data-theme='xbox'] .trades-row[aria-current='true'] { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .trades-row[aria-current='true'] :is(.trades-row-status, .trades-row-date) { color: #131313; }
+
+html[data-theme='xbox'] .trades-side { border-right-color: #54636d; }
+
+html[data-theme='xbox'] :is(.connection-face img, .member-face img, .trades-row > img, .community-logo, .group-logo, .inventory-art, .inventory-art img, .trade-card-art, .trade-card-art img, .group-empty-icon, .connections-empty-icon, .inventory-empty-icon, .trades-blank-icon) { border-radius: 0; }
+
+html[data-theme='xbox'] :is(.inventory-art, .trade-card-art, .community-logo, .group-logo) { background: #274552; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); }
+
+html[data-theme='xbox'] :is(a.inventory-tile:hover .inventory-art, .trade-card:hover:not(:disabled) .trade-card-art) { background: #2d6080; }
+
+html[data-theme='xbox'] :is(a.inventory-tile, a.trade-card, .community-card, .connection-main, .member-main):hover :is(.inventory-name, .trade-card-name, strong) { text-decoration: none; }
+
+html[data-theme='xbox'] .connection-dot { border-color: transparent; border-radius: 0; }
+
+html[data-theme='xbox'] .connection-status.playing { color: #3fc679; }
+
+html[data-theme='xbox'] .inventory-status.on { color: #131313; background: #3fc679; }
+
+html[data-theme='xbox'] :is(.inventory-status, .serial-badge, .hold-badge, .item-tip) { border-radius: 0; }
+
+html[data-theme='xbox'] .item-tip { background: #1a394c; border: 0; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6); }
+
+html[data-theme='xbox'] :is(.connections-find, .inventory-find) { color: #ffffff; background: rgba(255, 255, 255, 0.25); border: 0; border-radius: 0; }
+
+html[data-theme='xbox'] :is(.connections-find, .inventory-find):focus-within { background: rgba(255, 255, 255, 0.32); outline: 3px solid #ffffff; box-shadow: 0 0 8px 4px rgba(0, 160, 255, 0.8); }
+
+html[data-theme='xbox'] :is(.connections-find, .inventory-find) input::placeholder { color: #ffffff; }
+
+html[data-theme='xbox'] :is(.trades-status, .trades-pill-count) { color: #ffffff; background: #4e5460; border: 0; border-radius: 0; }
+
+html[data-theme='xbox'] :is(.inventory-nav-item, .trades-pill, .inventory-nav-sub) { font-weight: 400; color: #ffffff; background: #4e5460; border-radius: 0; transition: none; }
+
+html[data-theme='xbox'] .inventory-nav-item { margin-bottom: 4px; }
+
+html[data-theme='xbox'] :is(.inventory-nav-item, .trades-pill):hover, html[data-theme='xbox'] :is(.inventory-nav-item[aria-current='true'], .trades-pill[aria-selected='true']) { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .inventory-nav-label { color: #e6e6e6; }
+
+html[data-theme='xbox'] :is(.dropdown-button, .dropdown-chip .dropdown-button) { color: #ffffff; background: #4e5460; border: 0; border-radius: 0; }
+
+html[data-theme='xbox'] .dropdown-button:hover, html[data-theme='xbox'] .dropdown-button[aria-expanded='true'] { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .dropdown-button:hover .dropdown-chevron, html[data-theme='xbox'] .dropdown-button[aria-expanded='true'] .dropdown-chevron { color: #131313; }
+
+html[data-theme='xbox'] .dropdown-menu { background: #1a394c; border: 0; border-radius: 0; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6); }
+
+html[data-theme='xbox'] .dropdown-option { border-radius: 0; }
+
+html[data-theme='xbox'] .dropdown-option:hover, html[data-theme='xbox'] .dropdown-option:focus-visible { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .manage-form textarea { color: #ffffff; background: rgba(255, 255, 255, 0.25); border: 0; border-radius: 0; }
+
+html[data-theme='xbox'] .manage-form textarea::placeholder { color: #e6e6e6; }
+
+html[data-theme='xbox'] .switch { border-radius: 0; }
+
+html[data-theme='xbox'] .switch::after { border-radius: 0; }
+
+html[data-theme='xbox'] :is(.audit-row, .trade-offer + .trade-offer) { border-top-color: #54636d; }
+
+html[data-theme='xbox'] :is(.member-remove, .trades-tools .icon-button):hover { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .trades-quality-row { border-radius: 0; }
+
+html[data-theme='xbox'] .trades-quality-row:hover { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .trades-quality-row input { border-color: #ffffff; }
+
+html[data-theme='xbox'] :is(.inventory-skeleton .art, .connection-skeleton .art) { border-radius: 0; }
+
+html[data-theme='xbox'] .friend-pop { background: #1a394c; border: 0; border-radius: 0; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6); }
+
+html[data-theme='xbox'] :is(.friend-pop-art, .friend-pop-profile) { border-radius: 0; }
+
+html[data-theme='xbox'] .friend-pop-profile:hover { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] :is(.inventory-nav, .trades-side) { top: 16px; }
+
+html[data-theme='xbox'] .trades-side { height: calc(100dvh - 32px); }
+
+html[data-theme='xbox'] .server-card { background: rgba(255, 255, 255, 0.125); border-radius: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
+
+html[data-theme='xbox'] :is(.server-faces img, .server-more, .server-meter, .server-meter span) { border-radius: 0; }
+
+html[data-theme='xbox'] .server-faces img { background: #274552; }
+
+html[data-theme='xbox'] .server-more { background: #4e5460; }
+
+html[data-theme='xbox'] .server-meter span { background: #3fc679; }
+
+html[data-theme='xbox'] .server-friends { color: #3fc679; }
+
+html[data-theme='xbox'] .server-refresh:hover { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] .xg-col-list .server-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+
+html[data-theme='xbox'] .server-head h3 { font-weight: 400; }
+
+html[data-theme='xbox'] :is(.event-card, .gallery-arrow, .private-face img) { border-radius: 0; }
+
+html[data-theme='xbox'] .event-card { background: rgba(255, 255, 255, 0.125); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
+
+html[data-theme='xbox'] .event-status.live { color: #3fc679; }
+
+html[data-theme='xbox'] .private-row { border-top-color: #54636d; }
+
+html[data-theme='xbox'] .gallery-arrow:hover { color: #131313; background: #32b5ff; }
+
+html[data-theme='xbox'] :is(.pass, .pass-place, .pass-art) { background: rgba(255, 255, 255, 0.125); border-radius: 0; }
+
+html[data-theme='xbox'] :is(.pass:hover, .pass-place:hover) { background: rgba(255, 255, 255, 0.25); }
+
+html[data-theme='xbox'] :is(.pass-main img, .pass-place img) { border-radius: 0; }
+
+html[data-theme='xbox'] .pass .pass-buy { color: #ffffff; background: var(--action); border-radius: 0; }
+
+html[data-theme='xbox'] .pass-price.owned { color: #3fc679; }
+

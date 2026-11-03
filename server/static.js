@@ -8,13 +8,8 @@ const { clientId, newClientCookie } = require('./delivered');
 const { leavePlace } = require('./place-cache');
 const { eraFile, eraMetadata, requestEra, eraList } = require('./ui-eras');
 
-// Dropped in as a preload so the 30 MB compressed engine download starts during HTML parse
-// instead of after settings, locale and the join script have all been fetched.
 const WASM_URL = `${ENGINE_URL}WebClient.wasm`;
 
-// The page ships two transports and must know which one is live before it loads anything.
-// Only the thing serving the HTML can answer that at parse time, so the Node path marks
-// itself; a static host serves the file untouched and the page falls back to wisp.
 const SERVER_MARKER = '<script>window.WEBLOX_SERVER=!0<\/script>';
 function injectServerMarker(buf) {
   const html = buf.toString('utf8');
@@ -24,10 +19,12 @@ function injectServerMarker(buf) {
   return Buffer.from(html.slice(0, cut) + SERVER_MARKER + html.slice(cut));
 }
 
-// Bodies this server rewrites get their own validator, so a cached copy of the file as it
-// sits on disk can never be served in place of the rewritten one.
+let interceptorTag = null;
 function bodyVariant(filePath) {
-  if (filePath.endsWith('WebClient.js')) return '-x';
+  if (filePath.endsWith('WebClient.js')) {
+    interceptorTag ??= crypto.createHash('sha1').update(XHR_INTERCEPTOR).digest('hex').slice(0, 8);
+    return `-x${interceptorTag}`;
+  }
   if (filePath === INDEX_FILE) return '-s';
   return '';
 }
@@ -64,8 +61,6 @@ function getMime(filePath) {
   return MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
 }
 
-// XHR/fetch interceptor injected into WebClient.js so worker threads (pthreads)
-// route cross-origin HTTP requests through the local proxy.
 const XHR_INTERCEPTOR = `
 (function(){
   var origin = self.location ? self.location.origin : '';
@@ -90,11 +85,30 @@ const XHR_INTERCEPTOR = `
       return new URL(url).origin !== origin;
     } catch { return false; }
   }
+  // Quick Sign-in steps go to the page (index.html), which explains a code that stalls
+  // because Roblox refused the approving device's location.
+  var quickLogin = /^https:\\/\\/(?:apis\\.roblox\\.com\\/auth-token-service\\/v1\\/login\\/(create|status|cancel)|auth\\.roblox\\.com\\/v2\\/(login))(?:[?#]|$)/;
+  var quickLoginChannel = null;
+  function watchQuickLogin(xhr, url) {
+    var match = quickLogin.exec(url);
+    if (!match || typeof BroadcastChannel === 'undefined') return;
+    xhr.addEventListener('load', function() {
+      var body = '';
+      try { body = typeof xhr.response === 'string' ? xhr.response : new TextDecoder().decode(xhr.response); } catch {}
+      var status = '';
+      try { status = JSON.parse(body).status || ''; } catch {}
+      if (!status && body.indexOf('CodeInvalid') >= 0) status = 'CodeInvalid';
+      quickLoginChannel = quickLoginChannel || new BroadcastChannel('webblox-quick-login');
+      quickLoginChannel.postMessage({ step: match[1] || match[2], status: status, httpStatus: xhr.status });
+    });
+  }
   if (typeof XMLHttpRequest !== 'undefined') {
     var _xhrOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function(method, url) {
-      if (typeof url === 'string' && isCrossOrigin(url)) arguments[1] = proxyPrefix + url;
-      else arguments[1] = tagged(url);
+      if (typeof url === 'string' && isCrossOrigin(url)) {
+        watchQuickLogin(this, url);
+        arguments[1] = proxyPrefix + url;
+      } else arguments[1] = tagged(url);
       return _xhrOpen.apply(this, arguments);
     };
   }
@@ -115,16 +129,9 @@ const XHR_INTERCEPTOR = `
 })();
 `;
 
-// ---------------------------------------------------------------------------
-// Static asset serving: validators, immutable caching, gzip, in-memory LRU.
-// The bundle is 162 MB (WebClient.wasm alone is 96 MB), so re-sending it on every
-// page load is by far the most expensive thing this server can do.
-// ---------------------------------------------------------------------------
 const ENC_DIR = path.join(BASE, '.cache', 'enc');
 try { fs.mkdirSync(ENC_DIR, { recursive: true }); } catch {}
 
-// The compression cache is keyed by path + size + mtime and never evicts on its own, so an
-// engine update leaves every old variant behind. Keep the newest entries under a budget.
 const ENC_BUDGET = 192 * 1024 * 1024;
 function pruneEncodedCache() {
   let names;
@@ -151,7 +158,6 @@ function pruneEncodedCache() {
 }
 
 const COMPRESSIBLE = /\.(js|mjs|json|svg|html|css|txt|xml|map)$/i;
-// Files that never change for a given build hash can be cached forever.
 const VOLATILE_ASSETS = /(WasmPlayer\.js|WebFlags\.json|logo_white_1x\.png|img_set_1x_1\.png|img_set_2x_3\.png|img_set_3x_3\.png|UniversalApp\.rbxm|InExperience\.rbxm|favicon\.svg|webblox-wordmark\.png)$/i;
 
 const fileCache = new Map();
@@ -247,10 +253,6 @@ async function gzipFor(filePath, entry) {
   return entry.gzipPending;
 }
 
-// The engine wasm is 96.6 MB, which is past Chrome's per-cache-entry limit (measured at
-// ~40 MB on a stock profile), so the browser re-downloads all of it on every page load.
-// Serving it pre-compressed keeps the cache entry around 31 MB: the browser can then keep
-// the module, reuse its compiled code, and skip the transfer entirely on later loads.
 const BIG_COMPRESSIBLE = /\.wasm$/i;
 const bigEncoded = new Map();
 const bigPending = new Set();
@@ -333,7 +335,6 @@ function warmEncodedAssets() {
   }, 250);
 }
 
-// Diagnostics: SERVE_LOG=1 prints every bundle file served, to see what a start actually pulls.
 const SERVE_LOG = process.env.SERVE_LOG === '1';
 
 function sendBody(req, res, status, headers, body) {
@@ -363,7 +364,6 @@ async function sendFile(req, res, requestedPath) {
     if (zstdOk && /\bzstd\b/.test(acceptsEncoding)) encoding = 'zstd';
     else if (/\bgzip\b/.test(acceptsEncoding)) encoding = 'gzip';
   }
-  // The encoded and identity variants are different bodies, so they need different ETags.
   const variant = bodyVariant(filePath) + (encoding ? `-${encoding}` : '');
   const headers = {
     'Content-Type': mime,
@@ -416,7 +416,6 @@ async function sendFile(req, res, requestedPath) {
       fs.createReadStream(body.path, { highWaterMark: 1024 * 1024 }).pipe(res);
       return;
     }
-    // First request after a cold cache: send it uncompressed while the encoded copy is built.
   }
 
   if (stat.size <= FILE_BODY_LIMIT) {
@@ -441,9 +440,6 @@ async function sendFile(req, res, requestedPath) {
   fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 }).pipe(res);
 }
 
-// Some files ship under a flattened path (content/textures/ArrowCursor.png instead of
-// content/textures/Cursors/KeyboardMouse/ArrowCursor.png). Index what actually exists so
-// those requests can still be served.
 const basenameIndex = new Map();
 function indexBundle(dir, prefix = '') {
   let entries;
@@ -462,9 +458,6 @@ function indexBundle(dir, prefix = '') {
   }
 }
 
-// The bundle keeps some files at a flattened or renamed path (content/textures/ArrowCursor.png
-// instead of content/textures/Cursors/KeyboardMouse/ArrowCursor.png). Pick the candidate that
-// shares the most trailing path segments with the requested path.
 function findBySuffix(urlPath) {
   const wanted = urlPath.split('/').filter(Boolean).map(s => s.toLowerCase());
   if (!wanted.length) return null;
@@ -479,8 +472,6 @@ function findBySuffix(urlPath) {
            have[have.length - 1 - score] === wanted[wanted.length - 1 - score]) score++;
     if (score > bestScore) { bestScore = score; best = record; }
   }
-  // One shared segment is just the filename; require the parent directory to agree too
-  // unless the filename is unique in the bundle.
   if (bestScore >= 2 || (bestScore >= 1 && candidates.length === 1)) {
     if (basenameFallbacks.size < 200) basenameFallbacks.add(urlPath);
     return best.full;
@@ -495,15 +486,8 @@ const METADATA_FILE = path.join(ENGINE_DIR, 'WebClient.metadata.json');
 
 const missingAssetLog = new Set();
 
-// The bundle's metadata table was generated for a different file set: a few files on disk
-// differ in size, and the engine refuses to use any asset whose size disagrees. Patch the
-// table on the way out so those assets load.
-let patchedMetadata = null; // { body, gzip, tag }
+let patchedMetadata = null;
 
-// Bundle files are served immutable, so a browser keeps an edited asset's old bytes for a
-// year and the engine rejects it on the size check. The page carries a fingerprint of every
-// bundle file; when the browser's cookie disagrees, the page response tells it to drop its
-// HTTP cache for this origin before any asset is requested.
 let bundleEpoch = null;
 function currentBundleEpoch() {
   if (bundleEpoch) return bundleEpoch;
@@ -521,9 +505,6 @@ function currentBundleEpoch() {
 const EPOCH_COOKIE = 'webblox_bundle';
 const EPOCH_COOKIE_PATTERN = new RegExp(`(?:^|;\\s*)${EPOCH_COOKIE}=([^;]+)`);
 
-// The table is derived from the files on disk, so editing an asset has to invalidate it.
-// Without this the server keeps advertising the size the file had at boot, the engine treats
-// the differently sized asset as invalid, and the texture silently renders as nothing.
 let metadataStaleTimer = null;
 function onPublicChange(event, name) {
   statCache.clear();
@@ -573,9 +554,6 @@ function buildPatchedMetadata(filePath) {
     }
   }
 
-  // Files present on disk but absent from the table are invisible to the engine's
-  // rbxasset:// lookup (it reports "stream == nullptr" and never fetches them), so
-  // register anything the bundle has that the table does not.
   const known = new Set(list.map(e => String(e.path || '').replace(/^\//, '').toLowerCase()));
   let added = 0;
   for (const records of basenameIndex.values()) {
@@ -591,13 +569,8 @@ function buildPatchedMetadata(filePath) {
   }
 
   const body = Buffer.from(JSON.stringify(list));
-  // The validator has to follow the content. JSON length barely moves when a size changes
-  // (2458 -> 7052 is the same number of characters), so length + mtime kept browsers on a
-  // table that disagreed with the files, and the engine refused the texture.
   const tag = crypto.createHash('sha1').update(body).digest('base64url').slice(0, 22);
   console.log(`[assets] metadata reconciled: ${corrected} size(s) corrected, ${added} file(s) added, ${list.length} entries`);
-  // Compressed once per rebuild instead of through a disk cache keyed by path + body length:
-  // that key did not change when an asset size did, so gzip clients got the pre-edit table.
   return { body, gzip: zlib.gzipSync(body, { level: 6 }), tag };
 }
 
@@ -617,8 +590,6 @@ function serveMetadata(req, res, filePath) {
   const etag = `"meta-${tag}"`;
   const headers = {
     'Content-Type': 'application/json',
-    // Derived from the files on disk, so it must revalidate: the bundle can gain or lose
-    // content files between runs. A 304 costs one conditional request and no body.
     'Cache-Control': 'no-cache',
     ETag: etag,
     ...ISOLATION_HEADERS,
@@ -670,8 +641,6 @@ function locateFile(urlPath) {
     const rel = urlPath.slice(ENGINE_URL.length);
     const engineFile = path.join(ENGINE_DIR, rel);
     if (tryFile(engineFile)) return engineFile;
-    // Legacy/flattened layouts: content/x.png may live under ExtraContent/ or a different
-    // subfolder, so fall back to the best matching filename in the bundle.
     return findBySuffix(rel);
   }
 
@@ -679,7 +648,6 @@ function locateFile(urlPath) {
   const localFile = urlPath.startsWith('/gen/') ? path.join(GEN_DIR, urlPath.slice(5)) : path.join(PUBLIC_DIR, urlPath.slice(1));
   if (tryFile(localFile)) return localFile;
 
-  // Fall back to the same filename elsewhere in the bundle (flattened legacy layout).
   return findBySuffix(urlPath);
 }
 

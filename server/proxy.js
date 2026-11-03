@@ -11,8 +11,6 @@ const { splitEraBatch, eraAssetRequest, readEraAsset } = require('./ui-eras');
 
 const PROXY_PREFIX = '/__proxy__/';
 
-// ASSET_LOG=1 lists every asset Roblox refuses inside a 200 batch response. The engine drops
-// those silently, so a missing image otherwise leaves no trace. Ids only, never tokens.
 const ASSET_LOG = process.env.ASSET_LOG === '1';
 const refusedAssets = new Map();
 const requestedAssets = [];
@@ -240,9 +238,6 @@ async function handleProxy(req, res, targetUrl) {
     return;
   }
 
-  // A join asks for the same asset batch dozens of times at once; the engine has no
-  // in-flight dedupe of its own. Let one request go upstream and make the rest wait for
-  // its cache entry instead of repeating the round trip (and the 429s that follow).
   let release = null;
   if (cacheKey) {
     const pending = inflight.get(cacheKey);
@@ -279,9 +274,10 @@ async function handleProxy(req, res, targetUrl) {
     const encoding = upstream.contentEncoding(up.headers);
     const data = up.body;
     const resHeaders = responseHeaders(up.headers);
-    if (isRoblox && req.method === 'GET' && up.status === 200 && CACHEABLE_HOST.test(url.hostname)) {
+    const json = /json/i.test(String(up.headers['content-type'] || ''));
+    if (isRoblox && req.method === 'GET' && up.status === 200 && CACHEABLE_HOST.test(url.hostname) && !json) {
       resHeaders['cache-control'] = browserCacheControl(url.hostname);
-    }
+    } else if (json || !resHeaders['cache-control']) resHeaders['cache-control'] = 'no-cache';
 
     if (PROXY_LOG || up.status >= 400) {
       console.log(`[proxy] → ${up.status} ${route} ${Math.round(performance.now() - started)}ms ${data.length}B ${encoding || '-'} ${up.headers['content-type'] || '-'} ${elapsed()}`);
@@ -300,8 +296,6 @@ async function handleProxy(req, res, targetUrl) {
     if (cacheKey) {
       let ttl = steadyApiTtl(req.method, url) || proxyCacheTtl(req.method, up.headers);
       if (isThumbnails) ttl = THUMBNAIL_NOT_READY.test(text || '"state":"') ? 0 : THUMBNAIL_TTL_MS;
-      // Batch lookups answer 200 even when individual assets are refused (moderated). Keep
-      // those for a minute only: an approval or retry should not stay stale for ten.
       if (text && text.includes('"errors"')) ttl = Math.min(ttl, 60 * 1000);
       entry = proxyCacheSet(cacheKey, response, ttl);
     }

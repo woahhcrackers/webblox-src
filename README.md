@@ -25,6 +25,9 @@ npm start
 
 When there is no signed in session, you are sent to Roblox's sign-in page, and Quick Sign In works. The
 server saves the session to `.roblosecurity` in the project folder. Deleting the file signs you out.
+Approve a Quick Sign In code from a device on the same network as the computer running the server:
+Roblox refuses the approval from another network or city (mobile data and VPNs count), and the page
+says so under the code. In Wisp mode Roblox sees the relay's location, so it usually refuses Quick Sign In.
 
 To use without the Node server, see [Wisp mode](docs/usage.md#wisp-mode).
 

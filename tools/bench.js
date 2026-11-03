@@ -1,14 +1,5 @@
 #!/usr/bin/env node
 'use strict';
-// Measures the costs this harness actually controls: how fast the 162 MB bundle is served,
-// how long the proxy blocks the event loop while compressing, and whether repeated asset
-// requests are collapsed. Frame time is measured in the browser (see public/js/perf.js), not here.
-//
-//   node tools/bench.js                     # against an already-running server
-//   node tools/bench.js --spawn             # boots its own server and shuts it down
-//   node tools/bench.js --spawn --env PROXY_CACHE_ALL=1 --label coalescing
-//
-// Writes bench/results-<label>.json and prints a table.
 
 const http = require('http');
 const crypto = require('crypto');
@@ -48,8 +39,6 @@ function tokenCookie() {
   return proxyToken ? `webblox_token=${proxyToken}` : '';
 }
 
-// Bundle filenames contain spaces and other characters that must be escaped; proxy URLs
-// must be passed through untouched because they carry their own query string.
 function requestPath(pathname) {
   if (pathname.startsWith('/__proxy__/')) return pathname;
   return '/' + pathname.split('/').slice(1).map(encodeURIComponent).join('/');
@@ -106,8 +95,6 @@ async function pool(items, concurrency, fn) {
   await Promise.all(workers);
 }
 
-// A representative slice of the bundle: everything the engine loads during a join, minus
-// the 96 MB wasm and the files nobody ever asks for.
 function assetList(limit) {
   const out = [];
   const walk = (dir, prefix) => {
@@ -125,7 +112,6 @@ function assetList(limit) {
   };
   walk(ENGINE_DIR, '');
   out.sort();
-  // Even stride over the whole bundle so the sample spans content/ and ExtraContent/ alike.
   const stride = Math.max(1, Math.floor(out.length / limit));
   return out.filter((_, i) => i % stride === 0).slice(0, limit);
 }
@@ -168,8 +154,6 @@ async function caseWasm() {
   };
 }
 
-// Local upstream: counts how many requests actually reach it, and can stall or return a
-// large body so the proxy's compression cost is visible to concurrent requests.
 const upstream = { hits: 0, started: 0 };
 let downstream;
 let bigBody = null;
@@ -193,8 +177,6 @@ function startUpstream() {
         return;
       }
       if (url.pathname === '/big') {
-        // Serialised once: re-building 2 MB of JSON per request would block this process and
-        // pollute the very measurement it is there to support.
         if (!bigBody) {
           const row = { id: 0, name: 'x'.repeat(120), flags: Array.from({ length: 24 }, (_, i) => i) };
           const rows = Array.from({ length: 11000 }, (_, i) => ({ ...row, id: i }));
@@ -239,9 +221,6 @@ async function caseCoalesce(port) {
   };
 }
 
-// The sharpest measurement of "does a large response stall every other request": while one
-// big proxy response is being compressed, poll a trivial endpoint and record the gaps. The
-// only way those gaps grow is the server's event loop being unavailable.
 async function caseLoopLag(upstreamPort) {
   const warm = await request(proxyPath(`http://127.0.0.1:${upstreamPort}/big?id=warm`));
   const big = request(proxyPath(`http://127.0.0.1:${upstreamPort}/big?id=live`));
@@ -253,8 +232,6 @@ async function caseLoopLag(upstreamPort) {
   while (Date.now() < until) {
     const [a, b] = await Promise.all([request('/__stats'), request('/__stats'), request('/__stats')]);
     const now = process.hrtime.bigint();
-    // Time since the previous batch finished: a stalled event loop cannot answer at all,
-    // so that silence is the signal, independent of any single request's latency.
     biggestGap = Math.max(biggestGap, Number(now - last) / 1e6);
     last = now;
     samples.push(a.ms, b.ms);
@@ -264,8 +241,6 @@ async function caseLoopLag(upstreamPort) {
   return { p50: s.p50, p95: s.p95, max: s.max, stallMs: +biggestGap.toFixed(1), n: s.n, bigMB: +(warm.bytes / 1048576).toFixed(2) };
 }
 
-// Fire one big compressible response, then hammer small assets while it is in flight. If
-// compression runs on the event loop, the asset latency during the burst tells us so.
 async function caseLoopBlock(assets, upstreamPort) {
   const idle = [];
   for (const p of assets.slice(0, 60)) idle.push((await request(p)).ms);

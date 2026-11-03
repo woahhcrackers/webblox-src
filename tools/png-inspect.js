@@ -1,6 +1,3 @@
-// Structural + pixel inspection of a PNG: chunk list/CRCs, bit depth, colour type,
-// and (for 8-bit RGBA / palette) alpha and colour statistics. Used to check whether the
-// replaced auth logo is a well-formed image the engine should be able to decode.
 const fs = require('fs');
 const zlib = require('zlib');
 
@@ -83,7 +80,6 @@ function inspect(file) {
       cur[x] = v & 0xff;
     }
   }
-  // resolve to RGBA
   const px = new Uint8Array(width * height * 4);
   for (let i = 0; i < width * height; i++) {
     let r, g, bl, al = 255;
@@ -106,7 +102,6 @@ function inspect(file) {
     else mid++;
     maxA = Math.max(maxA, a); minA = Math.min(minA, a);
   }
-  // bounding box of visible pixels
   let x0 = width, x1 = -1, y0 = height, y1 = -1;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     if (px[(y * width + x) * 4 + 3] > 8) {

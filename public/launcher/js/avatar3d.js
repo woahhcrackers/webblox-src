@@ -924,7 +924,7 @@ class AvatarControls {
 }
 
 export async function thumbnail3d(url, previous) {
-  const meta = await api(`${url}&_=${Date.now()}`);
+  const meta = await api(url);
   if (meta.state !== 'Completed' || !meta.imageUrl || meta.imageUrl === previous) return null;
   return { url: meta.imageUrl, data: await api(meta.imageUrl) };
 }

@@ -1,10 +1,10 @@
-import { button, el, icon, link, play, setGameHidden, state, toast } from './core.js';
+import { button, el, icon, link, play, state } from './core.js';
 
 const SPRING = 2 * Math.PI * 6.5;
-const PANEL_PADDING = 12;
-const EXPAND_SIDE = 4;
-const EXPAND_TOP = 4;
-const ACTION_ROW = 52;
+const PANEL_PADDING = 8;
+const EXPAND_SIDE = 0;
+const EXPAND_TOP = 0;
+const ACTION_ROW = 48;
 const EDGE_GAP = 8;
 const REST = 0.001;
 const SWIPE_HOLD = 200;
@@ -16,7 +16,7 @@ let frame = 0;
 let last = 0;
 
 function place(entry) {
-  const { card, panel, art, dismiss, details, aspect } = entry;
+  const { card, panel, art, details, aspect } = entry;
   const box = card.querySelector('.art').getBoundingClientRect();
   const progress = Math.max(0, entry.value);
   const artWidth = box.width + EXPAND_SIDE * 2 * progress;
@@ -28,10 +28,8 @@ function place(entry) {
   panel.style.width = `${width}px`;
   panel.style.height = `${artWidth / aspect + details.offsetHeight + PANEL_PADDING * 2 + (entry.goal ? ACTION_ROW * progress : 0)}px`;
   panel.style.background = `color-mix(in srgb, var(--raised) ${fill * 100}%, transparent)`;
-  panel.style.boxShadow = `0 2px 18px rgba(0, 0, 0, ${0.45 * progress})`;
   art.style.width = `${artWidth}px`;
   art.style.height = `${artWidth / aspect}px`;
-  dismiss.style.opacity = progress;
 }
 
 function remove(entry) {
@@ -91,17 +89,7 @@ function build(card) {
   details.append(...['.card-name', '.card-meta'].map(part => card.querySelector(part)).filter(Boolean).map(part => part.cloneNode(true)));
   open.append(art, details);
   open.addEventListener('click', clear);
-  const dismiss = button('tile-hover-dismiss');
-  dismiss.setAttribute('aria-label', 'Not interested');
-  dismiss.append(icon('x'));
-  dismiss.hidden = document.body.dataset.page !== 'home' || Boolean(card.closest('.continue-row'));
-  dismiss.addEventListener('click', () => {
-    setGameHidden(universe, true);
-    clear();
-    document.querySelectorAll(`.art[data-universe="${universe}"]`).forEach(item => item.closest('.card')?.remove());
-    toast('Hidden from your Home page');
-  });
-  panel.append(open, dismiss);
+  panel.append(open);
   if (game?.rootPlaceId) {
     const start = button('tile-hover-play');
     start.setAttribute('aria-label', `Play ${game.name || 'game'}`);
@@ -111,7 +99,7 @@ function build(card) {
   }
   document.body.append(panel);
   card.classList.add('tile-hovered');
-  const entry = { card, panel, art, dismiss, details, aspect: box.width / box.height, value: 0, velocity: 0, goal: 0, swipeUntil: 0 };
+  const entry = { card, panel, art, details, aspect: box.width / box.height, value: 0, velocity: 0, goal: 0, swipeUntil: 0 };
   panel.addEventListener('wheel', event => {
     const row = card.closest('.row');
     if (!row || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;

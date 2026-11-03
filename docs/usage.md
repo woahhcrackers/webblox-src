@@ -6,8 +6,22 @@ The launcher in `public/launcher` is a plain web page. It opens instantly, and P
 the game without loading the engine first. Leave in the in-game menu brings you back to it.
 
 It calls the same Roblox APIs as the real launcher and covers Home, Charts, Search, game pages,
-Avatar with a 3D preview, Marketplace, Chat, Friends, Profiles, Communities, Notifications, Messages,
-Settings, Robux and Account.
+Avatar with a 3D preview, Marketplace, Trades, Chat, Friends, Profiles, Communities, Notifications,
+Messages, Settings, Robux and Account.
+
+Trades lists inbound, outbound, completed and inactive trades, and lets you accept, decline, counter
+or cancel them. Trade on someone's profile, or a person picked from the search field on the Trades
+page, opens a trade builder with both inventories. The search only lists people who can trade with
+you. When Roblox asks for 2-step verification, the launcher asks for the code and finishes the
+request itself.
+
+The Marketplace filters by category, subcategory, price, sales type, creator and availability, and
+tags limiteds as Limited or Limited U. Limited item pages show a price history chart.
+
+Settings, Trading tools, turns on RoValk (ported from [RoValk](https://github.com/KDJDEV/RoValk), MIT):
+Rolimons values on trades, trade lists, item pages and profiles, win/loss stats, the value after the
+Robux fee, rare and projected flags, and a notice for new trades. Rolimons item data is fetched
+through the server and cached for five minutes.
 
 Signing in, buying Robux and the less common account settings still open Roblox's own pages or
 launcher. You can also open Roblox's launcher from the profile menu or Settings. `/?launcher=roblox`

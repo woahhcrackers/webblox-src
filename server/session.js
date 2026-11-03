@@ -3,7 +3,6 @@ const path = require('path');
 const { BASE } = require('./config');
 const { clearProxyCache } = require('./proxy-cache');
 
-// In-memory cookie jar so the auth cookie set by roblox.com survives across proxied requests.
 const cookieJar = new Map();
 
 const SESSION_FILE = path.join(BASE, '.roblosecurity');
@@ -25,9 +24,6 @@ function loadSession() {
 }
 if (loadSession()) console.log('Loaded Roblox session from .roblosecurity');
 
-// A sign-in inside the engine (Roblox's own login page) ends with roblox.com setting a new
-// .ROBLOSECURITY on a proxied response. Saving it keeps that sign-in across restarts, and
-// picks up the rotated values Roblox issues during a long session.
 function persistSession(cookie) {
   if (!cookie || cookie === loadedSession) return;
   loadedSession = cookie;
@@ -40,8 +36,6 @@ function persistSession(cookie) {
   }
 }
 
-// Roblox expires the cookie when the engine logs out; the saved copy goes too, so a restart
-// does not come back with a dead session.
 function forgetSession() {
   if (loadedSession === null) return;
   loadedSession = null;
@@ -49,10 +43,6 @@ function forgetSession() {
   console.log('[session] signed out; removed .roblosecurity');
 }
 
-// The file is the source of truth for the account. Polling (rather than fs.watch) survives
-// editors that save by replacing the file. Everything tied to the old account goes with it:
-// its other cookies, and cached responses such as users.roblox.com/v1/users/authenticated.
-// Deleting the file signs out.
 fs.watchFile(SESSION_FILE, { interval: 1000 }, (cur, prev) => {
   if (cur.mtimeMs === prev.mtimeMs && cur.size === prev.size) return;
   const change = loadSession();

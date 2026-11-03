@@ -36,12 +36,6 @@
     })();
   </script>
   <script>
-    // This repo ships two transports and exactly one may own the network:
-    //   node  — the Node server serves the bundle and proxies Roblox from this machine
-    //   wisp  — no server at all; Cobalt's wisp client tunnels everything from the page
-    // Node is the default whenever the Node server is serving this page. Wisp is opt-in per URL,
-    // because it moves the session out of this machine and onto a public relay — that should
-    // never be a default that a stale saved preference can silently put you into.
     (function () {
       var q = new URLSearchParams(location.search).get('mode');
       var server = !!window.WEBLOX_SERVER;
@@ -63,11 +57,7 @@
         return /^https?:\/\//i.test(url) ? location.origin + framePrefix + url : url;
       };
       document.documentElement.setAttribute('data-mode', mode);
-      // Older builds saved the choice here; it no longer decides anything, so clear the
-      // leftover rather than leaving a key that looks like it still works.
       try { localStorage.removeItem('webblox.mode'); } catch (e) {}
-      // Switch modes from the console: webbloxMode('wisp') / webbloxMode('node'). The
-      // parameter (not storage) carries the choice, so it survives a reload on any host.
       window.webbloxMode = function (next) {
         var url = new URL(location.href);
         url.searchParams.set('mode', next === 'node' ? 'node' : 'wisp');
@@ -76,9 +66,6 @@
     })();
   </script>
   <script>
-    // Ring buffer of interesting engine lines, for debugging a failed join.
-    // The engine logs heavily during startup, so the filter must stay cheap: a compiled
-    // regex, no JSON.stringify, and a hard cap on retained lines.
     window._tl=[];
     (function(){
       const keep=/transport|relay|connect|channel|raknet|join|flags|webflags|selectedtransport|whip|webrtc|local-relay|ch\d|gamejoin|failure|disconnect|kick|netstack|rbxtransport|forward|status|httpresponse|cors|wasm-timing|loadingscreen/i;
@@ -93,10 +80,7 @@
     })();
   </script>
   <script>
-    // XHR interceptor: rewrite cross-origin requests through the local proxy.
-    // This replaces the service worker approach which doesn't work in all browsers.
     (function(){
-      // In wisp mode the service worker and upstream.js own cross-origin traffic.
       if (window.WEBLOX_MODE !== 'node') return;
       var origin = location.origin;
       var proxyPrefix = origin + '/__proxy__/';
@@ -109,7 +93,6 @@
         } catch { return false; }
       }
 
-      // Patch XMLHttpRequest.open
       var _xhrOpen = XMLHttpRequest.prototype.open;
       XMLHttpRequest.prototype.open = function(method, url) {
         if (typeof url === 'string' && isCrossOrigin(url)) {
@@ -118,7 +101,6 @@
         return _xhrOpen.apply(this, arguments);
       };
 
-      // Patch fetch
       var _fetch = window.fetch;
       window.fetch = function(input, init) {
         var url = typeof input === 'string' ? input : (input && input.url);
@@ -143,15 +125,6 @@
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #18191c; }
-    /* Copied from Roblox's own stylesheet for this exact client build. The engine owns
-       these elements completely: it sets left/top/width/height, align-items, text-align,
-       colour and font as inline styles, and it toggles which of the two fields is visible.
-       Any rule of our own here fights that. Two specifics, both learned the hard way:
-         - both fields must stay display:none until the engine shows exactly one; forcing
-           them visible puts two 100%-wide flex items in one row, and they shrink to 50%
-           each, so the field you are typing into lands in the right half of the box;
-         - the container keeps z-index:-100 while the field is not in use, which is what
-           hides it behind the opaque canvas instead of painting a white box over the game. */
     #input-container {
       position: absolute; z-index: -100; top: 0; left: -1000px;
       display: flex; justify-content: flex-start;
@@ -160,19 +133,24 @@
     #input-input, #input-textarea {
       display: none; margin: 0; padding: 0;
       border: none; outline: none; resize: none;
-      /* Never a visible background of our own; the engine sets the one it wants. */
       background: transparent !important;
     }
     #input-textarea { max-height: 100%; overflow: hidden; field-sizing: content; }
     .emscripten_border { width: 100vw; height: 100vh; position: relative; }
-    /* The black background matters: the input container sits at z-index:-100 when idle,
-       and the canvas has to be opaque for that to hide it. */
     canvas.emscripten { display: block; width: 100%; height: 100%; background-color: #000; outline: none; cursor: none; }
     canvas.emscripten:focus, canvas.emscripten:focus-visible { outline: none; }
     #input-container, #input-input, #input-textarea { cursor: none; }
     canvas.fullscreencanvas { width: 100vw; height: 100vh; }
     canvas.mobilecanvas { width: 100vw; height: 100vh; touch-action: none; }
     canvas.tab-lock-contended { filter: blur(4px); pointer-events: none; }
+    #quick-login-notice {
+      position: fixed; left: 50%; bottom: 24px; z-index: 1000; transform: translateX(-50%);
+      width: calc(100% - 32px); max-width: 520px; padding: 12px 16px; border-radius: 8px;
+      background: rgba(25, 27, 29, 0.94); color: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+      font: 14px/1.4 'Builder Sans', system-ui, sans-serif; pointer-events: none;
+    }
+    #quick-login-notice[hidden] { display: none; }
+    #quick-login-notice p + p { margin-top: 6px; color: #bdbebe; }
 
     @font-face {
       font-family: 'Builder Sans';
@@ -312,8 +290,6 @@
     <span id="proxyenabled"></span>
   </div>
 
-  <!-- Must run before WasmPlayer.js: the game's WebGL context is created there and its
-       attributes cannot be changed afterwards. See js/perf.js for the switches. -->
   <script src="/js/mouse-capture.js"></script>
   <script src="/js/gl-webgpu-key.js"></script>
   <script src="/js/fullbright.js"></script>
@@ -486,6 +462,45 @@
       });
     }
 
+    if (typeof BroadcastChannel === 'function') {
+      const SAME_NETWORK = 'Approve it from a device on the same Wi-Fi as this computer. Roblox refuses Quick Sign-in from another network, mobile data or a VPN.';
+      const QUICK_LOGIN_TEXT = {
+        Created: ['Enter this code on a device that is signed in to Roblox.', SAME_NETWORK],
+        UserLinked: ['Code entered. Confirm the sign-in on the other device.', 'If it says it couldn\'t match your location, connect it to the same Wi-Fi as this computer and try again, or sign in with your password.'],
+        Validated: ['Approved. Signing in…'],
+        Cancelled: ['Quick Sign-in was cancelled on the other device.', 'If it said it couldn\'t match your location, connect it to the same Wi-Fi as this computer and try again, or sign in with your password.'],
+        CodeInvalid: ['This code has expired. Open Quick Sign-in again for a new one.', SAME_NETWORK],
+      };
+      const WISP_NOTE = 'In Wisp mode Roblox sees the relay\'s location, not yours, so it is likely to refuse Quick Sign-in. Sign in with your password, or run the Node server.';
+      const IDLE_MS = 20000;
+      let notice = null;
+      let idle = 0;
+      const hide = () => { if (notice) notice.hidden = true; };
+      const channel = new BroadcastChannel('webblox-quick-login');
+      channel.addEventListener('message', event => {
+        const msg = event.data;
+        if (!msg) return;
+        if (msg.step === 'cancel' || (msg.step === 'login' && msg.httpStatus === 200)) return hide();
+        const lines = QUICK_LOGIN_TEXT[msg.status];
+        if (msg.step === 'login' || !lines) return;
+        if (!notice) {
+          notice = document.createElement('div');
+          notice.id = 'quick-login-notice';
+          notice.setAttribute('role', 'status');
+          notice.setAttribute('aria-live', 'polite');
+          document.body.appendChild(notice);
+        }
+        const shown = window.WEBLOX_MODE === 'wisp' && msg.status !== 'Validated' ? lines.concat(WISP_NOTE) : lines;
+        if (notice.hidden || notice.dataset.status !== msg.status) {
+          notice.replaceChildren(...shown.map(text => Object.assign(document.createElement('p'), { textContent: text })));
+          notice.dataset.status = msg.status;
+        }
+        notice.hidden = false;
+        clearTimeout(idle);
+        idle = setTimeout(hide, msg.status === 'CodeInvalid' ? IDLE_MS / 2 : IDLE_MS);
+      });
+    }
+
     const SETTINGS_POLL_MS = 1000;
     const startSettingsSync = () => {
       let version = 0;
@@ -525,7 +540,6 @@
 
     const workerReady = async () => {
       const reg = await navigator.serviceWorker.register('/sw.js?mode=' + mode, { scope: '/' });
-      // Wait for the SW to be active so it intercepts engine requests
       if (reg.installing || reg.waiting) {
         const sw = reg.installing || reg.waiting;
         await new Promise(resolve => {
@@ -556,9 +570,6 @@
       applyRenderScale();
       if (mode === 'node') await limited(startSettingsSync(), 1000);
 
-      // One service worker, one transport. The mode rides in the script URL, so switching
-      // modes replaces this registration instead of leaving two handlers fighting over
-      // the same requests.
       if ('serviceWorker' in navigator) {
         startupStep = 'service worker';
         try {
@@ -578,8 +589,6 @@
         }
       }
 
-      // A static host gets COOP/COEP from the worker, and the first load predates it.
-      // The Node server sends those headers itself, so node mode never needs the reload.
       if (mode === 'wisp' && !crossOriginIsolated && !sessionStorage.getItem('coi-reloaded')) {
         sessionStorage.setItem('coi-reloaded', '1');
         location.reload();

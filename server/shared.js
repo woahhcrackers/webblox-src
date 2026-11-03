@@ -9,7 +9,6 @@ const ISOLATION_HEADERS = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
-// Only the page served from this server may use it; blocks other websites and DNS rebinding.
 const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 function isTrustedRequest(req) {
   if (!ALLOWED_HOSTS.has(req.headers.host)) return false;

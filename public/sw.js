@@ -1,12 +1,3 @@
-// One service worker for both transports. The mode is carried in the script URL, so switching
-// modes replaces the registration rather than leaving two fetch handlers fighting over the
-// same requests.
-//
-//   ?mode=node — the Node server serves this origin. Only cross-origin requests need rewriting, to
-//                /__proxy__/ on the local server. Same-origin traffic is left to the network.
-//   ?mode=wisp — no server. Same-origin files come from the static host via gen/routes.json,
-//                and cross-origin requests are handed to the page, which tunnels them over
-//                Cobalt's wisp client (epoxy's WebSocket never opens inside a worker).
 const NODE_MODE = new URL(self.location.href).searchParams.get('mode') === 'node';
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -44,9 +35,7 @@ async function settingsReply(url) {
   });
 }
 
-// ---------------------------------------------------------------------------
-// node
-// ---------------------------------------------------------------------------
+
 if (NODE_MODE) {
   self.addEventListener('fetch', event => {
     const url = event.request.url;
@@ -81,9 +70,6 @@ if (NODE_MODE) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// wisp
-// ---------------------------------------------------------------------------
 if (!NODE_MODE) {
   const WEBCLIENT = '/engine/';
   const LAUNCHER_PATH = '/launcher/';
@@ -103,6 +89,22 @@ if (!NODE_MODE) {
   const IN_APP_UA = ' RobloxApp/0.745.0.7451145 (GlobalDist; RobloxDirectDownload)';
   const FRAME_BLOCKING_HEADERS = ['x-frame-options', 'content-security-policy', 'content-security-policy-report-only'];
   const FRAME_SCRIPT = `<script>(function(){var P=location.origin+'${FRAME_PREFIX}';function w(u){try{var x=new URL(u,document.baseURI);if(x.origin===location.origin||!/^https?:$/.test(x.protocol))return null;return P+x.href}catch(e){return null}}document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href]');if(!a||e.defaultPrevented||a.target==='_blank')return;var u=w(a.href);if(u){e.preventDefault();location.href=u}},true);document.addEventListener('submit',function(e){var f=e.target;if(!f||(f.method||'get').toLowerCase()!=='get')return;var u=w(f.action);if(u){e.preventDefault();location.href=u+(u.indexOf('?')<0?'?':'&')+new URLSearchParams(new FormData(f))}},true);['pushState','replaceState'].forEach(function(k){var o=history[k];history[k]=function(s,t,u){if(u!=null){var p=w(u);if(p)u=p.slice(location.origin.length)}return o.call(this,s,t,u)}})})()<\/script>`;
+
+  const QUICK_LOGIN = /^https:\/\/(?:apis\.roblox\.com\/auth-token-service\/v1\/login\/(create|status|cancel)|auth\.roblox\.com\/v2\/(login))(?:[?#]|$)/;
+  let quickLoginChannel = null;
+
+  function watchQuickLogin(target, response) {
+    const match = QUICK_LOGIN.exec(target);
+    if (!match) return response;
+    response.clone().text().then(body => {
+      let status = '';
+      try { status = JSON.parse(body).status || ''; } catch {}
+      if (!status && body.includes('CodeInvalid')) status = 'CodeInvalid';
+      quickLoginChannel ??= new BroadcastChannel('webblox-quick-login');
+      quickLoginChannel.postMessage({ step: match[1] || match[2], status, httpStatus: response.status });
+    }).catch(() => {});
+    return response;
+  }
 
   function isolate(resp) {
     if (resp.type === 'opaque' || resp.type === 'opaqueredirect') return resp;
@@ -192,8 +194,6 @@ if (!NODE_MODE) {
     return from(request.url);
   }
 
-  // Cobalt's wisp client only works on a page, so every cross-origin request is handed to
-  // the open window (js/upstream.js).
   async function topPage(clientId) {
     const own = clientId && await self.clients.get(clientId);
     if (own && own.frameType === 'top-level') return own;
@@ -259,9 +259,9 @@ if (!NODE_MODE) {
       const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
       const reply = await upstream(target, request.method, headers, body, clientId);
       const empty = [101, 204, 205, 304].includes(reply.status);
-      return isolate(new Response(empty ? null : reply.body, {
+      return watchQuickLogin(target, isolate(new Response(empty ? null : reply.body, {
         status: reply.status, statusText: reply.statusText, headers: reply.headers,
-      }));
+      })));
     } catch (err) {
       console.error('[sw] upstream failed for', target, err);
       return isolate(new Response(JSON.stringify({ error: String(err.message || err) }), {
