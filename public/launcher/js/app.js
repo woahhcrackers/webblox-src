@@ -60,7 +60,7 @@ function saveShell() {
   const ids = state.friends.map(friend => friend.id);
   const pick = source => Object.fromEntries(ids.filter(id => source[id]).map(id => [id, source[id]]));
   try {
-    localStorage.setItem(SHELL_KEY, JSON.stringify({ counts: state.counts, friends: state.friends, friendCount: state.friendCount, faces: pick(state.faces), names: pick(state.names) }));
+    localStorage.setItem(SHELL_KEY, JSON.stringify({ counts: state.counts, friends: state.friends, friendCount: state.friendCount, framedFaces: pick(state.faces), names: pick(state.names) }));
   } catch {}
 }
 
@@ -387,7 +387,7 @@ async function refreshHome() {
     try {
       const games = {};
       for (const sort of home.sorts) for (const id of sort.ids) games[id] = state.games[id];
-      localStorage.setItem(HOME_KEY, JSON.stringify({ home, games, art: state.art, icons: state.icons, me: state.me, robux: state.robux, faces: state.faces, names: state.names }));
+      localStorage.setItem(HOME_KEY, JSON.stringify({ home, games, art: state.art, icons: state.icons, me: state.me, robux: state.robux, framedFaces: state.faces, names: state.names }));
     } catch {}
     if (currentRoute().page === 'home') renderHome();
   } catch (err) {
@@ -759,7 +759,7 @@ try {
     state.counts = shell.counts || {};
     state.friends = shell.friends || [];
     state.friendCount = shell.friendCount;
-    Object.assign(state.faces, shell.faces);
+    Object.assign(state.faces, shell.framedFaces);
     Object.assign(state.names, shell.names);
   }
   const saved = JSON.parse(localStorage.getItem(HOME_KEY));
@@ -769,7 +769,7 @@ try {
     state.robux = saved.robux;
     Object.assign(state.art, saved.art);
     Object.assign(state.icons, saved.icons);
-    Object.assign(state.faces, saved.faces);
+    Object.assign(state.faces, saved.framedFaces);
     Object.assign(state.names, saved.names);
     Object.values(saved.games || {}).forEach(rememberGame);
     renderMe();

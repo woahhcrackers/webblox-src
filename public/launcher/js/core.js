@@ -190,7 +190,7 @@ export async function thumbnails(requests) {
 
 export async function faces(ids) {
   const needed = [...new Set(ids)].filter(id => id && !state.faces[id]);
-  if (needed.length) Object.assign(state.faces, await thumbnails(needed.map(id => ({ key: String(id), request: { targetId: Number(id), type: 'AvatarHeadShot', size: '150x150' } }))).catch(() => ({})));
+  if (needed.length) Object.assign(state.faces, await thumbnails(needed.map(id => ({ key: String(id), request: { targetId: Number(id), type: 'AvatarHeadShot', size: '150x150', includeProfileFrame: true } }))).catch(() => ({})));
   return state.faces;
 }
 
