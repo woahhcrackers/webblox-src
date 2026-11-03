@@ -193,7 +193,23 @@ function renderFriends() {
     const head = el('div', 'friends-head');
     const all = link('friends-all', '#/friends', 'See All');
     all.append(icon('arrow-large-right'));
-    head.append(el('h2', '', `Friends (${state.friendCount ?? friends.length})`), all);
+    const title = el('div', 'friends-title');
+    const refresh = button('icon-button friends-refresh');
+    refresh.setAttribute('aria-label', 'Refresh friends');
+    refresh.title = 'Refresh';
+    refresh.append(icon('arrow-spin-clockwise'));
+    refresh.addEventListener('click', async () => {
+      if (refresh.classList.contains('busy')) return;
+      refresh.classList.add('busy');
+      try {
+        await loadFriends();
+      } catch {
+        toast("Friends didn't refresh. Try again in a moment.", true);
+      }
+      refresh.classList.remove('busy');
+    });
+    title.append(el('h2', '', `Friends (${state.friendCount ?? friends.length})`), refresh);
+    head.append(title, all);
     column.replaceChildren(head, list);
     fitFriends();
   }

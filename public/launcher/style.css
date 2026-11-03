@@ -2892,7 +2892,23 @@ a.inventory-tile:hover .inventory-name { text-decoration: underline; text-underl
 
 .tp-recent .tp-stats { font-size: 1.2cqw; }
 
-.friends-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.friends-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+
+.friends-title { display: flex; align-items: center; gap: 4px; min-width: 0; }
+
+.friends-refresh { width: 24px; height: 24px; color: var(--muted); transition: color 120ms ease-out; }
+
+.friends-refresh:hover { color: var(--text); background: none; }
+
+.friends-refresh svg { width: 18px; height: 18px; }
+
+.friends-refresh.busy svg { animation: spin 800ms linear infinite; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .friends-refresh.busy svg { animation: none; opacity: 0.5; }
+}
 
 .friends-all { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; border-radius: 4px; }
 
