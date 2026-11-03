@@ -8,6 +8,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const BASE = path.join(__dirname, '..');
+const OUT_DIR = path.join(BASE, '.cache', 'bench');
 const ENGINE_DIR = path.join(BASE, 'public', 'engine');
 const WASM_URL = '/engine/WebClient.wasm';
 
@@ -305,7 +306,7 @@ async function waitForServer() {
       env: { ...process.env, ...ENV, PORT: String(PORT) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    const log = path.join(BASE, 'bench', `server-${LABEL}.log`);
+    const log = path.join(OUT_DIR, `server-${LABEL}.log`);
     fs.mkdirSync(path.dirname(log), { recursive: true });
     const stream = fs.createWriteStream(log);
     child.stdout.pipe(stream);
@@ -361,8 +362,8 @@ async function waitForServer() {
       coldStart: coldRes,
       proxyAssets: { conc6: proxy6, conc48: proxy48 },
     };
-    fs.mkdirSync(path.join(BASE, 'bench'), { recursive: true });
-    const file = path.join(BASE, 'bench', `results-${LABEL}.json`);
+    fs.mkdirSync(OUT_DIR, { recursive: true });
+    const file = path.join(OUT_DIR, `results-${LABEL}.json`);
     fs.writeFileSync(file, JSON.stringify(out, null, 2));
     console.log(`\nwrote ${path.relative(BASE, file)}\n`);
   } finally {

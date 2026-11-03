@@ -330,7 +330,6 @@ webblox/
 ├── tools/       patch-engine.js, smoke.js, update-engine.js, update-launcher.js, prep.js, bench.js, lua/, backport/, autoport/
 ├── fun/         the local asset viewer
 ├── art/         logo and loader artwork the patch tool uses
-├── bench/       benchmark results from tools/bench.js
 ├── archive/     old launcher experiments, not used by the app
 └── docs/        these docs
 ```
