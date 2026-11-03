@@ -252,6 +252,10 @@ export function toast(text, bad = false) {
   const item = el('div', `toast${bad ? ' bad' : ''}`, text);
   item.setAttribute('role', bad ? 'alert' : 'status');
   stack.append(item);
+  if (stack.showPopover) {
+    if (stack.matches(':popover-open')) stack.hidePopover();
+    stack.showPopover();
+  }
   setTimeout(() => item.remove(), 4200);
 }
 

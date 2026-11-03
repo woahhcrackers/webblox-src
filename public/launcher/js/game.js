@@ -327,46 +327,260 @@ async function friendServers(placeId) {
   return [...servers.values()];
 }
 
-function privateRow(placeId, server) {
+const VIP = 'https://games.roblox.com/v1/vip-servers';
+
+function closeDialog(dialog) {
+  dialog.close();
+  dialog.remove();
+}
+
+function dialogRow(label, ...controls) {
+  const row = el('div', 'dialog-setting');
+  const side = el('span', 'dialog-setting-side');
+  side.append(...controls);
+  row.append(el('span', '', label), side);
+  return row;
+}
+
+function nameField(value) {
+  const input = el('input', 'dialog-input');
+  input.value = value;
+  input.maxLength = 50;
+  input.setAttribute('aria-label', 'Name');
+  return input;
+}
+
+function dialogSwitch(label, checked, onChange, disabled = false) {
+  const input = el('input', 'switch');
+  input.type = 'checkbox';
+  input.setAttribute('role', 'switch');
+  input.setAttribute('aria-label', label);
+  input.checked = checked;
+  input.disabled = disabled;
+  input.addEventListener('change', async () => {
+    input.disabled = true;
+    try {
+      await onChange(input.checked);
+    } catch (err) {
+      input.checked = !input.checked;
+      failed("That didn't save.", err);
+    }
+    input.disabled = false;
+  });
+  return dialogRow(label, input);
+}
+
+async function serverSettings(id, onChange) {
+  const dialog = el('dialog', 'dialog');
+  dialog.append(el('h2', '', 'Loading…'));
+  document.body.append(dialog);
+  dialog.showModal();
+  let detail;
+  try {
+    detail = await api(`${VIP}/${id}`);
+  } catch (err) {
+    closeDialog(dialog);
+    failed("Couldn't load this server.", err);
+    return;
+  }
+  let changed = false;
+  const form = el('form');
+  const name = nameField(detail.name || '');
+
+  const copy = button('more', 'Copy');
+  const reset = button('more');
+  const off = el('span', 'dialog-muted', detail.subscription?.expired ? 'Renew it on Roblox first' : 'Turn the server on first');
+  const paintLink = () => {
+    off.hidden = Boolean(detail.active);
+    copy.hidden = !detail.active || !detail.link;
+    reset.hidden = !detail.active;
+    reset.textContent = detail.link ? 'Reset' : 'Create';
+  };
+  paintLink();
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(detail.link);
+      toast('Link copied');
+    } catch {
+      toast("Couldn't copy the link.", true);
+    }
+  });
+  reset.addEventListener('click', async () => {
+    reset.disabled = true;
+    try {
+      await send(`${VIP}/${id}`, 'PATCH', { newJoinCode: true });
+      detail = await api(`${VIP}/${id}`);
+      paintLink();
+      toast('New link made');
+    } catch (err) {
+      failed("Couldn't make a new link.", err);
+    }
+    reset.disabled = false;
+  });
+
+  const done = button('play', 'Done');
+  done.type = 'submit';
+  const actions = el('div', 'dialog-actions');
+  actions.append(done);
+  form.append(
+    dialogRow('Name', name),
+    dialogSwitch('On', Boolean(detail.active), async on => {
+      await send(`${VIP}/${id}`, 'PATCH', { active: on });
+      detail.active = on;
+      paintLink();
+      changed = true;
+    }, Boolean(detail.subscription?.expired)),
+    dialogSwitch('Friends can join', Boolean(detail.permissions?.friendsAllowed), on => send(`${VIP}/${id}/permissions`, 'PATCH', { friendsAllowed: on })),
+    dialogRow('Invite link', off, copy, reset),
+    actions,
+  );
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const next = name.value.trim();
+    if (next && next !== detail.name) {
+      done.disabled = true;
+      try {
+        await send(`${VIP}/${id}`, 'PATCH', { name: next });
+        changed = true;
+      } catch (err) {
+        done.disabled = false;
+        failed("The name didn't save.", err);
+        return;
+      }
+    }
+    closeDialog(dialog);
+    if (changed) onChange();
+  });
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeDialog(dialog);
+    if (changed) onChange();
+  });
+  const expired = detail.subscription?.expired ? [el('p', '', `Expired ${longDate(detail.subscription.expirationDate)}`)] : [];
+  dialog.replaceChildren(el('h2', '', detail.name || 'Private server'), ...expired, form);
+}
+
+async function privateServerPrice(placeId) {
+  const page = await fetch(`/__proxy__/${robloxUrl(`/games/${placeId}/`)}`).then(res => (res.ok ? res.text() : ''));
+  const price = page.match(/data-private-server-price="(\d+)"/);
+  return price ? Number(price[1]) : null;
+}
+
+async function createServer(placeId, universeId, onCreate) {
+  const dialog = el('dialog', 'dialog');
+  dialog.append(el('h2', '', 'New private server'));
+  document.body.append(dialog);
+  dialog.showModal();
+  const price = await privateServerPrice(placeId).catch(() => null);
+  const cancel = button('more', 'Cancel');
+  cancel.addEventListener('click', () => closeDialog(dialog));
+  const actions = el('div', 'dialog-actions');
+  if (price === null) {
+    actions.append(cancel);
+    dialog.append(el('p', '', "Couldn't get the price. Try again in a moment."), actions);
+    return;
+  }
+  const form = el('form');
+  const name = nameField(`${state.me?.name || 'My'}'s server`);
+  const create = button('play', 'Create');
+  create.type = 'submit';
+  actions.append(cancel, create);
+  form.append(dialogRow('Name', name), dialogRow('Price', price > 0 ? robuxAmount(price) : el('span', '', 'Free')), actions);
+  if (price > 0) form.insertBefore(el('p', 'dialog-hint', 'Renews every month.'), actions);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const next = name.value.trim();
+    if (!next) return;
+    create.disabled = true;
+    try {
+      await send(`https://games.roblox.com/v1/games/vip-servers/${universeId}`, 'POST', { name: next, expectedPrice: price });
+      closeDialog(dialog);
+      toast('Private server created');
+      onCreate();
+    } catch (err) {
+      create.disabled = false;
+      failed("The server wasn't created.", err);
+    }
+  });
+  dialog.append(form);
+  name.select();
+}
+
+function privateRow(placeId, server, refresh) {
   const row = el('div', 'private-row');
   const face = el('span', 'private-face');
   face.append(image(state.faces[server.owner?.id], '', true));
   const text = el('span', 'private-text');
   text.append(el('strong', '', server.name || 'Private server'), el('span', '', server.accessCode ? `${server.playing || 0} of ${server.maxPlayers} people, by ${server.owner?.displayName || 'someone'}` : 'Inactive'));
+  row.append(face, text);
+  if (server.vipServerId && String(server.owner?.id) === String(state.me?.id)) {
+    const manage = button('more server-manage', 'Settings');
+    manage.setAttribute('aria-label', `Settings for ${server.name || 'private server'}`);
+    manage.addEventListener('click', () => serverSettings(server.vipServerId, refresh));
+    row.append(manage);
+  }
   const join = button('more server-join', 'Join');
   join.disabled = !server.accessCode;
   join.setAttribute('aria-label', `Join ${server.name || 'private server'}`);
   join.addEventListener('click', () => joinPrivate(placeId, server.accessCode));
-  row.append(face, text, join);
+  row.append(join);
   return row;
 }
 
 function privateServers(placeId) {
   const box = el('section', 'server-section private-servers');
   const head = el('header', 'server-head');
-  head.append(el('h3', '', 'Your private servers'));
+  head.append(el('h3', '', 'Private servers'));
   const list = el('div', 'private-list');
+  const empty = el('p', 'section-note', "You don't have a private server here yet.");
+  empty.hidden = true;
   const more = button('more', 'Show more');
   more.hidden = true;
-  box.append(head, list, more);
+  box.append(head, list, empty, more);
   box.hidden = true;
   let cursor = '';
+  let creatable = false;
+  let loaded = false;
+  const paint = () => {
+    empty.hidden = !loaded || Boolean(list.children.length);
+    box.hidden = !list.children.length && !creatable;
+  };
   const load = async () => {
     more.disabled = true;
     try {
       const page = await api(`https://games.roblox.com/v1/games/${placeId}/private-servers?limit=${SERVER_PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
       const servers = page.data || [];
       await faces(servers.map(server => server.owner?.id).filter(Boolean));
-      list.append(...servers.map(server => privateRow(placeId, server)));
-      box.hidden = !list.children.length;
+      list.append(...servers.map(server => privateRow(placeId, server, refresh)));
       cursor = page.nextPageCursor || '';
       more.hidden = !cursor;
+      loaded = true;
+      paint();
     } catch (err) {
       console.warn('[launcher] private servers failed:', err.message);
     }
     more.disabled = false;
   };
+  const refresh = () => {
+    cursor = '';
+    list.replaceChildren();
+    load();
+  };
   more.addEventListener('click', load);
+  (async () => {
+    try {
+      const { universeId } = await api(`https://apis.roblox.com/universes/v1/places/${placeId}/universe`);
+      const { privateServersEnabled } = await api(`https://games.roblox.com/v1/private-servers/enabled-in-universe/${universeId}`);
+      if (!privateServersEnabled || !state.me) return;
+      creatable = true;
+      const create = button('chip', 'Create');
+      create.addEventListener('click', () => createServer(placeId, universeId, refresh));
+      head.append(create);
+      paint();
+    } catch (err) {
+      console.warn('[launcher] private server check failed:', err.message);
+    }
+  })();
   load();
   return box;
 }

@@ -297,7 +297,9 @@ html[data-theme='xbox'] .filter-search::placeholder, html[data-theme='xbox'] .co
 
 html[data-theme='xbox'] select option { color: #ffffff; background: #1a394c; }
 
-html[data-theme='xbox'] .menu-panel, html[data-theme='xbox'] .dialog { background: #1a394c; border: 0; border-radius: 0; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6); }
+html[data-theme='xbox'] .menu-panel { background: #1a394c; border: 0; border-radius: 0; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6); }
+
+html[data-theme='xbox'] .dialog { background: #1a394c; border: 0; border-radius: 0; }
 
 html[data-theme='xbox'] .dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
 
