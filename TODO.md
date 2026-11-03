@@ -51,6 +51,14 @@ they are drawn from an image asset and `ASSET_LOG=1` will name it.
 The `renderScale` fix is verified at emulated 2×. Confirm on an actual 125 %, 150 % and 200 %
 display, and check that switching monitors mid-session does not leave a stale ratio.
 
+### 21. Play-test the desktop parity flags
+`tools/flagguard/parity.json` adopts 42 flags that Mac and PC have and web lacks: physics
+replication, four terrain voxel fixes, avatar, UI and input fixes, and parser depth limits. The
+`parity` set boots headless and every one of those flags reaches engine memory. It still needs a
+few games at `http://localhost:3000/?flagset=parity`. If it holds up, `npm run flags -- adopt`
+makes the flags permanent. If something breaks, `npm run flags -- bisect start --good pinned --bad parity`
+finds the flag.
+
 ---
 
 ## Open — caching and benchmarking

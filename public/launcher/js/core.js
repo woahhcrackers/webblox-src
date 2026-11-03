@@ -7,7 +7,7 @@ const pageParams = new URLSearchParams(location.search);
 export const wispMode = window.WEBLOX_MODE === 'wisp';
 export const withMode = path => {
   const url = new URL(path, location.origin);
-  for (const name of ['mode', 'wisp']) if (pageParams.has(name)) url.searchParams.set(name, pageParams.get(name));
+  for (const name of ['mode', 'wisp', 'flagset']) if (pageParams.has(name)) url.searchParams.set(name, pageParams.get(name));
   return url.pathname + url.search;
 };
 export const forgetWispSession = () => {

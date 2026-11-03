@@ -78,7 +78,14 @@ function launcherJoin(req, targetUrl, body) {
   }
 }
 
+let lastJoinAt = null;
+
+function lastGameJoin() {
+  return lastJoinAt;
+}
+
 async function handleGameJoin(req, res, targetUrl, headers, body) {
+  lastJoinAt = new Date().toISOString();
   console.log('[gamejoin]', req.method, targetUrl);
   if (body) try { console.log('[gamejoin] body:', body.toString('utf8').slice(0, 500)); } catch {}
   console.log('[gamejoin] rbx-user-agent:', headers['rbx-user-agent'] || '(none)');
@@ -121,4 +128,5 @@ async function handleGameJoin(req, res, targetUrl, headers, body) {
 module.exports = {
   handleGameJoin,
   launcherJoin,
+  lastGameJoin,
 };

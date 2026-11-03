@@ -53,12 +53,15 @@ function flagText(side) {
   };
 }
 
-function checkFlags(results, requiredFlags, oldSide, newSide) {
+function checkFlags(results, requiredFlags, oldSide, newSide, port = null) {
+  const engineKeys = new Set(port ? port.engineKeys : []);
   const before = flagText(oldSide);
   const after = flagText(newSide);
-  const lost = Object.keys(requiredFlags).filter(flag => before(flag) && !after(flag));
-  const unknown = Object.keys(requiredFlags).filter(flag => !before(flag) && !after(flag));
-  record(results, 'flags', !lost.length, lost.length ? `The new build no longer mentions these WebFlags.json entries, so setting them does nothing: ${lost.join(', ')}` : `no required flag disappeared${unknown.length ? ` (${unknown.join(', ')} are only known to the server)` : ''}`);
+  const textKeys = Object.keys(requiredFlags).filter(flag => !engineKeys.has(flag));
+  const lost = [...(port ? port.lost : []), ...textKeys.filter(flag => before(flag) && !after(flag))];
+  const unknown = textKeys.filter(flag => !before(flag) && !after(flag));
+  const renamed = port && port.renamed.length ? ` Renamed for the new build: ${port.renamed.map(item => `${item.from} to ${item.to}`).join(', ')}.` : '';
+  record(results, 'flags', !lost.length, lost.length ? `Nothing in the new build reads these WebFlags.json entries, so setting them does nothing: ${lost.join(', ')}.${renamed}` : `every WebBlox override still has a reader${unknown.length ? ` (${unknown.join(', ')} are read by nothing in either build)` : ''}.${renamed}`);
 }
 
 function checkWasm(results, oldBuffer, newBuffer, patchedBuffer) {

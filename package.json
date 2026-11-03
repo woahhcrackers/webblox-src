@@ -10,6 +10,8 @@
     "update-engine": "node tools/update-engine.js",
     "autoport": "node tools/autoport/cli.js",
     "autoport:test": "node --test \"tools/autoport/test/*.test.js\"",
+    "flags": "node tools/flagguard/cli.js",
+    "flags:test": "node --test \"tools/flagguard/test/*.test.js\"",
     "update-launcher": "node tools/update-launcher.js",
     "port-shaders": "node tools/port-shaders.js",
     "build-wgsl": "node tools/build-wgsl.mjs",

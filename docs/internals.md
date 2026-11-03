@@ -16,8 +16,9 @@ server/  /__proxy__/<url>                    WebTransport to <name>.qdmux.roblox
 ```
 
 1. `public/index.html` registers the service worker and loads the patched `WasmPlayer.js`.
-2. The player fetches flags from Roblox's settings CDN. The page merges in WebBlox's overrides
-   (`WebFlags.json`), the graphics settings and any `?flag=` values.
+2. The page answers the player's flag request with the pinned set in `PinnedFlags.json`, then merges in
+   WebBlox's overrides (`WebFlags.json`), the graphics settings and any `?flag=` values. `?flagset=live`
+   asks Roblox's settings CDN instead. See [Pinning the flags](maintaining.md#pinning-the-flags).
 3. Every Roblox request goes through `/__proxy__/`. The server attaches the session, caches responses
    and merges duplicate requests.
 4. Joins always use the native client's identity, since many places refuse the web client
@@ -63,7 +64,7 @@ Each step reports `applied`, `already applied` or `FAILED`, and `--check` report
 
 ### Flag overrides
 
-These live in `WebFlags.json`.
+These live in `WebFlags.json` and `tools/backport/profile.json`, and apply on top of the flag pin.
 
 | Flag | Why |
 |---|---|

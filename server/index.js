@@ -11,6 +11,8 @@ const { PROXY_PREFIX, handleProxy, ASSET_LOG, refusedAssets, requestedAssets } =
 const { handleShaderPost, serveShaderList } = require('./shader-list');
 const { isEngineSettingsUrl, handleEngineSettings, isSceneUrl, handleScene, handlePageSettings } = require('./settings');
 const { startLauncherUpdates } = require('./launcher-updates');
+const { startFlagWatch, flagSetName, serveFlagSet } = require('./flag-watch');
+const { lastGameJoin } = require('./join');
 const { handleGlTrace } = require('./gl-trace');
 
 const ENGINE_PARAMS = ['placeId', 'launcher', 'flag'];
@@ -124,7 +126,14 @@ const server = http.createServer((req, res) => {
       rssMB: +(process.memoryUsage().rss / 1048576).toFixed(1),
       cpuMs: (({ user, system }) => Math.round((user + system) / 1000))(process.cpuUsage()),
       uptimeS: Math.round(process.uptime()),
+      lastGameJoin: lastGameJoin(),
     }));
+    return;
+  }
+
+  const flagSet = flagSetName(urlPath);
+  if (flagSet && (req.method === 'GET' || req.method === 'HEAD')) {
+    serveFlagSet(res, flagSet);
     return;
   }
 
@@ -211,6 +220,7 @@ server.listen(PORT, '127.0.0.1', () => {
   pruneEncodedCache();
   warmEncodedAssets();
   startLauncherUpdates();
+  startFlagWatch();
   upstream.startWarming();
 
   setInterval(() => {

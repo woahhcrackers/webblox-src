@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 'use strict';
 
-const { spawn, execFileSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const net = require('net');
+const { sleep, findChrome, freePort, getJson, waitFor, cdp, startServer, launchChrome } = require('./headless');
 
 const BASE = path.join(__dirname, '..');
 const args = process.argv.slice(2);
@@ -36,88 +36,6 @@ const check = (name, ok, detail = '') => {
   results.push({ name, ok, detail });
   console.log(`  ${ok ? 'pass' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
 };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-function findChrome() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const home = os.homedir();
-  const candidates = {
-    darwin: [
-      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      '/Applications/Chromium.app/Contents/MacOS/Chromium',
-      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-      '/Applications/Helium.app/Contents/MacOS/Helium',
-    ],
-    linux: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge'],
-    win32: [
-      path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-      path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    ],
-  }[process.platform] || [];
-  return candidates.find(p => fs.existsSync(p)) || null;
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
-
-function getJson(url) {
-  return new Promise((resolve, reject) => {
-    http.get(url, res => {
-      let data = '';
-      res.on('data', c => { data += c; });
-      res.on('end', () => { try { resolve(JSON.parse(data)); } catch (err) { reject(err); } });
-    }).on('error', reject);
-  });
-}
-
-async function waitFor(fn, seconds) {
-  const until = Date.now() + seconds * 1000;
-  while (Date.now() < until) {
-    try {
-      const value = await fn();
-      if (value) return value;
-    } catch {}
-    await sleep(250);
-  }
-  return null;
-}
-
-function cdp(wsUrl) {
-  const ws = new WebSocket(wsUrl);
-  let id = 0;
-  const pending = new Map();
-  ws.addEventListener('message', event => {
-    const msg = JSON.parse(event.data);
-    if (msg.id && pending.has(msg.id)) {
-      pending.get(msg.id)(msg);
-      pending.delete(msg.id);
-    }
-  });
-  const opened = new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', reject, { once: true });
-  });
-  const send = (method, params = {}) => new Promise(resolve => {
-    const n = ++id;
-    pending.set(n, resolve);
-    ws.send(JSON.stringify({ id: n, method, params }));
-  });
-  const evaluate = async expression => {
-    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-    return r.result && r.result.result ? r.result.result.value : undefined;
-  };
-  return { opened, send, evaluate, close: () => ws.close() };
-}
-
 async function main() {
   console.log('WebBlox smoke test\n');
 
@@ -137,10 +55,7 @@ async function main() {
   }
 
   const port = await freePort();
-  const server = spawn(process.execPath, [path.join(BASE, 'server')], { cwd: BASE, env: { ...process.env, ...STAGE_ENV, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let serverLog = '';
-  server.stdout.on('data', d => { serverLog += d; });
-  server.stderr.on('data', d => { serverLog += d; });
+  const server = startServer(BASE, { port, env: { ...STAGE_ENV, WEBBLOX_NO_FLAG_WATCH: '1' } });
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'webblox-smoke-'));
   const debugPort = await freePort();
   let browser = null;
@@ -148,13 +63,9 @@ async function main() {
     const up = await waitFor(() => getJson(`http://127.0.0.1:${port}/__stats`), 20);
     check('server starts', Boolean(up));
     if (!up) return;
-    const signedIn = /Loaded Roblox session/.test(serverLog);
+    const signedIn = /Loaded Roblox session/.test(server.log());
 
-    browser = spawn(chrome, [
-      `--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`, '--no-first-run', '--no-default-browser-check',
-      '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
-      '--window-size=1280,800', ...(HEADED ? [] : ['--headless=new']), 'about:blank',
-    ], { stdio: 'ignore' });
+    browser = launchChrome(chrome, { profile, debugPort, headed: HEADED });
     const targets = await waitFor(() => getJson(`http://127.0.0.1:${debugPort}/json`), 20);
     const page = targets && targets.find(t => t.type === 'page');
     check('browser starts', Boolean(page));
@@ -200,7 +111,7 @@ async function main() {
     tab.close();
   } finally {
     if (browser) browser.kill();
-    server.kill();
+    server.stop();
     await sleep(500);
     try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
   }

@@ -12,6 +12,10 @@ const { portModels } = require('./patches/models');
 const { portList } = require('./patches/js-text');
 const { deepDifferences, compareTrees, modelsEquivalent, wgslEquivalent, metadataEquivalent } = require('./verify');
 const { renderReport } = require('./report');
+const FlagTable = require('../flagguard/table');
+const FlagChannels = require('../flagguard/channels');
+const FlagPins = require('../flagguard/pin');
+const { portOverrides } = require('../flagguard/port');
 
 const ROOT = path.join(__dirname, '..', '..');
 const TOOLS = path.join(ROOT, 'tools');
@@ -274,13 +278,64 @@ class Pipeline {
     return true;
   }
 
+  async portFlags(oldWasm, newWasm, required) {
+    let live = null;
+    try {
+      live = await FlagChannels.fetchChannel(FlagChannels.CHANNELS.web);
+    } catch (error) {
+      this.warn(`${error.message}. The stage gets no flag pin, so run npm run flags -- pin after --apply.`);
+    }
+    let pin = null;
+    try {
+      pin = FlagPins.readPin(FlagPins.pinPath(path.join(this.publicDir, 'engine')));
+    } catch (error) {
+      this.warn(error.message);
+    }
+    const channels = [live, pin && pin.applicationSettings].filter(Boolean);
+    if (!channels.length) {
+      this.warn('Without any flag list the flag tables cannot be built, so the WebBlox overrides were not checked against the new build.');
+      return { flags: required, renamed: [], lost: [], unchecked: Object.keys(required), live, pin, engineKeys: [] };
+    }
+    let oldTable;
+    let newTable;
+    try {
+      oldTable = FlagTable.buildEngineTable(oldWasm, channels);
+      newTable = FlagTable.buildEngineTable(newWasm, channels);
+    } catch (error) {
+      this.warn(`The flag tables could not be built (${error.message}), so the WebBlox overrides were not checked against the new build.`);
+      return { flags: required, renamed: [], lost: [], unchecked: Object.keys(required), live, pin, engineKeys: [] };
+    }
+    for (const problem of FlagTable.checkTable({ ...newTable, lua: {}, mentions: [] })) this.warn(`Flag table: ${problem}`);
+    const port = portOverrides(required, oldTable, newTable);
+    for (const { from, to } of port.renamed) this.warn(`Roblox renamed the WebBlox override ${from} to ${to} in the new build, so the stage uses ${to}.`);
+    this.log(`Flags: ${Object.keys(newTable.keys).length} engine flags in the new build, ${port.renamed.length} overrides renamed, ${port.lost.length} lost`);
+    return { ...port, live, pin, engineKeys: Object.keys(required).filter(key => oldTable.keys[key]) };
+  }
+
+  stagePin(stage, version, flags) {
+    const file = FlagPins.pinPath(stage.engine);
+    if (this.options.selftest) return;
+    if (!flags.live) {
+      fs.rmSync(file, { force: true });
+      return;
+    }
+    const pin = FlagPins.makePin({
+      engine: version,
+      settings: flags.live,
+      ixp: flags.pin ? flags.pin.ixp : {},
+      source: { channel: FlagChannels.CHANNELS.web, fetchedAt: new Date().toISOString(), experiments: flags.pin ? 'the previous pin' : 'none' },
+    });
+    FlagPins.writePin(file, pin);
+    this.report.notes.push(`The stage pins ${Object.keys(pin.applicationSettings).length} live flags from ${pin.pinnedAt}, with the experiment values of the old pin. Run npm run flags -- pin after --apply to read fresh experiment values and test the pin.`);
+  }
+
   async checkStage(stage, oldWasm, newWasm, plans, next) {
     const results = this.report.contracts;
     const finalFile = path.join(stage.engine, 'WebClient.wasm');
     const final = fs.readFileSync(finalFile);
     Contracts.record(results, 'wasm-hash', sha(final) === next.threads.patchedSha256, 'the patched engine matches the hash the planner recorded', 'error');
     Contracts.checkWasm(results, oldWasm, newWasm, final);
-    Contracts.checkFlags(results, plans.profile.requiredFlags, { wasm: oldWasm, models: this.oldModels }, { wasm: newWasm, models: this.newModels });
+    Contracts.checkFlags(results, plans.profile.requiredFlags, { wasm: oldWasm, models: this.oldModels }, { wasm: newWasm, models: this.newModels }, this.flagPort);
     Contracts.checkToolchain(results, finalFile);
     Contracts.checkJavaScript(results, path.join(stage.engine, 'WebClient.js'));
     Contracts.checkJavaScript(results, path.join(stage.engine, 'WasmPlayer.js'));
@@ -421,6 +476,7 @@ class Pipeline {
       return this.finish(stage);
     }
 
+    this.flagPort = await this.step('flags', () => this.portFlags(old.data, newWasm, plans.profile.requiredFlags || {}));
     const modelsNext = modelResult.next;
     const nextProfile = {};
     const filled = {
@@ -438,6 +494,7 @@ class Pipeline {
       bytecodeEdits: modelsNext.bytecodeEdits,
       wording,
       webClient,
+      requiredFlags: this.flagPort.flags,
     };
     for (const key of Object.keys(plans.profile)) nextProfile[key] = key in filled ? filled[key] : plans.profile[key];
     const next = { profile: nextProfile, home: wasm.homePlan, threads: wasm.threadPlan };
@@ -450,6 +507,7 @@ class Pipeline {
     this.log(`Recovery file is ${recovery.bytes} bytes`);
 
     const built = await this.step('stage', () => this.buildStage(stage, newBundle.dir, newModels));
+    this.stagePin(stage, target.version, this.flagPort);
     this.log(`Stage has ${built.files} engine files and ${built.overlaid} files WebBlox owns`);
 
     this.log('Applying the patches to the stage');

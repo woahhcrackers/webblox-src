@@ -73,6 +73,7 @@ saves all of them. New setups start on Balanced, and a setup still on Automatic 
 | `renderer=webgpu`, `renderer=webgl` | Pick the renderer for this load, overriding the Renderer setting. |
 | `renderScale=<n>` | Whole-canvas resolution multiplier, overriding Interface Resolution. |
 | `flag=Name=Value` | Override one engine flag for this load. Repeatable. |
+| `flagset=live` | Give the engine Roblox's live flags instead of the pin. `flagset=parity` or `flagset=bisect` loads a test set from `npm run flags`. The launcher keeps this when you start a game. |
 | `hud=1` | Frame-time overlay. `perfReport()` in the console prints the same numbers. |
 | `msaa=1`, `alpha=1`, `desync=1` | Restore WebGL context defaults that WebBlox turns off. |
 | `adaptive=1`, `scale=<n>` | Adaptive resolution, or a fixed ratio. Off by default. |
@@ -94,6 +95,7 @@ Set these as environment variables when you start the server.
 | `SAVE_ASSETS_DIR` | Save those files to a different folder. |
 | `UPSTREAM_H2=0` | Talk to Roblox over HTTP/1.1 instead of HTTP/2. |
 | `GL_TRACE=1` | Accept GL trace uploads. See [Tracing](internals.md#webgpu-renderer). |
+| `WEBBLOX_NO_FLAG_WATCH=1` | Skip the hourly check that compares Roblox's live flags with the pin. |
 
 ## Cache by game
 

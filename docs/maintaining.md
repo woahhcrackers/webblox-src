@@ -15,7 +15,9 @@ install the result.
 4. Run `npm run autoport -- --apply`, restart the server and play a few games. `--apply` swaps in the stage,
    updates the version in `server/config.js`, `public/index.html` and `TODO.md`, and replaces the plans in
    `tools/backport`. `npm run autoport -- --rollback` undoes all of that.
-5. Commit the result.
+5. Run `npm run flags -- pin` to read fresh experiment values and test the new build's flag pin. See
+   [Pinning the flags](#pinning-the-flags).
+6. Commit the result.
 
 `npm run update-engine` prints the current and live builds. `npm run autoport -- --help` lists every option.
 
@@ -36,6 +38,8 @@ only with `--allow-partial`.
 | `WasmPlayer.js` wording | Follows renamed minified identifiers | Optional unless the patch calls WebBlox code |
 | Lua bytecode edits and sprite rects | Finds each function by shape and re-reads the sprite table | Optional, except a replaced script that vanished |
 | Desktop shaders, WGSL table | Runs `tools/port-shaders.js` and `tools/build-wgsl.mjs` on the stage | Stops the update |
+| Flag overrides in `profile.json` | Moves an override to the new key when Roblox bumps the flag's version | Warns. Nothing reads a lost override |
+| Flag pin | Pins the live flags for the new build, with the old pin's experiment values | Warns. The page uses live flags until you pin |
 
 ### How it checks itself
 
@@ -105,3 +109,99 @@ come from the latest Windows client. The server checks when it starts and then e
 - If Windows and the engine are on different releases, the current files stay until they match. `--force`
   takes the Windows files anyway.
 - An update changes tracked files in `public/`, so it shows up in `git status`.
+
+## Pinning the flags
+
+The engine build is fixed, but Roblox edits its fast flags several times a day, and the engine used to read
+them live on every launch. In one day the web channel gained 160 flags. Bugs such as the future lighting
+flicker and hung joins came from flags. Flag Guard pins the flags instead. The page gives the engine
+`public/engine/PinnedFlags.json` and only asks Roblox when you choose to. `WebFlags.json`, the graphics
+settings and `?flag=` still apply on top of the pin.
+
+`npm run flags` fetches the live flags and lists what changed since the pin, sorted by what each change does
+to this build. Most changes do nothing here, because this build never reads the flag, the new value equals the
+compiled default, or the flag only sends telemetry. The server runs the same check an hour after it starts and
+then every hour, and prints one line when the answer changes.
+
+### Taking new flags
+
+1. Run `npm run flags -- test --set live` to boot the live flags in a headless browser, or open
+   `http://localhost:3000/?flagset=live` and play. The parameter stays when you start a game from the launcher.
+2. Run `npm run flags -- pin`. It boots once to read this account's experiment values, boots again to test the
+   new set, and writes the pin only if the test passes.
+3. To take a few changes and leave the rest, run `npm run flags -- accept <key> [<key> ...]`.
+
+The test boot checks that the engine starts, that the page used the set, that every engine flag holds the
+value the set asks for, that every WebBlox override took effect, and that the screen is not blank. It reads
+each flag straight from engine memory, so a flag that silently fails to apply shows up by name. A few flags
+are rewritten by the engine itself, such as the texture budgets. The first pin remembers those, and later
+tests list them without failing.
+
+A pin leaves out staged rollouts (`_Staged` keys). Roblox ramps those up over minutes on a timer, so the same
+flag could differ from one launch to the next. It also pins the experiment values (IXP). Roblox assigns those
+per account, the engine caches them, and they change flag values too, so a fresh browser profile used to run
+with different flags than the one you play in.
+
+### Finding a bad flag
+
+When something broke between two sets, `npm run flags -- bisect start` splits the changes between the pin
+(good) and the live flags (bad) and writes a test set. Open `http://localhost:3000/?flagset=bisect`, check for
+the problem, and answer `npm run flags -- bisect good`, `bad` or `skip`. About seven answers find one flag
+among 100 changes, and the search still works when it takes two flags together. `--good` and `--bad` take any
+set name, so `--good pinned --bad parity` works too. `npm run flags -- bisect auto` uses the headless test as
+the judge, which only finds problems the test can see, such as a failed boot or a blank screen.
+
+Named sets are served by the Node server at `/__flagset/<name>.json`. Restart the server once after updating
+WebBlox so it knows the route.
+
+### Desktop parity
+
+`npm run flags -- parity` lists the engine flags where the Mac and PC channels agree and the web channel
+differs. It compares the value the engine ends up with, not the raw text. The decisions live in
+[tools/flagguard/parity.json](../tools/flagguard/parity.json). `adopt` takes the desktop value, and `keep` keeps
+web's with a reason. Adopted flags form the `parity` set, which is the pin plus those flags. Test it with
+`npm run flags -- test --set parity` and in game with `?flagset=parity`. Once it holds up,
+`npm run flags -- adopt` writes the adopted flags into `profile.json` and `WebFlags.json` as permanent
+overrides. `adopt Key=Value` does the same for any key.
+
+### Other commands
+
+- `npm run flags -- explain <key>` shows who reads a key, its compiled default, and its value in the pin, live
+  and on desktop. For a dead key it names the key the build reads instead.
+- `npm run flags -- history [key]` shows when Roblox changed flags. Every status, check and pin run adds to it.
+- `npm run flags -- diff` lists every change, and `--all` adds the ones with no effect.
+
+### How it knows what the engine reads
+
+Flag names in the engine are not enough. Roblox now versions many flags. The engine registers
+`UseRbxTransportClient` with version 3 and reads only the key `FFlagUseRbxTransportClient3`, so the plain key
+does nothing. A `DFFlag` key does nothing for a flag registered as `FFlag`. `tools/flagguard/table.js` reads
+all of this from the wasm:
+
+- the registration calls for flags, ints, logs and strings, with each flag's compiled default from the data
+  section,
+- the version of each flag, by running the start-up code that builds the name strings in a small interpreter
+  (`tools/flagguard/machine.js`),
+- Luau's own flags, from the linked lists the start-up code builds,
+- names the engine looks up at run time, such as API members gated by a flag,
+- and the flags the Lua scripts define, with their defaults, from the bytecode in the models.
+
+On the current build the table matches engine memory for 12,778 of 12,785 flags after a real boot. The rest
+are flags the engine rewrites itself. The table is cached per build in `.cache/flagguard`.
+
+### Where the flag data lives
+
+| Path | What it holds |
+| --- | --- |
+| `public/engine/PinnedFlags.json` | The pin: the engine version, the time, the flags and the experiment values |
+| `public/engine/WebFlags.json` | WebBlox's overrides, applied on top of the pin |
+| `tools/flagguard/parity.json` | Desktop parity decisions with a reason for each flag |
+| `.cache/flagguard/` | The flag table, channel snapshots, history, test sets, test results and screenshots |
+
+A pin made for another engine build is skipped, so the page falls back to live flags instead of applying
+stale ones. Auto-Port writes a new pin for each new build.
+
+### Testing Flag Guard
+
+`npm run flags:test` runs the unit tests. They build a small fake engine with every kind of flag
+registration, run the page's flag code in a sandbox, and check the bisect search with known answers.
