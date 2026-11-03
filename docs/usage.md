@@ -18,10 +18,13 @@ request itself.
 The Marketplace filters by category, subcategory, price, sales type, creator and availability, and
 tags limiteds as Limited or Limited U. Limited item pages show a price history chart.
 
-Settings > Trading turns on RoValk (ported from [RoValk](https://github.com/KDJDEV/RoValk), MIT):
-Rolimons values on trades, trade lists, item pages and profiles, win/loss stats, the value after the
-Robux fee, rare and projected flags, and a notice for new trades. Rolimons item data is fetched
-through the server and cached for five minutes.
+Settings > RoValra turns on features based on [RoValra](https://github.com/NotValra/RoValra), written
+for WebBlox: Rolimons values on trades, trade lists, item pages and profiles, win/loss stats, the value
+after the Robux fee, rare, projected and hyped flags, a notice for new trades, server locations and a
+best-ping sort on the Servers tab, all-time Robux totals, and an Unblock everyone button. Each one has
+its own switch. Item values and server locations come from the RoValra API at
+[rovalra.com](https://www.rovalra.com), fetched through the server. Item values are cached for five
+minutes.
 
 Signing in, buying Robux and the less common account settings still open Roblox's own pages or
 launcher. You can also open Roblox's launcher from the profile menu or Settings. `/?launcher=roblox`

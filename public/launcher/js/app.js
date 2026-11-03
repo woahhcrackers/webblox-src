@@ -7,7 +7,7 @@ import { showAvatar } from './avatar.js';
 import { showItem, showMarket } from './market.js';
 import { showTradeComposer, showTrades } from './trades.js';
 import { showInventory } from './inventory.js';
-import { rovalkOn } from './values.js';
+import { rovalraOn } from './values.js';
 import { showChat, showNotifications } from './social.js';
 import { showAccount, showRobux, showWeb, signOut } from './account.js';
 import { showSettings } from './settings.js';
@@ -315,7 +315,7 @@ async function refreshCounts() {
     api('https://trades.roblox.com/v1/trades/Inbound/count').catch(() => ({})),
   ]);
   const newTrades = (trades.count || 0) - (state.counts.trades ?? trades.count ?? 0);
-  if (newTrades > 0 && rovalkOn('notifications')) toast(newTrades === 1 ? 'You got a new trade. Open Trades to see it.' : `You got ${newTrades} new trades. Open Trades to see them.`);
+  if (newTrades > 0 && rovalraOn('notifications')) toast(newTrades === 1 ? 'You got a new trade. Open Trades to see it.' : `You got ${newTrades} new trades. Open Trades to see them.`);
   state.counts = { notifications: (notifications.unreadNotifications || 0) + (messages.count || 0), friends: requests.count || 0, chat: chat.global_unread_message_count || 0, trades: trades.count || 0 };
   renderRail();
   renderMe();

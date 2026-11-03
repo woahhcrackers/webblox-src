@@ -1,6 +1,6 @@
 import { api, button, chunks, compact, confirmDialog, dropdown, el, faces, failed, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, rowSection, section, send, skeleton, state, thumbnails, toast } from './core.js';
 import { previewStage } from './stage.js';
-import { itemValues, loadValues, rolimonsItem, rovalkOn } from './values.js';
+import { flagNames, itemValues, loadValues, rolimonsItem, rovalraOn } from './values.js';
 
 const ROBUX_CURRENCY = 1;
 const MARKET_PAGE = 60;
@@ -391,10 +391,10 @@ export async function showItem(root, { type, id }, alive) {
       api('https://avatar.roblox.com/v1/avatar-rules').catch(() => ({})),
       api(`https://avatar.roblox.com/v1/users/${state.me.id}/currently-wearing`).catch(() => ({})),
       thumbnails([{ key: 'large', request: { targetId: Number(id), type: itemType === 'Bundle' ? 'BundleThumbnail' : 'Asset', size: '420x420' } }]).catch(() => ({})),
-      rovalkOn('itemPages') ? loadValues() : null,
+      rovalraOn('itemPages') ? loadValues() : null,
     ]);
     if (!alive()) return;
-    const roli = rovalkOn('itemPages') ? itemValues(itemType, id) : null;
+    const roli = rovalraOn('itemPages') ? itemValues(itemType, id) : null;
 
     const restricted = (item.itemRestrictions || []).some(tag => COLLECTIBLE_RESTRICTIONS.has(tag));
     const outfit = (item.bundledItems || []).find(part => part.type === 'UserOutfit');
@@ -612,7 +612,7 @@ export async function showItem(root, { type, id }, alive) {
       : (rules.wearableAssetTypes || []).find(entry => entry.id === item.assetType)?.name || economy?.AssetTypeId && `Type ${economy.AssetTypeId}`;
     const placement = (item.taxonomy || []).map(entry => entry.taxonomyName).join(', ');
     const details = el('dl', 'item-details');
-    const flags = roli && rovalkOn('flags') ? [roli.rare && 'Rare', roli.projected && 'Projected'].filter(Boolean).join(', ') : '';
+    const flags = roli && rovalraOn('flags') ? flagNames(roli).join(', ') : '';
     for (const [label, value] of [
       ['Value', roli ? (roli.value ? roli.value.toLocaleString('en') : 'Not valued') : null],
       ['RAP', roli?.rap > 0 ? roli.rap.toLocaleString('en') : null],
@@ -640,7 +640,7 @@ export async function showItem(root, { type, id }, alive) {
       row.append(el('dt', '', 'Description'), el('dd', 'description', item.description));
       details.append(row);
     }
-    if (roli && itemType === 'Asset' && rovalkOn('links')) {
+    if (roli && itemType === 'Asset' && rovalraOn('links')) {
       const row = el('div');
       const out = link('text-action', rolimonsItem(id), 'Open on Rolimons');
       out.target = '_blank';

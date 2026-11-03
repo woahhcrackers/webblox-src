@@ -845,6 +845,8 @@ img { display: block; }
 
 .server-ping { color: var(--muted); }
 
+.server-where { overflow: hidden; font-size: 15px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+
 .server-meter { display: block; height: 4px; overflow: hidden; background: var(--hover); border-radius: 2px; }
 
 .server-meter span { display: block; height: 100%; background: var(--text); border-radius: inherit; }
@@ -1771,6 +1773,8 @@ a.trade-card:hover .trade-card-name { text-decoration: underline; text-underline
 .item-flag.rare { color: #1d1300; background: #f5c542; }
 
 .item-flag.projected { color: #fff; background: #d92d20; }
+
+.item-flag.hyped { color: #fff; background: #7a3ce0; }
 
 .trade-total-value { font-size: 13px; color: var(--blue); }
 

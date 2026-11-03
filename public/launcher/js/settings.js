@@ -1,6 +1,6 @@
 import { ROBLOX_LAUNCHER, api, button, confirmDialog, dropdown, el, failed, hiddenGames, link, pageHead, setGameHidden, state, toast, wispMode } from './core.js';
 import { fixedMode, loaderPicker, modePicker, themePicker, uiEraPicker } from './themes.js';
-import { ROVALK_FEATURES, rovalkOption, setRovalk } from './values.js';
+import { ROVALRA_FEATURES, rovalraOption, setRovalra } from './values.js';
 
 const ROBLOX_SETTINGS = 'https://apis.roblox.com/user-settings-api/v1/user-settings';
 const LABELS = {
@@ -52,8 +52,8 @@ const GRAPHICS_ROWS = [
   ['fullbright', 'Fullbright'],
 ];
 
-const CACHE_KEYS = /^webblox\.launcher\.(icons|rolimons|home|charts|shell)/;
-const PREFERENCE_KEYS = /^webblox\.launcher\.(theme|loader|uiEra|rovalk|avatar3d|xbox\.sound|market)/;
+const CACHE_KEYS = /^webblox\.launcher\.(icons|values|home|charts|shell)/;
+const PREFERENCE_KEYS = /^webblox\.launcher\.(theme|loader|uiEra|rovalra|avatar3d|xbox\.sound|market)/;
 
 const optionName = value => OPTION_NAMES[value] || String(value).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/ (\w)/g, (_, c) => ` ${c.toLowerCase()}`);
 
@@ -228,25 +228,30 @@ function privacyPanel() {
 }
 
 function tradingPanel() {
+  return [robloxRows(['whoCanTradeWithMe', 'tradeQualityFilter'])];
+}
+
+function rovalraPanel() {
   const features = el('div');
   const paint = () => {
-    features.hidden = !rovalkOption('enabled');
+    features.hidden = !rovalraOption('enabled');
   };
-  for (const [, list] of ROVALK_FEATURES) {
-    for (const [key, label] of list) features.append(row(label, toggle(rovalkOption(key), on => setRovalk(key, on))));
+  for (const [title, list] of ROVALRA_FEATURES) {
+    features.append(el('h3', '', title), ...list.map(([key, label]) => row(label, toggle(rovalraOption(key), on => setRovalra(key, on)))));
   }
-  const credit = el('p', 'prefs-note', 'Values from Rolimons. Ported from ');
-  const source = link('', 'https://github.com/KDJDEV/RoValk', 'RoValk');
-  source.target = '_blank';
-  source.rel = 'noopener';
-  credit.append(source, ' (MIT).');
+  const credit = el('p', 'prefs-note', 'Features based on ');
+  const project = link('', 'https://github.com/NotValra/RoValra', 'RoValra');
+  const site = link('', 'https://www.rovalra.com', 'rovalra.com');
+  for (const anchor of [project, site]) {
+    anchor.target = '_blank';
+    anchor.rel = 'noopener';
+  }
+  credit.append(project, ', rebuilt for WebBlox. Values and server locations come from ', site, '.');
   paint();
   return [
-    robloxRows(['whoCanTradeWithMe', 'tradeQualityFilter']),
-    el('h3', '', 'RoValk'),
     credit,
-    row('Turn on RoValk', toggle(rovalkOption('enabled'), on => {
-      setRovalk('enabled', on);
+    row('Turn on RoValra features', toggle(rovalraOption('enabled'), on => {
+      setRovalra('enabled', on);
       paint();
     })),
     features,
@@ -310,7 +315,7 @@ function advancedPanel() {
   });
   const reset = button('more', 'Reset');
   reset.addEventListener('click', async () => {
-    const yes = await confirmDialog('Reset WebBlox settings?', 'Theme, loading screen, graphics and RoValk go back to their defaults. Your Roblox account settings stay as they are.', 'Reset', true);
+    const yes = await confirmDialog('Reset WebBlox settings?', 'Theme, loading screen, graphics and RoValra features go back to their defaults. Your Roblox account settings stay as they are.', 'Reset', true);
     if (!yes) return;
     clearKeys(PREFERENCE_KEYS);
     try {
@@ -336,6 +341,7 @@ const PANELS = [
   ['graphics', 'Graphics', graphicsPanel],
   ['privacy', 'Privacy', privacyPanel],
   ['trading', 'Trading', tradingPanel],
+  ['rovalra', 'RoValra', rovalraPanel],
   ['advanced', 'Advanced', advancedPanel],
 ];
 

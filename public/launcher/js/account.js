@@ -1,4 +1,5 @@
 import { ROBLOX_LAUNCHER, forgetWispSession, wispMode, api, button, compact, confirmDialog, el, failed, faces, icon, image, link, loadFailure, longDate, pageHead, robloxUrl, section, send, skeleton, state, tabs, toast, userNames } from './core.js';
+import { rovalraOn } from './values.js';
 
 const WEB_PAGES = {
   robux: ['Buy Robux', '/upgrades/robux'],
@@ -10,18 +11,111 @@ const WEB_PAGES = {
   billing: ['Billing', '/my/account#!/billing'],
 };
 
-function webLinks(keys) {
-  const list = el('div', 'list-rows');
-  for (const key of keys) {
-    const row = link('list-row', `#/web/${key}`);
-    const text = el('span', 'list-text');
-    text.append(el('strong', '', WEB_PAGES[key][0]));
-    const glyph = el('span', 'list-icon');
-    glyph.append(icon('chevron-large-right'));
-    row.append(text, glyph);
-    list.append(row);
+const BLOCKING = 'https://apis.roblox.com/user-blocking-api/v1/users';
+const TOTAL_TYPES = ['Purchase', 'Sale', 'TradeRobux', 'GroupPayout', 'EngagementPayout'];
+const PAGE_GAP_MS = 1000;
+const RETRY_WAITS_MS = [5000, 10000, 20000, 30000, 60000, 60000, 60000];
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function patiently(url, onWait, body) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api(url, body);
+    } catch (err) {
+      if (err.status !== 429 || attempt >= RETRY_WAITS_MS.length) throw err;
+      onWait(RETRY_WAITS_MS[attempt]);
+      await wait(RETRY_WAITS_MS[attempt]);
+    }
   }
-  return list;
+}
+
+function allTimeTotals() {
+  const box = el('div', 'tab-body');
+  const facts = el('dl', 'facts');
+  facts.hidden = true;
+  const status = el('p', 'section-note', 'Adds up every Robux transaction on your account. Big accounts take a while.');
+  const start = button('more', 'Count');
+  box.append(facts, status, start);
+  start.addEventListener('click', async () => {
+    start.disabled = true;
+    let spent = 0;
+    let earned = 0;
+    let seen = 0;
+    try {
+      for (const type of TOTAL_TYPES) {
+        let cursor = '';
+        do {
+          const page = await patiently(`https://apis.roblox.com/transaction-records/v1/users/${state.me.id}/transactions?limit=100&transactionType=${type}&itemPricingType=PaidAndLimited${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, ms => {
+            status.textContent = `Counted ${seen.toLocaleString('en')} transactions. Roblox asked to slow down, waiting ${ms / 1000} seconds…`;
+          });
+          for (const tx of page.data || []) {
+            const amount = tx.currency?.amount || 0;
+            if (amount < 0) spent -= amount;
+            else earned += amount;
+          }
+          seen += page.data?.length || 0;
+          status.textContent = `Counted ${seen.toLocaleString('en')} transactions…`;
+          cursor = page.nextPageCursor || '';
+          if (cursor) await wait(PAGE_GAP_MS);
+        } while (cursor);
+      }
+      facts.replaceChildren();
+      for (const [label, value] of [['Spent all time', spent], ['Earned all time', earned]]) {
+        const row = el('div');
+        row.append(el('dt', '', label), el('dd', '', value.toLocaleString('en')));
+        facts.append(row);
+      }
+      facts.hidden = false;
+      status.textContent = `From ${seen.toLocaleString('en')} transactions.`;
+      start.textContent = 'Count again';
+    } catch (err) {
+      status.textContent = "Roblox stopped answering partway through. Try again in a minute.";
+      console.warn('[launcher] all-time totals failed:', err.message);
+    }
+    start.disabled = false;
+  });
+  return box;
+}
+
+async function allBlocked() {
+  const ids = [];
+  let cursor = '';
+  do {
+    const page = await api(`${BLOCKING}/get-blocked-users?count=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+    ids.push(...(page.data?.blockedUserIds || []));
+    cursor = page.data?.cursor || '';
+  } while (cursor);
+  return ids;
+}
+
+function unblockEveryone(list) {
+  const all = button('more', 'Unblock everyone');
+  all.addEventListener('click', async () => {
+    all.disabled = true;
+    try {
+      const ids = await allBlocked();
+      const yes = ids.length && await confirmDialog(`Unblock ${ids.length} ${ids.length === 1 ? 'person' : 'people'}?`, 'They will be able to message you, join you and send you friend requests again.', 'Unblock all', true);
+      if (yes) {
+        let done = 0;
+        for (const id of ids) {
+          await patiently(`${BLOCKING}/${id}/unblock-user`, () => {
+            all.textContent = 'Waiting for Roblox…';
+          }, {});
+          list.querySelector(`[data-user="${id}"]`)?.remove();
+          done++;
+          all.textContent = `Unblocked ${done} of ${ids.length}`;
+          await wait(PAGE_GAP_MS);
+        }
+        toast(`Unblocked ${done} ${done === 1 ? 'person' : 'people'}`);
+        all.remove();
+      }
+    } catch (err) {
+      all.textContent = 'Unblock everyone';
+      failed("Unblocking stopped partway through.", err);
+    }
+    all.disabled = false;
+  });
+  return all;
 }
 
 function transactionsTab(type) {
@@ -89,7 +183,7 @@ export async function showRobux(root, params, alive) {
       facts.append(row);
     }
     summary.append(main, facts);
-    root.replaceChildren(pageHead('Robux'), summary, tabs([
+    root.replaceChildren(pageHead('Robux'), summary, ...(rovalraOn('robuxTotals') ? [section('All time', '', allTimeTotals())] : []), tabs([
       ['Purchases', () => transactionsTab('Purchase')],
       ['Sales', () => transactionsTab('Sale')],
       ['Bought Robux', () => transactionsTab('CurrencyPurchase')],
@@ -146,7 +240,7 @@ export async function showAccount(root, params, alive) {
       api(`https://users.roblox.com/v1/users/${state.me.id}`),
       api('https://accountsettings.roblox.com/v1/email').catch(() => ({})),
       api('https://users.roblox.com/v1/description').catch(() => ({})),
-      api('https://apis.roblox.com/user-blocking-api/v1/users/get-blocked-users?count=50').catch(() => ({})),
+      api(`${BLOCKING}/get-blocked-users?count=50`).catch(() => ({})),
     ]);
     const blockedIds = blocked.data?.blockedUserIds || [];
     await Promise.all([faces(blockedIds), userNames(blockedIds)]);
@@ -208,6 +302,7 @@ export async function showAccount(root, params, alive) {
     const blockedList = el('div', 'list-rows');
     for (const id of blockedIds) {
       const row = el('div', 'list-row');
+      row.dataset.user = id;
       const open = link('list-main', `#/user/${id}`);
       const text = el('span', 'list-text');
       text.append(el('strong', '', state.names[id]?.displayName || 'Roblox user'));
@@ -215,7 +310,7 @@ export async function showAccount(root, params, alive) {
       const unblock = button('more', 'Unblock');
       unblock.addEventListener('click', async () => {
         try {
-          await api(`https://apis.roblox.com/user-blocking-api/v1/users/${id}/unblock-user`, {});
+          await api(`${BLOCKING}/${id}/unblock-user`, {});
           row.remove();
           toast('Unblocked');
         } catch (err) {
@@ -238,8 +333,7 @@ export async function showAccount(root, params, alive) {
         stack.append(names, about);
         return stack;
       })()),
-      section('Security and password', '', webLinks(['security', 'privacy'])),
-      section('Blocked people', blockedIds.length ? '' : 'You haven’t blocked anyone.', blockedList),
+      section('Blocked people', blockedIds.length ? '' : 'You haven’t blocked anyone.', blockedList, blockedIds.length > 1 && rovalraOn('bulkUnblock') ? unblockEveryone(blockedList) : null),
       section('Session', '', session),
     );
   } catch (err) {

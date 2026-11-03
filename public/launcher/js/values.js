@@ -1,35 +1,45 @@
 import { api, el } from './core.js';
 
-const OPTIONS_KEY = 'webblox.launcher.rovalk';
-const DATA_KEY = 'webblox.launcher.rolimons';
+const OPTIONS_KEY = 'webblox.launcher.rovalra';
+const OLD_OPTIONS_KEY = 'webblox.launcher.rovalk';
+const DATA_KEY = 'webblox.launcher.values';
+const OLD_DATA_KEY = 'webblox.launcher.rolimons';
 const DATA_MS = 5 * 60 * 1000;
 const RETRY_MS = 60 * 1000;
-const ITEMS_URL = 'https://api.rolimons.com/items/v3/itemdetails';
-const DEMAND = ['Terrible', 'Low', 'Normal', 'High', 'Amazing'];
-const TREND = ['Lowering', 'Unstable', 'Stable', 'Raising', 'Fluctuating'];
+const ITEMS_URL = 'https://apis.rovalra.com/v1/rolimons/limiteds';
+export const ROVALRA_API = 'https://apis.rovalra.com';
 
-export const ROVALK_FEATURES = [
+export const ROVALRA_FEATURES = [
   ['Values', [
-    ['tradeValues', 'Values in trades', 'Rolimons values on items and offer totals, next to RAP.'],
-    ['listValues', 'Values on trade lists', 'What each side of a trade is worth, shown in the trade list.'],
-    ['itemPages', 'Values on item pages', 'Value, demand and trend on Marketplace pages for limiteds.'],
-    ['profiles', 'Values on profiles', "The total value and RAP of a person's limiteds."],
+    ['tradeValues', 'Values in trades'],
+    ['listValues', 'Values on trade lists'],
+    ['itemPages', 'Values on item pages'],
+    ['profiles', 'Values on profiles'],
   ]],
   ['Trading', [
-    ['winLoss', 'Win/loss stats', 'How much value and RAP you gain or lose on a trade.'],
-    ['postTax', 'Post-tax trade value', "What a trade is worth to you after Roblox's 30% Robux fee."],
-    ['notifications', 'Inbound trade notifications', 'A notice when a new trade comes in while the launcher is open.', false],
+    ['winLoss', 'Win/loss stats'],
+    ['postTax', 'Post-tax trade value'],
+    ['notifications', 'Inbound trade notifications', false],
   ]],
   ['Items', [
-    ['flags', 'Flag rare and projected items', 'Marks items Rolimons lists as rare, or whose RAP is projected.'],
-    ['links', 'Rolimons links', 'Links items and people to their Rolimons pages.'],
+    ['flags', 'Flag rare, projected and hyped items'],
+    ['links', 'Rolimons links'],
+  ]],
+  ['Servers', [
+    ['serverLocations', 'Server locations'],
+    ['bestPing', 'Sort servers by best ping'],
+  ]],
+  ['Account', [
+    ['robuxTotals', 'All-time Robux totals'],
+    ['bulkUnblock', 'Unblock everyone button'],
   ]],
 ];
-const DEFAULTS = Object.fromEntries([['enabled', false], ...ROVALK_FEATURES.flatMap(([, list]) => list.map(([key, , , on = true]) => [key, on]))]);
+const DEFAULTS = Object.fromEntries([['enabled', false], ...ROVALRA_FEATURES.flatMap(([, list]) => list.map(([key, , on = true]) => [key, on]))]);
 
 function readOptions() {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(OPTIONS_KEY)) };
+    const saved = localStorage.getItem(OPTIONS_KEY) ?? localStorage.getItem(OLD_OPTIONS_KEY);
+    return { ...DEFAULTS, ...JSON.parse(saved) };
   } catch {
     return { ...DEFAULTS };
   }
@@ -41,18 +51,20 @@ let pending = null;
 let failedAt = 0;
 
 try {
+  localStorage.removeItem(OLD_DATA_KEY);
   const saved = JSON.parse(localStorage.getItem(DATA_KEY));
-  if (saved?.assets) data = saved;
+  if (saved?.items) data = saved;
 } catch {}
 
-export const rovalkOption = key => Boolean(options[key]);
+export const rovalraOption = key => Boolean(options[key]);
 
-export const rovalkOn = key => Boolean(options.enabled && (key === undefined || options[key]));
+export const rovalraOn = key => Boolean(options.enabled && (key === undefined || options[key]));
 
-export function setRovalk(key, on) {
+export function setRovalra(key, on) {
   options = { ...options, [key]: on };
   try {
     localStorage.setItem(OPTIONS_KEY, JSON.stringify(options));
+    localStorage.removeItem(OLD_OPTIONS_KEY);
   } catch {}
   if (options.enabled) loadValues();
 }
@@ -63,8 +75,8 @@ export async function loadValues() {
   if (Date.now() - failedAt < RETRY_MS) return data;
   pending ||= api(ITEMS_URL)
     .then(result => {
-      if (!result?.assets) throw new Error('Rolimons sent no item list');
-      data = { at: Date.now(), assets: result.assets, bundles: result.bundles || {} };
+      if (!result?.items) throw new Error('RoValra sent no item list');
+      data = { at: Date.now(), items: result.items };
       try {
         localStorage.setItem(DATA_KEY, JSON.stringify(data));
       } catch {}
@@ -72,7 +84,7 @@ export async function loadValues() {
     })
     .catch(err => {
       failedAt = Date.now();
-      console.warn('[launcher] Rolimons values failed:', err.message);
+      console.warn('[launcher] RoValra values failed:', err.message);
       return data;
     })
     .finally(() => {
@@ -81,31 +93,59 @@ export async function loadValues() {
   return pending;
 }
 
+const known = word => (word && word !== 'None' ? word : null);
+
 export function itemValues(itemType, id) {
-  const entry = (itemType === 'Bundle' ? data?.bundles : data?.assets)?.[id];
+  const entry = itemType === 'Bundle' ? null : data?.items?.[id];
   if (!entry) return null;
-  const [name, acronym, rap, value, worth, demand, trend, projected, rare] = entry;
-  return { name, acronym, rap, value: value > 0 ? value : null, worth: worth > 0 ? worth : rap, demand: DEMAND[demand] || null, trend: TREND[trend] || null, projected: projected === 1, rare: rare === 1 };
+  const value = entry.value > 0 ? entry.value : null;
+  return {
+    name: entry.name,
+    acronym: entry.acronym,
+    rap: entry.rap,
+    value,
+    worth: value ?? (entry.default_price || entry.rap),
+    demand: known(entry.demand),
+    trend: known(entry.trend),
+    projected: Boolean(entry.is_projected),
+    rare: Boolean(entry.is_rare),
+    hyped: Boolean(entry.is_hyped),
+  };
 }
 
 export const worthOf = item => itemValues(item.itemType, item.targetId)?.worth ?? item.rap;
 
+const FLAGS = [
+  ['rare', 'Rare', 'Rolimons lists this item as rare.'],
+  ['projected', 'Projected', 'Projected: its RAP has been pushed above what it normally sells for.'],
+  ['hyped', 'Hyped', 'Rolimons lists this item as hyped.'],
+];
+
+export const flagNames = info => FLAGS.filter(([key]) => info?.[key]).map(([, name]) => name);
+
 export function itemFlags(itemType, id) {
-  if (!rovalkOn('flags')) return null;
+  if (!rovalraOn('flags')) return null;
   const info = itemValues(itemType, id);
-  if (!info?.rare && !info?.projected) return null;
+  const shown = FLAGS.filter(([key]) => info?.[key]);
+  if (!shown.length) return null;
   const box = el('span', 'item-flags');
-  if (info.rare) {
-    const flag = el('span', 'item-flag rare', 'Rare');
-    flag.title = 'Rolimons lists this item as rare.';
-    box.append(flag);
-  }
-  if (info.projected) {
-    const flag = el('span', 'item-flag projected', 'Projected');
-    flag.title = 'Projected: its RAP has been pushed above what it normally sells for.';
+  for (const [key, name, text] of shown) {
+    const flag = el('span', `item-flag ${key}`, name);
+    flag.title = text;
     box.append(flag);
   }
   return box;
+}
+
+export async function serverLocations(placeId, ids) {
+  if (!rovalraOn('serverLocations') || !ids.length) return {};
+  const result = await api(`${ROVALRA_API}/v1/servers/details?place_id=${placeId}&server_ids=${ids.map(encodeURIComponent).join(',')}`);
+  const found = {};
+  for (const server of result?.servers || []) {
+    const place = [server.city, server.country].filter(Boolean).join(', ');
+    if (server.server_id && place) found[server.server_id] = place;
+  }
+  return found;
 }
 
 export const rolimonsItem = id => `https://www.rolimons.com/item/${id}`;

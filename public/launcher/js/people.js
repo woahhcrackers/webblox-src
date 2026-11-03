@@ -2,7 +2,7 @@ import { api, button, card, compact, confirmDialog, el, faces, failed, gameArt, 
 import { itemDetails } from './market.js';
 import { previewStage } from './stage.js';
 import { openChatWith } from './social.js';
-import { itemValues, loadValues, rolimonsPlayer, rovalkOn } from './values.js';
+import { itemValues, loadValues, rolimonsPlayer, rovalraOn } from './values.js';
 
 const COLLECTIBLE_PAGES = 10;
 
@@ -219,13 +219,13 @@ export async function showUser(root, { id }, alive) {
       }
     }
     main.append(counts);
-    if (rovalkOn('profiles')) limitedTotals(id).then(totals => {
+    if (rovalraOn('profiles')) limitedTotals(id).then(totals => {
       if (!totals || !alive()) return;
       for (const [label, value] of [['Value', totals.value], ['RAP', totals.rap]]) {
         const item = el('div');
         item.append(el('dd', '', compact(value)), el('dt', '', label));
         item.title = `${value.toLocaleString('en')} across ${totals.count} limiteds`;
-        if (rovalkOn('links')) {
+        if (rovalraOn('links')) {
           const anchor = link('', rolimonsPlayer(id));
           anchor.target = '_blank';
           anchor.rel = 'noopener';

@@ -1,6 +1,6 @@
 import { api, button, chunks, confirmDialog, dropdown, el, faces, failed, icon, image, link, loadFailure, loadMore, longDate, message, skeleton, state, thumbnails, toast } from './core.js';
 import { holdBadge, itemDetails, robuxAmount, serialBadge } from './market.js';
-import { itemFlags, itemValues, loadValues, rovalkOn, worthOf } from './values.js';
+import { itemFlags, itemValues, loadValues, rovalraOn, worthOf } from './values.js';
 
 const TRADES = 'https://trades.roblox.com';
 const LISTS = [['inbound', 'Received', 'Inbound'], ['outbound', 'Sent', 'Outbound'], ['completed', 'Completed', 'Completed'], ['inactive', 'Closed', 'Inactive']];
@@ -160,14 +160,14 @@ function tradeCard(item, onSelect) {
   }
   const prices = el('span', 'trade-card-prices');
   prices.append(robuxAmount(item.rap));
-  const value = rovalkOn('tradeValues') && itemValues(item.itemType, item.targetId)?.value;
+  const value = rovalraOn('tradeValues') && itemValues(item.itemType, item.targetId)?.value;
   if (value) prices.append(el('span', 'trade-card-value', `${value.toLocaleString('en')} value`));
   node.append(frame, el('span', 'trade-card-name', item.name), prices);
   return node;
 }
 
 function winLoss(give, get) {
-  if (!rovalkOn('winLoss')) return null;
+  if (!rovalraOn('winLoss')) return null;
   const box = el('div', 'trade-winloss');
   const stat = (label, mine, theirs) => {
     const difference = theirs - mine;
@@ -181,7 +181,7 @@ function winLoss(give, get) {
 }
 
 function postTaxNote(get, fee) {
-  if (!rovalkOn('postTax') || get.robux <= 1) return null;
+  if (!rovalraOn('postTax') || get.robux <= 1) return null;
   const after = worthTotal({ ...get, robux: 0 }) + Math.floor(get.robux * (1 - fee));
   const note = el('p', 'trade-tax');
   note.append(`Value received after the ${Math.round(fee * 100)}% Robux fee: `, el('strong', '', after.toLocaleString('en')));
@@ -202,7 +202,7 @@ function offerSection(title, side, fee) {
   };
   if (side.robux) line(`Robux offered (after ${Math.round(fee * 100)}% fee):`, Math.floor(side.robux * (1 - fee)), 'robux');
   const total = line('Total value:', rapTotal(side), 'total');
-  if (rovalkOn('tradeValues')) total.append(el('span', 'trade-total-value', `${worthTotal(side).toLocaleString('en')} value`));
+  if (rovalraOn('tradeValues')) total.append(el('span', 'trade-total-value', `${worthTotal(side).toLocaleString('en')} value`));
   box.append(el('h3', '', title), grid, lines);
   return box;
 }
@@ -290,7 +290,7 @@ async function showDetail(pane, summary, type, hooks) {
   const token = (pane.dataset.token = String(Number(pane.dataset.token || 0) + 1));
   pane.replaceChildren(el('p', 'section-note trades-loading', 'Loading trade…'));
   try {
-    const [trade] = await Promise.all([tradeDetails(summary.id), rovalkOn() ? loadValues() : null]);
+    const [trade] = await Promise.all([tradeDetails(summary.id), rovalraOn() ? loadValues() : null]);
     const [mine, theirs] = sides(trade);
     await itemArt(mine.items.concat(theirs.items));
     if (pane.dataset.token !== token || !pane.isConnected) return;
@@ -363,7 +363,7 @@ async function showDetail(pane, summary, type, hooks) {
 }
 
 function rowValues(row, trade) {
-  if (!rovalkOn('listValues')) return;
+  if (!rovalraOn('listValues')) return;
   queued(async () => {
     const [detail] = await Promise.all([tradeDetails(trade.id), loadValues()]);
     return detail;
@@ -389,7 +389,7 @@ export async function showTrades(root, { tab }, alive) {
       api(`${TRADES}/v1/trades/metadata`).catch(() => ({})),
     ]);
     if (!alive()) return;
-    if (rovalkOn()) loadValues();
+    if (rovalraOn()) loadValues();
     const fee = metadata.tradeSystemRobuxFee ?? DEFAULT_FEE;
     const shell = el('div', 'trades-shell');
     const side = el('aside', 'trades-side');
@@ -694,7 +694,7 @@ export async function showTradeComposer(root, { userId, tradeId }, alive) {
       api(`${TRADES}/v2/users/me/can-trade`).catch(() => null),
       api(`${TRADES}/v2/users/${partnerId}/can-trade-with`).catch(() => null),
       faces([meId, partnerId]),
-      rovalkOn() ? loadValues() : null,
+      rovalraOn() ? loadValues() : null,
     ]);
     if (!alive()) return;
     state.names[partnerId] = { displayName: user.displayName, name: user.name, verified: user.hasVerifiedBadge };
@@ -808,7 +808,7 @@ export async function showTradeComposer(root, { userId, tradeId }, alive) {
         }
         const sum = plain(side);
         total.replaceChildren(...amountLine('Total Value:', rapTotal(sum)));
-        if (rovalkOn('tradeValues')) total.append(el('span', 'trade-total-value', `${worthTotal(sum).toLocaleString('en')} value`));
+        if (rovalraOn('tradeValues')) total.append(el('span', 'trade-total-value', `${worthTotal(sum).toLocaleString('en')} value`));
       }
       const stats = winLoss(plain(give), plain(get));
       verdict.replaceChildren();

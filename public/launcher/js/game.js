@@ -1,6 +1,7 @@
 import { api, button, card, compact, confirmDialog, dropdown, el, faces, failed, gameArt, hiddenGames, icon, image, joinPrivate, joinServer, link, loadFailure, longDate, play, rememberGame, robloxUrl, rowSection, send, setGameHidden, skeleton, state, tabs, thumbnails, toast, userNames } from './core.js';
 import { robuxAmount } from './market.js';
 import { sendToUser } from './social.js';
+import { rovalraOn, serverLocations } from './values.js';
 import { renderXboxGame } from './xbox-game.js';
 
 const IMAGE_WAIT_MS = 400;
@@ -10,6 +11,7 @@ const PASS_PAGES = 10;
 const SERVER_PAGE = 25;
 const SERVER_FACES = 6;
 const SERVER_SORTS = [['Desc', 'Most players'], ['Asc', 'Fewest players']];
+const BEST_PING = ['BestLatency', 'Best ping'];
 const headshots = {};
 
 function aboutTab(info, guide, voice) {
@@ -256,6 +258,7 @@ async function tokenFaces(tokens) {
 
 function serverCard(server, { friends = [], onJoin }) {
   const node = el('article', 'server-card');
+  if (server.id) node.dataset.server = server.id;
   const people = el('div', 'server-faces');
   const known = new Set(friends.map(friend => friend.playerToken).filter(Boolean));
   const pictures = [
@@ -283,6 +286,22 @@ function serverCard(server, { friends = [], onJoin }) {
   join.addEventListener('click', onJoin);
   node.append(join);
   return node;
+}
+
+async function showLocations(placeId, grid) {
+  const cards = [...grid.querySelectorAll('.server-card[data-server]:not([data-located])')];
+  if (!cards.length || !rovalraOn('serverLocations')) return;
+  cards.forEach(node => {
+    node.dataset.located = '';
+  });
+  const found = await serverLocations(placeId, cards.map(node => node.dataset.server)).catch(err => {
+    console.warn('[launcher] server locations failed:', err.message);
+    return {};
+  });
+  for (const node of cards) {
+    const place = found[node.dataset.server];
+    if (place) node.querySelector('.server-faces').after(el('span', 'server-where', place));
+  }
 }
 
 function serverSection(title, tools) {
@@ -369,7 +388,8 @@ export async function joinRandom(placeId) {
 function serversTab(placeId) {
   const box = el('div', 'tab-body servers-tab');
   const friendsPart = serverSection('Servers your friends are in');
-  let sort = 'Desc';
+  const sorts = rovalraOn('bestPing') ? [BEST_PING, ...SERVER_SORTS] : SERVER_SORTS;
+  let sort = sorts[0][0];
   let hideFull = true;
   let cursor = '';
   let token = 0;
@@ -389,7 +409,7 @@ function serversTab(placeId) {
     loadFriends();
     reload();
   });
-  tools.append(dropdown({ label: 'Sort servers', options: SERVER_SORTS, value: sort, className: 'dropdown-chip', onPick: value => {
+  tools.append(dropdown({ label: 'Sort servers', options: sorts, value: sort, className: 'dropdown-chip', onPick: value => {
     sort = value;
     reload();
   } }), full, refresh);
@@ -403,16 +423,21 @@ function serversTab(placeId) {
     await Promise.all([tokenFaces(entries.flatMap(entry => entry.server.playerTokens || [])), faces(entries.flatMap(entry => entry.friends.map(friend => friend.id)))]);
     friendsPart.grid.replaceChildren(...entries.map(({ server, friends }) => serverCard(server, { friends, onJoin: () => joinServer(server.placeId || placeId, server.id) })));
     friendsPart.status.textContent = entries.length ? '' : "None of your friends are playing this right now.";
+    showLocations(placeId, friendsPart.grid);
   };
   const page = async () => {
     const mine = token;
     more.disabled = true;
     try {
-      const result = await api(`https://games.roblox.com/v1/games/${placeId}/servers/Public?limit=${SERVER_PAGE}&sortOrder=${sort}${hideFull ? '&excludeFullGames=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      const query = `limit=${SERVER_PAGE}${hideFull ? '&excludeFullGames=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+      const result = await api(sort === BEST_PING[0]
+        ? `https://games.roblox.com/v2/games/${placeId}/servers/Public?sortOrder=Desc&orderBy=BestLatency&${query}`
+        : `https://games.roblox.com/v1/games/${placeId}/servers/Public?sortOrder=${sort}&${query}`);
       const servers = result.data || [];
       await tokenFaces(servers.flatMap(server => server.playerTokens || []));
       if (mine !== token) return;
       others.grid.append(...servers.map(server => serverCard(server, { onJoin: () => joinServer(placeId, server.id) })));
+      showLocations(placeId, others.grid);
       others.status.textContent = others.grid.children.length ? '' : 'No public servers are running right now. Press Play to start one.';
       cursor = result.nextPageCursor || '';
       more.hidden = !cursor;
