@@ -317,7 +317,7 @@ html[data-theme='xbox'] .toast { color: #ffffff; background: #1a394c; border-rad
 
 html[data-theme='xbox'] .toast.bad { color: #ffffff; background: #8a2f2f; }
 
-html[data-theme='xbox'] .list-row, html[data-theme='xbox'] .message-row summary { border-radius: 0; }
+html[data-theme='xbox'] .list-row, html[data-theme='xbox'] .message-row summary, html[data-theme='xbox'] .message-face img { border-radius: 0; }
 
 html[data-theme='xbox'] a.list-row:hover, html[data-theme='xbox'] .message-row summary:hover { background: rgba(255, 255, 255, 0.14); }
 
@@ -1038,3 +1038,8 @@ html[data-theme='xbox'] .pass .pass-buy { color: #ffffff; background: var(--acti
 
 html[data-theme='xbox'] .pass-price.owned { color: #3fc679; }
 
+html[data-theme='xbox'] .message-row { border-bottom-color: #54636d; }
+
+html[data-theme='xbox'] .message-row.unread .message-face::after { border-color: transparent; border-radius: 0; }
+
+html[data-theme='xbox'] .message-face.system { background: #4e5460; border-radius: 0; }

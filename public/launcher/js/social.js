@@ -297,64 +297,113 @@ function notificationsTab() {
   return box;
 }
 
+const MESSAGE_PAGE = 20;
+const SAFE_TAGS = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'SPAN', 'P', 'DIV', 'UL', 'OL', 'LI']);
+
+function messageHtml(html) {
+  const source = new DOMParser().parseFromString(`<div>${html || ''}</div>`, 'text/html').body.firstChild;
+  const copy = node => {
+    if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.textContent);
+    if (node.nodeType !== Node.ELEMENT_NODE) return null;
+    const children = [...node.childNodes].map(copy).filter(Boolean);
+    if (node.tagName === 'BR') return el('br');
+    if (node.tagName === 'A' && /^https?:\/\//i.test(node.getAttribute('href') || '')) {
+      const anchor = link('message-link', node.getAttribute('href'));
+      anchor.target = '_blank';
+      anchor.rel = 'noopener';
+      anchor.append(...children);
+      return anchor;
+    }
+    if (!SAFE_TAGS.has(node.tagName)) {
+      const fragment = document.createDocumentFragment();
+      fragment.append(...children);
+      return fragment;
+    }
+    const tag = node.tagName === 'SPAN' && /emphasis/.test(node.className) ? 'strong' : node.tagName.toLowerCase();
+    const out = el(tag);
+    out.append(...children);
+    return out;
+  };
+  const body = el('div', 'message-text');
+  body.append(...[...source.childNodes].map(copy).filter(Boolean));
+  return body;
+}
+
+function messageRow(message, kind, onArchive) {
+  const person = kind === 'sent' ? message.recipient : message.sender;
+  const row = el('details', `message-row${message.isRead ? '' : ' unread'}`);
+  const summary = el('summary');
+  const system = message.isSystemMessage && kind !== 'sent';
+  const face = el('span', `message-face${system ? ' system' : ''}`);
+  face.append(system ? icon('tilt', true) : image(state.faces[person?.id], '', true));
+  const text = el('span', 'message-summary');
+  const top = el('span', 'message-top');
+  const name = el('span', 'message-from');
+  name.append(el('span', '', kind === 'sent' ? `To ${person?.displayName || 'someone'}` : person?.displayName || 'Roblox'));
+  if (person?.hasVerifiedBadge) {
+    const badge = icon('verified-mono', true);
+    badge.setAttribute('aria-label', 'Verified');
+    name.append(badge);
+  }
+  top.append(name, el('span', 'message-time', timeAgo(message.created)));
+  const preview = messageHtml(message.body).textContent.replace(/\s+/g, ' ').trim();
+  text.append(top, el('strong', 'message-subject', message.subject || '(No subject)'), el('span', 'message-preview', preview));
+  summary.append(face, text);
+  const body = el('div', 'message-body');
+  body.append(messageHtml(message.body));
+  if (kind !== 'sent') {
+    const actions = el('div', 'message-actions');
+    const archive = button('more', kind === 'inbox' ? 'Archive' : 'Move to inbox');
+    archive.addEventListener('click', () => onArchive(row, message, archive));
+    actions.append(archive);
+    body.append(actions);
+  }
+  row.addEventListener('toggle', () => {
+    if (!row.open || message.isRead || kind === 'sent') return;
+    message.isRead = true;
+    row.classList.remove('unread');
+    api('https://privatemessages.roblox.com/v1/messages/mark-read', { messageIds: [message.id] }).catch(() => {});
+  });
+  row.append(summary, body);
+  return row;
+}
+
 function messagesTab(kind) {
-  const box = el('div', 'tab-body');
-  const list = el('div', 'list-rows');
+  const box = el('div', 'tab-body messages');
+  const list = el('div', 'message-list');
   const status = el('p', 'section-note', 'Loading messages…');
   const more = button('more', 'Show more');
   more.hidden = true;
   box.append(list, status, more);
   let page = 0;
+  const archive = async (row, message, control) => {
+    control.disabled = true;
+    try {
+      await api(`https://privatemessages.roblox.com/v1/messages/${kind === 'inbox' ? 'archive' : 'unarchive'}`, { messageIds: [message.id] });
+      row.remove();
+      toast(kind === 'inbox' ? 'Archived' : 'Moved to inbox');
+    } catch (err) {
+      control.disabled = false;
+      failed("That didn't work.", err);
+    }
+  };
   const load = async () => {
     more.disabled = true;
     try {
-      const result = await api(`https://privatemessages.roblox.com/v1/messages?messageTab=${kind}&pageNumber=${page}&pageSize=20`);
+      const result = await api(`https://privatemessages.roblox.com/v1/messages?messageTab=${kind}&pageNumber=${page}&pageSize=${MESSAGE_PAGE}`);
       const items = result.collection || [];
-      for (const message of items) {
-        const row = el('details', `message-row${message.isRead ? '' : ' unread'}`);
-        const summary = el('summary');
-        const text = el('span', 'list-text');
-        const who = kind === 'sent' ? `To ${message.recipient?.displayName}` : message.sender?.displayName;
-        text.append(el('strong', '', message.subject || '(No subject)'), el('span', '', `${who}, ${timeAgo(message.created)}`));
-        summary.append(text);
-        const body = el('div', 'message-body');
-        body.append(el('p', 'description', message.body));
-        const actions = el('div', 'actions');
-        if (kind === 'inbox' || kind === 'archive') {
-          const archive = button('more', kind === 'inbox' ? 'Archive' : 'Move to inbox');
-          archive.addEventListener('click', async () => {
-            try {
-              await api(`https://privatemessages.roblox.com/v1/messages/${kind === 'inbox' ? 'archive' : 'unarchive'}`, { messageIds: [message.id] });
-              row.remove();
-              toast(kind === 'inbox' ? 'Archived' : 'Moved to inbox');
-            } catch (err) {
-              failed("That didn't work.", err);
-            }
-          });
-          actions.append(archive);
-        }
-        body.append(actions);
-        row.addEventListener('toggle', () => {
-          if (row.open && !message.isRead) {
-            message.isRead = true;
-            row.classList.remove('unread');
-            api('https://privatemessages.roblox.com/v1/messages/mark-read', { messageIds: [message.id] }).catch(() => {});
-          }
-        });
-        row.append(summary, body);
-        list.append(row);
-      }
+      await faces(items.map(message => (kind === 'sent' ? message.recipient?.id : message.sender?.id)).filter(Boolean));
+      list.append(...items.map(message => messageRow(message, kind, archive)));
       status.hidden = Boolean(list.children.length);
-      status.textContent = 'Nothing here.';
+      status.textContent = kind === 'archive' ? 'Nothing archived.' : kind === 'sent' ? "You haven't sent any messages." : 'Your inbox is empty.';
       page += 1;
       more.hidden = page >= (result.totalPages || 0);
-      more.disabled = false;
     } catch (err) {
       status.textContent = "Messages didn't load. Try again in a moment.";
       status.hidden = false;
-      more.disabled = false;
       console.warn('[launcher] messages failed:', err.message);
     }
+    more.disabled = false;
   };
   more.addEventListener('click', load);
   load();
