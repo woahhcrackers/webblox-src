@@ -96,9 +96,9 @@ export async function showUser(root, { id }, alive) {
       !isMe && state.me ? api(`https://friends.roblox.com/v1/users/${state.me.id}/friends/statuses?userIds=${id}`).catch(() => ({})) : {},
       !isMe ? api('https://friends.roblox.com/v1/user/following-exists', { targetUserIds: [Number(id)] }).catch(() => ({})) : {},
       api(`https://groups.roblox.com/v2/users/${id}/groups/roles`).catch(() => ({})),
-      api(`https://games.roblox.com/v2/users/${id}/favorite/games?limit=12`).catch(() => ({})),
-      api(`https://games.roblox.com/v2/users/${id}/games?limit=12`).catch(() => ({})),
-      api(`https://badges.roblox.com/v1/users/${id}/badges?limit=12&sortOrder=Desc`).catch(() => ({})),
+      api(`https://games.roblox.com/v2/users/${id}/favorite/games?limit=10`).catch(() => ({})),
+      api(`https://games.roblox.com/v2/users/${id}/games?limit=10`).catch(() => ({})),
+      api(`https://badges.roblox.com/v1/users/${id}/badges?limit=25&sortOrder=Desc`).catch(() => ({})),
       api(`https://accountinformation.roblox.com/v1/users/${id}/roblox-badges`).catch(() => []),
       api(`https://avatar.roblox.com/v1/users/${id}/currently-wearing`).catch(() => ({})),
       !isMe ? api('https://apis.roblox.com/user-blocking-api/v1/users/get-blocked-users?count=50').catch(() => null) : null,
@@ -293,6 +293,7 @@ export async function showUser(root, { id }, alive) {
     if (favoriteGames.length) main.append(rowSection('Favorites', '', favoriteGames.map(card)));
     if (createdGames.length) main.append(rowSection('Creations', '', createdGames.map(card)));
     if (groups.length) main.append(rowSection('Communities', '', groups.map(entry => miniTile(`#/group/${entry.group.id}`, groupIcons[entry.group.id], entry.group.name)), null, 'row mini-row'));
+    if (badges.data?.length) main.append(rowSection('Badges', '', badges.data.map(entry => miniTile(null, badgeIcons[entry.id], entry.displayName || entry.name)), null, 'row mini-row'));
     if (Array.isArray(robloxBadges) && robloxBadges.length) {
       const row = el('div', 'badge-row');
       for (const badge of robloxBadges) {
@@ -302,7 +303,6 @@ export async function showUser(root, { id }, alive) {
       }
       main.append(section('Roblox badges', '', row));
     }
-    if (badges.data?.length) main.append(rowSection('Badges', '', badges.data.map(entry => miniTile(null, badgeIcons[entry.id], entry.displayName || entry.name)), null, 'row mini-row'));
 
     const layout = el('div', 'avatar-layout');
     layout.append(stage, main);

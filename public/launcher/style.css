@@ -241,7 +241,6 @@ img { display: block; }
   background: var(--raised);
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
 .suggestion {
@@ -257,7 +256,17 @@ img { display: block; }
   cursor: pointer;
 }
 
-.suggestion svg { flex: none; width: 16px; height: 16px; color: var(--muted); }
+.suggestion svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
+
+.suggestion-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.suggestion-text strong { font-weight: 600; }
+
+.suggestion-scope { color: var(--muted); }
+
+.suggestion.split { position: relative; margin-top: 7px; }
+
+.suggestion.split::before { content: ''; position: absolute; top: -4px; right: 10px; left: 10px; height: 1px; background: var(--line); }
 
 .suggestion:hover, .suggestion[aria-selected='true'] { background: var(--hover); }
 

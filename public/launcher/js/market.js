@@ -774,7 +774,7 @@ function chip(label, pressed, onPick) {
 
 export async function showMarket(root, params, alive) {
   skeleton(root);
-  const filter = savedFilters();
+  const filter = params.keyword === undefined ? savedFilters() : { ...DEFAULT_FILTERS, keyword: params.keyword };
   const grid = el('div', 'item-grid market');
   const status = el('p', 'section-note', '');
   const moreSlot = el('span', 'market-sentinel');

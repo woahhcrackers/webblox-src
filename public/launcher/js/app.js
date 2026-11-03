@@ -557,7 +557,7 @@ function currentRoute() {
     case 'search': return third ? { page: 'search', run: showSearch, params: { kind: second, query: parts.slice(2).join('/') } } : { page: 'search', run: showSearch, params: { kind: 'games', query: second || '' } };
     case 'game': return { page: 'game', run: showGame, params: { id: second, friend: third === 'friend' ? fourth : null } };
     case 'avatar': return { page: 'avatar', nav: 'avatar', run: showAvatar, params: {} };
-    case 'marketplace': return { page: 'market', nav: 'market', run: showMarket, params: {} };
+    case 'marketplace': return { page: 'market', nav: 'market', run: showMarket, params: { keyword: second } };
     case 'inventory': return { page: 'inventory', nav: 'inventory', run: showInventory, params: { category: second, sub: third } };
     case 'trades':
       if (second === 'new') return { page: 'trade', nav: 'trades', run: showTradeComposer, params: { userId: third } };
@@ -646,27 +646,55 @@ function highlight(index) {
   else input.removeAttribute('aria-activedescendant');
 }
 
+const SUGGESTED_GAMES = 4;
+const SCOPES = [
+  ['People', 'person', query => `#/search/people/${encodeURIComponent(query)}`],
+  ['Marketplace', 'shopping-basket', query => `#/marketplace/${encodeURIComponent(query)}`],
+  ['Communities', 'three-people', query => `#/search/communities/${encodeURIComponent(query)}`],
+];
+
+function suggestion(index, text, scope, glyph, go) {
+  const item = el('li', 'suggestion');
+  item.id = `suggestion-${index}`;
+  item.setAttribute('role', 'option');
+  item.setAttribute('aria-selected', 'false');
+  const words = el('span', 'suggestion-text');
+  words.append(el('strong', '', text), el('span', 'suggestion-scope', ` in ${scope}`));
+  item.append(icon(glyph), words);
+  item.go = go;
+  item.addEventListener('mousedown', event => {
+    event.preventDefault();
+    go();
+  });
+  return item;
+}
+
+function openSuggestion(href) {
+  closeSuggestions();
+  if (location.hash === href) route();
+  else location.hash = href;
+}
+
+function paintSuggestions(prefix, games) {
+  const extra = games.filter(query => query.toLowerCase() !== prefix.toLowerCase()).slice(0, SUGGESTED_GAMES);
+  const items = [prefix, ...extra].map((query, index) => suggestion(index, query, 'Games', 'circle-play', () => runSearch(query)));
+  const scoped = SCOPES.map(([scope, glyph, href], index) => suggestion(items.length + index, prefix, scope, glyph, () => openSuggestion(href(prefix))));
+  scoped[0].classList.add('split');
+  items.push(...scoped);
+  const picked = suggestIndex;
+  suggestions.replaceChildren(...items);
+  highlight(picked < items.length ? picked : -1);
+  suggestions.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+}
+
 async function loadSuggestions(prefix) {
   const token = ++suggestToken;
+  paintSuggestions(prefix, []);
   try {
     const { entries = [] } = await api(`https://apis.rbxcdn.com/games-autocomplete/v1/get-suggestion/${encodeURIComponent(prefix)}`);
     if (token !== suggestToken || input.value.trim() !== prefix) return;
-    const unique = [...new Set(entries.map(e => e.searchQuery).filter(Boolean))].slice(0, 8);
-    suggestions.replaceChildren(...unique.map((query, index) => {
-      const item = el('li', 'suggestion');
-      item.id = `suggestion-${index}`;
-      item.setAttribute('role', 'option');
-      item.setAttribute('aria-selected', 'false');
-      item.append(icon('magnifying-glass'), query);
-      item.addEventListener('mousedown', event => {
-        event.preventDefault();
-        runSearch(query);
-      });
-      return item;
-    }));
-    suggestIndex = -1;
-    suggestions.hidden = !unique.length;
-    input.setAttribute('aria-expanded', String(Boolean(unique.length)));
+    paintSuggestions(prefix, [...new Set(entries.map(entry => entry.searchQuery).filter(Boolean))]);
   } catch (err) {
     console.warn('[launcher] suggestions failed:', err.message);
   }
@@ -676,6 +704,7 @@ input.addEventListener('input', () => {
   clearTimeout(suggestTimer);
   const prefix = input.value.trim();
   if (!prefix) return closeSuggestions();
+  suggestIndex = -1;
   suggestTimer = setTimeout(() => loadSuggestions(prefix), 110);
 });
 input.addEventListener('keydown', event => {
@@ -694,7 +723,8 @@ document.getElementById('find').addEventListener('submit', event => {
   event.preventDefault();
   clearTimeout(suggestTimer);
   const picked = suggestions.children[suggestIndex];
-  runSearch(picked ? picked.textContent : input.value.trim());
+  if (picked?.go) picked.go();
+  else runSearch(input.value.trim());
 });
 document.addEventListener('click', event => {
   document.querySelectorAll('details.profile-menu[open]').forEach(menu => {
