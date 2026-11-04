@@ -1,17 +1,11 @@
-# Account session — never commit or share
 .roblosecurity
-
-# Installed dependencies and derived caches
+.claude/
 node_modules/
 .cache/
 game-cache/
-
-# Debug output
 *.log
 .chrome-test/
 *.pcapng
 *.etl
-
-# App metadata
 .freebuff/
 .DS_Store

@@ -92,7 +92,7 @@ async function handleGameJoin(req, res, targetUrl, headers, body) {
   console.log('[gamejoin] user-agent:', (headers['user-agent'] || '(none)').slice(0, 200));
 
   let { resp, data } = await doFetch(targetUrl, req.method, spoofNativeUa(headers), body);
-  storeCookies(resp.headers.getSetCookie());
+  storeCookies(res, resp.headers.getSetCookie());
 
   let text = data.toString('utf8');
   console.log('[gamejoin] native-ua response', resp.status, summarizeJoin(text));

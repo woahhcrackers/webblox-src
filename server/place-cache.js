@@ -239,8 +239,7 @@ function saveCreators() {
 }
 
 async function fetchCreators(ids) {
-  const { cookieHeader } = require('./session');
-  const res = await fetch(CREATOR_URL(ids), { headers: { 'user-agent': 'Roblox/WinInet', cookie: cookieHeader() } });
+  const res = await fetch(CREATOR_URL(ids), { headers: { 'user-agent': 'Roblox/WinInet' } });
   if (res.status === 400) {
     if (ids.length === 1) creators.set(ids[0], '');
     else {
@@ -435,7 +434,6 @@ async function pumpAudioNames() {
 
 async function recoverMissing() {
   if (!files.SAVE_ASSETS) return;
-  const { cookieHeader } = require('./session');
   let queued = 0;
   for (const p of places.values()) {
     const saved = new Set();
@@ -450,7 +448,7 @@ async function recoverMissing() {
       try {
         const res = await fetch(BATCH_URL, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', 'user-agent': 'Roblox/WinInet', 'roblox-place-id': p.id, cookie: cookieHeader() },
+          headers: { 'content-type': 'application/json', 'user-agent': 'Roblox/WinInet', 'roblox-place-id': p.id },
           body: JSON.stringify(chunk.map((id, i) => ({ assetId: Number(id), assetType: missing.get(id), requestId: String(i) }))),
         });
         if (!res.ok) continue;

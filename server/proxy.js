@@ -1,7 +1,7 @@
 const { PROXY_LOG } = require('./config');
 const { ISOLATION_HEADERS, SKIP_RESPONSE_HEADERS, ROBLOX_HOST, COOKIE_HOST, CDN_ASSET_HOST, readBody } = require('./shared');
 const { clientId, markDelivered } = require('./delivered');
-const { cookieHeader, storeCookies } = require('./session');
+const { cookieHeader, storeCookies, sessionKey } = require('./session');
 const { handleGameJoin, launcherJoin } = require('./join');
 const { proxyStats, inflight, CACHEABLE_HOST, BATCH_PATH, USERS_PATH, THUMBNAIL_TTL_MS, steadyApiTtl, isThumbnailBatch, proxyCacheKey, proxyCacheTtl, proxyCacheGet, browserCacheControl, sendProxied, proxyCacheSet, retireServed } = require('./proxy-cache');
 const { prefetchLocations, promotePrefetch } = require('./prefetch');
@@ -51,7 +51,7 @@ function buildProxyHeaders(req, url, isRoblox) {
   if (isRoblox) {
     headers.origin = 'https://play.roblox.com';
     headers.referer = 'https://play.roblox.com/';
-    const cookies = COOKIE_HOST.test(url.hostname) && cookieHeader();
+    const cookies = COOKIE_HOST.test(url.hostname) && cookieHeader(req);
     if (cookies) headers.cookie = cookies;
     if (headers['user-agent']) headers['user-agent'] = headers['user-agent'].replace(/Claude\/[\d.]+\s*/, '');
   } else {
@@ -132,7 +132,8 @@ const FIRE_AND_FORGET = [
   [/^ecsv2\.roblox\.com\/(client|timespent)\/pbe$/, 202],
   [/^ephemeralcounters\.api\.roblox\.com\//, 200],
 ];
-let csrfToken = null;
+const csrfTokens = new Map();
+const CSRF_SESSIONS = 200;
 
 const ERA_ASSET_CACHE = 'public, max-age=604800';
 
@@ -181,6 +182,7 @@ async function handleProxy(req, res, targetUrl) {
   const route = `${req.method} ${url.hostname}${url.pathname}`;
   const client = clientId(req);
   const isAsset = req.method === 'GET' && CDN_ASSET_HOST.test(url.hostname);
+  const tracksBatch = req.method === 'POST' && BATCH_PATH.test(url.pathname);
 
   let body;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -208,19 +210,20 @@ async function handleProxy(req, res, targetUrl) {
     upstream.request(url, { method: req.method, headers, body }).catch(() => {});
     return;
   }
+  const session = sessionKey(req);
   const writes = WRITE_METHODS.has(req.method) && COOKIE_HOST.test(url.hostname);
-  if (writes && csrfToken && !headers['x-csrf-token']) headers['x-csrf-token'] = csrfToken;
+  if (writes && csrfTokens.has(session) && !headers['x-csrf-token']) headers['x-csrf-token'] = csrfTokens.get(session);
   const sendResponse = (response, entry, label) => (eraLocal ? mergeEraBatch(res, eraLocal, response) : sendProxied(req, res, response, entry, label));
 
   if (PROXY_LOG) console.log(`[proxy] ${route}`);
 
-  const cacheKey = proxyCacheKey(req.method, url, targetUrl, body);
+  const cacheKey = proxyCacheKey(req.method, url, targetUrl, body, session);
   if (cacheKey) {
     const hit = proxyCacheGet(cacheKey);
     if (hit) {
       await sendResponse(hit, hit, 'hit');
       if (isAsset) delivered(client, url, hit, hit);
-      if (req.method === 'POST' && BATCH_PATH.test(url.pathname)) recordBatch(client, body, hit);
+      if (tracksBatch) recordBatch(client, body, hit);
       if (PROXY_LOG) console.log(`[proxy] ⇒ hit ${route} ${elapsed()}`);
       return;
     }
@@ -249,7 +252,7 @@ async function handleProxy(req, res, targetUrl) {
       if (shared) {
         await sendResponse(shared, shared, 'coalesced');
         if (isAsset) delivered(client, url, shared, shared);
-        if (req.method === 'POST' && BATCH_PATH.test(url.pathname)) recordBatch(client, body, shared);
+        if (tracksBatch) recordBatch(client, body, shared);
         if (PROXY_LOG) console.log(`[proxy] ⇒ coalesced ${route} ${elapsed()}`);
         return;
       }
@@ -263,12 +266,14 @@ async function handleProxy(req, res, targetUrl) {
   const started = performance.now();
   try {
     let up = await upstream.request(url, { method: req.method, headers, body });
-    if (up.cookies.length) storeCookies(up.cookies);
+    if (up.cookies.length) storeCookies(res, up.cookies);
     if (writes && up.status === 403 && up.headers['x-csrf-token']) {
-      csrfToken = up.headers['x-csrf-token'];
-      headers['x-csrf-token'] = csrfToken;
+      csrfTokens.delete(session);
+      csrfTokens.set(session, up.headers['x-csrf-token']);
+      if (csrfTokens.size > CSRF_SESSIONS) csrfTokens.delete(csrfTokens.keys().next().value);
+      headers['x-csrf-token'] = up.headers['x-csrf-token'];
       up = await upstream.request(url, { method: req.method, headers, body });
-      if (up.cookies.length) storeCookies(up.cookies);
+      if (up.cookies.length) storeCookies(res, up.cookies);
     }
 
     const encoding = upstream.contentEncoding(up.headers);

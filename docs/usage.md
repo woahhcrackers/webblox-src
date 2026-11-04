@@ -160,7 +160,7 @@ Wisp mode runs without the Node server and opens the launcher at `/launcher/`.
 The page asks for your `.ROBLOSECURITY` value the first time and stores it in the browser's
 `localStorage`. On each load it checks that Roblox still accepts the saved session, and asks for a new
 one if not. A pasted value that Roblox rejects is not saved. Wisp keeps its own session, separate from
-`.roblosecurity`.
+the server mode's sign-in.
 
 Roblox requests go through a public relay listed in `public/cobalt/wisps.js`, or the one you give with
 `?wisp=`. Cobalt's epoxy transport does TLS inside the browser, so the relay sees which hosts you

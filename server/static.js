@@ -85,8 +85,6 @@ const XHR_INTERCEPTOR = `
       return new URL(url).origin !== origin;
     } catch { return false; }
   }
-  // Quick Sign-in steps go to the page (index.html), which explains a code that stalls
-  // because Roblox refused the approving device's location.
   var quickLogin = /^https:\\/\\/(?:apis\\.roblox\\.com\\/auth-token-service\\/v1\\/login\\/(create|status|cancel)|auth\\.roblox\\.com\\/v2\\/(login))(?:[?#]|$)/;
   var quickLoginChannel = null;
   function watchQuickLogin(xhr, url) {

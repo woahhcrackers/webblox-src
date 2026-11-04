@@ -17,7 +17,7 @@ const { handleGlTrace } = require('./gl-trace');
 
 const ENGINE_PARAMS = ['placeId', 'launcher', 'flag'];
 
-const server = http.createServer((req, res) => {
+function handle(req, res) {
   if (!isTrustedRequest(req)) {
     res.writeHead(403, { 'Content-Type': 'text/plain' });
     res.end('Forbidden');
@@ -39,7 +39,7 @@ const server = http.createServer((req, res) => {
   if (req.url.startsWith(PROXY_PREFIX)) {
     const targetUrl = req.url.slice(PROXY_PREFIX.length);
     if (isEngineSettingsUrl(targetUrl)) {
-      handleEngineSettings(res, targetUrl);
+      handleEngineSettings(req, res, targetUrl);
       return;
     }
     if (isSceneUrl(targetUrl)) {
@@ -203,8 +203,9 @@ const server = http.createServer((req, res) => {
   } catch (err) {
     failed(err);
   }
-});
+}
 
+const server = http.createServer(handle);
 server.keepAliveTimeout = 65 * 1000;
 server.headersTimeout = 70 * 1000;
 server.on('connection', (socket) => { try { socket.setNoDelay(true); } catch {} });

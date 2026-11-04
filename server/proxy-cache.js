@@ -19,6 +19,7 @@ const THUMBNAIL_BATCH = /^thumbnails\.roblox\.com\/v1\/batch$/;
 const PERSONAL_THUMBNAIL = /Avatar|Outfit/;
 const THUMBNAIL_TTL_MS = 5 * 60 * 1000;
 const LIVE_THUMBNAIL = /^thumbnails\.roblox\.com\/v1\/.*-3d$/;
+const SHARED_HOST = /(^|\.)(rbxcdn\.com|contentdelivery\.roblox\.com|thumbnails\.roblox\.com)$/i;
 const STEADY_API = [
   [/^avatar\.roblox\.com\/v1\/avatar-rules$/, 60 * 60 * 1000],
   [/^catalog\.roblox\.com\/v1\/(categories|subcategories)$/, 60 * 60 * 1000],
@@ -39,15 +40,15 @@ function isThumbnailBatch(method, url, body) {
   return method === 'POST' && THUMBNAIL_BATCH.test(url.hostname + url.pathname) && !PERSONAL_THUMBNAIL.test(String(body || ''));
 }
 
-function proxyCacheKey(method, url, targetUrl, body) {
+function proxyCacheKey(method, url, targetUrl, body, session) {
   if (LIVE_THUMBNAIL.test(url.hostname + url.pathname)) return null;
   if (steadyApiTtl(method, url)) return `G ${targetUrl}`;
   if (!PROXY_CACHE_ALL && !CACHEABLE_HOST.test(url.hostname)) return null;
-  if (isThumbnailBatch(method, url, body)) return `P ${targetUrl} ${crypto.createHash('sha1').update(body || Buffer.alloc(0)).digest('hex')}`;
-  if (method === 'GET' || method === 'HEAD') return `G ${targetUrl}`;
-  if (method === 'POST' && (BATCH_PATH.test(url.pathname) || USERS_PATH.test(url.pathname))) {
-    return `P ${targetUrl} ${crypto.createHash('sha1').update(body || Buffer.alloc(0)).digest('hex')}`;
-  }
+  const digest = () => crypto.createHash('sha1').update(body || Buffer.alloc(0)).digest('hex');
+  if (isThumbnailBatch(method, url, body)) return `P ${targetUrl} ${digest()}`;
+  const scope = SHARED_HOST.test(url.hostname) ? '' : ` ${session}`;
+  if (method === 'GET' || method === 'HEAD') return `G ${targetUrl}${scope}`;
+  if (method === 'POST' && (BATCH_PATH.test(url.pathname) || USERS_PATH.test(url.pathname))) return `P ${targetUrl} ${digest()}${scope}`;
   return null;
 }
 
@@ -164,11 +165,6 @@ function sweepExpired() {
 }
 setInterval(sweepExpired, 10 * 1000).unref();
 
-function clearProxyCache() {
-  proxyCache.clear();
-  proxyCacheBytes = 0;
-}
-
 const residentMB = () => +(proxyCacheBytes / 1048576).toFixed(1);
 
 module.exports = {
@@ -188,6 +184,5 @@ module.exports = {
   sendProxied,
   proxyCacheSet,
   retireServed,
-  clearProxyCache,
   residentMB,
 };

@@ -4,7 +4,6 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { promisify } = require('util');
 const { BASE } = require('./config');
-const { COOKIE_HOST } = require('./shared');
 const { proxyCache } = require('./proxy-cache');
 const upstream = require('./upstream');
 
@@ -257,8 +256,7 @@ async function download(href) {
   const hit = proxyCache.get(`G ${href}`);
   if (hit) return upstream.decode(hit.body, hit.encoding);
   const url = new URL(href);
-  const headers = COOKIE_HOST.test(url.hostname) ? { cookie: require('./session').cookieHeader() } : {};
-  const up = await upstream.request(url, { headers });
+  const up = await upstream.request(url);
   if (up.status !== 200) return null;
   return upstream.decode(up.body, upstream.contentEncoding(up.headers));
 }

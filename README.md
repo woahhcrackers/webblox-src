@@ -24,7 +24,8 @@ npm start
 | `http://localhost:3000/roblox` | Roblox's own launcher |
 
 When there is no signed in session, you are sent to Roblox's sign-in page, and Quick Sign In works. The
-server saves the session to `.roblosecurity` in the project folder. Deleting the file signs you out.
+session lives in that browser's cookies, like on roblox.com: each browser signs in on its own, and a
+private window starts signed out. The server keeps no copy.
 Approve a Quick Sign In code from a device on the same network as the computer running the server:
 Roblox refuses the approval from another network or city (mobile data and VPNs count), and the page
 says so under the code. In Wisp mode Roblox sees the relay's location, so it usually refuses Quick Sign In.
@@ -48,5 +49,5 @@ To use without the Node server, see [Wisp mode](docs/usage.md#wisp-mode).
 |---|---|
 | Blank page, console mentions `WebAssembly.Suspending` | No JSPI, use an updated Chromium browser. |
 | Stuck loading while window is hidden | Keep the window visible. |
-| Join failing with 401 or 403 | Cookie/session expired. Sign in again or replace `.roblosecurity`. |
+| Join failing with 401 or 403 | Cookie/session expired. Sign in again. |
 | Joins hang | Run `npm run flags` to see what Roblox changed since the flag pin, and `npm run flags -- bisect start` to find the flag. See [Pinning the flags](docs/maintaining.md#pinning-the-flags). |
