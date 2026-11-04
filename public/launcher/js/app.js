@@ -97,7 +97,7 @@ async function loadFriends() {
 function friendTile(friend, xbox) {
   const inGame = friend.presence === IN_GAME && friend.universeId;
   const name = state.names[friend.id]?.displayName || 'Friend';
-  const open = link('friend', inGame ? `#/game/${friend.universeId}/friend/${friend.id}` : `#/user/${friend.id}`);
+  const open = link('friend', inGame && xbox ? `#/game/${friend.universeId}/friend/${friend.id}` : `#/user/${friend.id}`);
   const face = el('span', 'friend-face');
   face.append(image(state.faces[friend.id]));
   if (friend.presence) {
