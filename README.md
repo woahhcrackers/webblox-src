@@ -8,6 +8,10 @@
 WebBlox is a modified version of Roblox's official WebAssembly client that lets you play any Roblox game
 that the Windows client can play. It also includes a launcher.
 
+## Contributors
+
+<a href="https://github.com/q8j-dev"><img src="art/contributors/q8j-dev.svg" width="72" alt="q8j-dev" title="q8j-dev"></a>&nbsp;&nbsp;&nbsp;<a href="https://github.com/gboiuokbc"><img src="art/contributors/gboiuokbc.svg" width="72" alt="bog" title="bog"></a>&nbsp;&nbsp;&nbsp;<a href="https://github.com/NotRexed"><img src="art/contributors/NotRexed.svg" width="72" alt="NotRexed" title="NotRexed"></a>
+
 ## Quick start
 
 You need Node 22.15 or newer and a Chromium browser with WebAssembly JSPI and `exnref`. Current
