@@ -10,7 +10,7 @@ that the Windows client can play. It also includes a launcher.
 
 ## Contributors
 
-<a href="https://github.com/q8j-dev"><img src="art/contributors/q8j-dev.svg" width="72" alt="q8j-dev" title="q8j-dev"></a>&nbsp;&nbsp;&nbsp;<a href="https://github.com/gboiuokbc"><img src="art/contributors/gboiuokbc.svg" width="72" alt="bog" title="bog"></a>&nbsp;&nbsp;&nbsp;<a href="https://github.com/NotRexed"><img src="art/contributors/NotRexed.svg" width="72" alt="NotRexed" title="NotRexed"></a>
+<a href="https://github.com/q8j-dev"><picture><source media="(prefers-color-scheme: dark)" srcset="art/contributors/q8j-dev-dark.svg"><img src="art/contributors/q8j-dev-light.svg" width="72" alt="q8j." title="q8j."></picture></a>&nbsp;&nbsp;&nbsp;<a href="https://github.com/gboiuokbc"><picture><source media="(prefers-color-scheme: dark)" srcset="art/contributors/gboiuokbc-dark.svg"><img src="art/contributors/gboiuokbc-light.svg" width="72" alt="bog" title="bog"></picture></a>&nbsp;&nbsp;&nbsp;<a href="https://github.com/NotRexed"><picture><source media="(prefers-color-scheme: dark)" srcset="art/contributors/NotRexed-dark.svg"><img src="art/contributors/NotRexed-light.svg" width="72" alt="NotRexed" title="NotRexed"></picture></a>
 
 ## Quick start
 
