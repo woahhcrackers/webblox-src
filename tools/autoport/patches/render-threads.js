@@ -87,7 +87,12 @@ class Generator {
 
   particleCurves() {
     const { ctx } = this;
-    ctx.requireUnchanged(['CURVE_TABLE'], 'the patch reads each table straight out of its hash entry');
+    if (!ctx.unchanged('CURVE_TABLE')) {
+      const TABLE_BYTES = 512;
+      ctx.site('CURVE_TABLE', () => seq(get(1), load(8), get(v('entry')), load(8), i32(TABLE_BYTES), call(v('compare'))), { label: 'the key compare that reads the table at offset 8 of the key' });
+      ctx.site('CURVE_TABLE', () => seq(get(v('cache')), get(v('entry')), load(v('field')), i32(TABLE_BYTES), A.prefixed(0xfc, 10)), { label: 'the table copy into the per-slot cache' });
+      ctx.note('CURVE_TABLE changed, but it still compares each key by the 512 byte table at offset 8 of the key, so the particle curve patch still reads the right table.');
+    }
     const lookup = (f, key, slot) => seq(get(v('self')), load(v('owner')), get(v(key)), i32(slot), call(f('CURVE_TABLE')));
     const hit = ctx.site('FILL_PARTICLES', f => seq(lookup(f, 'k0', 0), put(v('t0')), lookup(f, 'k1', 1), put(v('t1')), lookup(f, 'k2', 2), tee(v('t2'))), { label: 'the three curve lookups' });
     const b = hit.bindings;
@@ -152,7 +157,14 @@ class Generator {
     const compare = ctx.site('RASTER_STATE', () => seq(get(v('cache')), load8(v('cachedClamp')), get(v('next')), load8(v('clamp')), NE, brIf(0), get(v('cache')), load8(v('cachedOther')), get(v('next')), load8(v('other')), EQ, brIf(1), end, get(v('cache')), get(v('next')), load64(0), store64(v('stateField'))), { label: 'the cached raster state compare and store' });
     const b = compare.bindings;
     if (value(b, 'cachedClamp') - value(b, 'stateField') !== value(b, 'clamp')) throw new PortError('the raster state compare no longer lines up with the cached state', { symbol: 'RASTER_STATE' });
-    if (!ctx.unchanged('RASTER_WRITER')) ctx.note('RASTER_WRITER changed. Check that raster state byte 3 is still depth clamp.');
+    let writerSame = null;
+    try {
+      writerSame = ctx.unchanged('RASTER_WRITER');
+    } catch (error) {
+      if (!(error instanceof PortError)) throw error;
+    }
+    if (writerSame === null) ctx.note('RASTER_WRITER has no match in the new build. Check that raster state byte 3 is still depth clamp.');
+    else if (!writerSame) ctx.note('RASTER_WRITER changed. Check that raster state byte 3 is still depth clamp.');
     const toggle = seq(get(value(b, 'next')), load8(value(b, 'clamp')), ifThen(), i32(STATE.GL_DEPTH_CLAMP), call(this.module.importIndex('glEnable')), elseThen, i32(STATE.GL_DEPTH_CLAMP), call(this.module.importIndex('glDisable')), end);
     this.editor(ctx.func('RASTER_STATE')).insertAt(compare.end, encode(toggle));
   }
@@ -189,9 +201,7 @@ class Generator {
     const e = entry.bindings;
     if (value(e, 'rectHeight') !== value(r, 'rectSize') + 4) throw new PortError('the shadow rect width and height are no longer next to each other', { symbol: 'SHADOW_UPDATE' });
     const shadow = ctx.site('SHADOW_UPDATE', () => seq(get(value(e, 'out')), get(value(e, 'entry')), i32(v('shadowOffset')), ADD, store(v('entryField'))), { label: 'the shadow map pointer store' });
-    const config = ctx.site('SHADOW_UPDATE', f => seq(call(f('RENDER_CONFIG')), gap(12), loadf(v('lodField')), put(v('lod'))), { label: 'the render config read' });
-    const c = config.bindings;
-    const lod = ctx.site('SHADOW_UPDATE', () => seq(get(value(e, 'out')), get(value(c, 'lod')), get(value(e, 'height')), F32_FROM_I32, F32_DIV, storef(v('scaleField'))), { label: 'the shadow scale store' });
+    const scale = this.shadowScale(value(e, 'out'), value(e, 'height'));
     const occlusion = ctx.site('SHADOW_UPDATE', () => seq(get(value(e, 'out')), i32(v('queryBase')), ADD, gap(2), get(index), i32(value(g, 'groupBytes')), MUL, ADD, i32(0), call(v('occlusion'))), { label: 'the occlusion call' });
     const o = occlusion.bindings;
     ctx.bindFunction('OCCLUSION', value(o, 'occlusion'), 'the occlusion call');
@@ -205,11 +215,36 @@ class Generator {
         jobsBegin: value(p, 'jobsBegin'), jobsEnd: value(p, 'jobsEnd'), jobBytes,
         entries: value(r, 'entries'), entryIndex: value(r, 'entryIndex'), entryBytes: value(r, 'entryBytes'), rectField: value(r, 'rectField'),
         rectWidth: value(r, 'rectSize'), rectHeight: value(e, 'rectHeight'), padding, jobResult: value(r, 'jobResult'),
-        shadowOffset: value(shadow.bindings, 'shadowOffset'), lodField: value(c, 'lodField'),
-        queryEntry: value(shadow.bindings, 'entryField') - queryBase, queryZero: value(e, 'zeroField') - queryBase, queryScale: value(lod.bindings, 'scaleField') - queryBase,
+        shadowOffset: value(shadow.bindings, 'shadowOffset'), lodField: scale.lodField,
+        queryEntry: value(shadow.bindings, 'entryField') - queryBase, queryZero: value(e, 'zeroField') - queryBase, queryScale: scale.scaleField - queryBase,
       },
       args: { context: value(p, 'context'), scratch, first: value(p, 'first'), count: value(p, 'count'), last: value(p, 'last') },
     };
+  }
+
+  shadowScale(out, height) {
+    const { ctx } = this;
+    const forms = [
+      () => {
+        const config = ctx.site('SHADOW_UPDATE', f => seq(call(f('RENDER_CONFIG')), gap(12), loadf(v('lodField')), put(v('lod'))), { label: 'the render config read' });
+        const store = ctx.site('SHADOW_UPDATE', () => seq(get(out), get(value(config.bindings, 'lod')), get(height), F32_FROM_I32, F32_DIV, storef(v('scaleField'))), { label: 'the shadow scale store' });
+        return { lodField: value(config.bindings, 'lodField'), scaleField: value(store.bindings, 'scaleField') };
+      },
+      () => {
+        const site = ctx.site('SHADOW_UPDATE', f => seq(call(f('RENDER_CONFIG')), put(v('config')), gap(12), get(out), get(v('config')), loadf(v('lodField')), get(height), F32_FROM_I32, F32_DIV, storef(v('scaleField'))), { label: 'the shadow scale computed straight from the render config' });
+        return { lodField: value(site.bindings, 'lodField'), scaleField: value(site.bindings, 'scaleField') };
+      },
+    ];
+    let first = null;
+    for (const form of forms) {
+      try {
+        return form();
+      } catch (error) {
+        if (!(error instanceof PortError)) throw error;
+        first = first || error;
+      }
+    }
+    throw first;
   }
 
   rectPadding(instruction) {

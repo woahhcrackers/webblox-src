@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { portList, apply, isRenameable, tokenize } = require('../patches/js-text');
+const { portList, apply, isRenameable, tokenize, mergeEdits } = require('../patches/js-text');
 
 test('a patch whose text is unchanged stays as it is', () => {
   const [result] = portList('var a=1;e.postMessage({cmd:1,mem:Ce});', [['e.postMessage({cmd:1,mem:Ce})', 'e.postMessage({cmd:1,mem:Ce,gl:g})', 1]]);
@@ -49,10 +49,37 @@ test('property names are not renameable', () => {
 });
 
 test('a missing target fails with a reason and the closest text', () => {
-  const [result] = portList('function other(){return 1}', [['function In(){return gone}', 'x', 1]]);
+  const [result] = portList('var unrelated=[1,2,3];', [['function In(){return gone}', 'x', 1]]);
   assert.equal(result.status, 'failed');
   assert.equal(result.reason, 'not found');
   assert.ok(result.closest !== undefined);
+});
+
+test('a Roblox edit inside code the patch keeps is carried into the replacement', () => {
+  const from = 'function In(){try{await l.run()}catch(a){console.error("threw",a)}e.post(0)}';
+  const to = 'function In(){var b=!1;try{await l.run()}catch(a){console.error("threw",a)}b=!0;e.post(0)}';
+  const updated = 'x=1;function Qn(){try{await l.run()}catch(a){console.error("threw",a),l.report?.(a)}e.post(0)}y=2;';
+  const [result] = portList(updated, [[from, to, 1]]);
+  assert.equal(result.status, 'merged');
+  assert.equal(result.from, 'function Qn(){try{await l.run()}catch(a){console.error("threw",a),l.report?.(a)}e.post(0)}');
+  assert.equal(result.to, 'function Qn(){var b=!1;try{await l.run()}catch(a){console.error("threw",a),l.report?.(a)}b=!0;e.post(0)}');
+  assert.deepEqual(result.edits, [{ removed: '', added: ',l.report?.(a)' }]);
+  assert.equal(apply(updated, [[result.from, result.to]]), `x=1;${result.to}y=2;`);
+});
+
+test('a Roblox edit inside code the patch rewrites stops the merge', () => {
+  const from = 'function In(){var r=1,t=0;go(r,t);done()}';
+  const to = 'function In(){var r=2,t=0;go(r,t);done()}';
+  const [result] = portList('function In(){var r=5,t=0;go(r,t);done()}', [[from, to, 1]]);
+  assert.equal(result.status, 'failed');
+  assert.match(result.reason, /Roblox changed code that this patch rewrites/);
+  assert.equal(result.closest.text, 'function In(){var r=5,t=0;go(r,t);done()}');
+});
+
+test('the three-way merge applies Roblox edits at the right place', () => {
+  const merged = mergeEdits(tokenize('a(1);b(2);c(3)'), tokenize('a(1);x();b(2);c(3)'), tokenize('a(1);b(2,9);c(3)'));
+  assert.equal(merged.merged, 'a(1);x();b(2,9);c(3)');
+  assert.ok(mergeEdits(tokenize('a(1);b(2)'), tokenize('a(1);b(7)'), tokenize('a(1);b(8)')).conflict);
 });
 
 test('a code pattern with the wrong count fails', () => {

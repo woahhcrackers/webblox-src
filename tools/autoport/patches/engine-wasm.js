@@ -162,8 +162,9 @@ function nextConstants(profile, threads) {
 function doubtfulSymbols(evidence) {
   const doubts = [];
   for (const [name, entry] of Object.entries(evidence)) {
-    if (entry.witness || entry.unchanged !== false) continue;
-    if (WEAK_MATCHES.has(entry.how)) doubts.push(`${name} is function ${entry.target} from a ${entry.how} match, and no code pattern confirmed it.`);
+    if (entry.witness || entry.confirmed || entry.unchanged !== false) continue;
+    if (entry.inferred) doubts.push(`${name} is function ${entry.target}, inferred from ${entry.how} (${entry.detail}), and no code pattern confirmed it.`);
+    else if (WEAK_MATCHES.has(entry.how)) doubts.push(`${name} is function ${entry.target} from a ${entry.how} match, and no code pattern confirmed it.`);
     else if (entry.neighborRatio < MIN_NEIGHBOR_RATIO) doubts.push(`${name} is function ${entry.target}, but only ${entry.neighbors} of its neighbours agree, and no code pattern confirmed it.`);
   }
   return doubts;
@@ -242,6 +243,13 @@ function portWasm({ oldPristine, newPristine, profile, homePlan, homeBodies, cac
   const { functions, missing } = nextSymbols(threadContext, profile);
   const failedRequired = units.some(unit => unit.required && unit.status !== 'ported');
   const evidence = Object.fromEntries(threadContext.symbolEvidence);
+  if (!identity) {
+    for (const entry of Object.values(evidence)) {
+      if (entry.witness || entry.unchanged !== false || !(WEAK_MATCHES.has(entry.how) || entry.inferred)) continue;
+      const confirmed = threadContext.confirmFunction(entry.old, entry.target);
+      if (confirmed) entry.confirmed = confirmed;
+    }
+  }
   const result = {
     ok: !failedRequired && Boolean(home),
     units,

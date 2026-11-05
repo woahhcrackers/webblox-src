@@ -24,6 +24,7 @@ const RECOVERY_FILE = 'pristine.delta';
 const ENGINE_ONLY_RUNTIME = /__webblox|__wb/;
 const WARMUP = 'shader-warmup.json';
 const CLONE = fs.constants.COPYFILE_FICLONE;
+const MATCH_SOURCES = ['match/matcher.js', 'match/features.js', 'match/align.js', 'wasm/module.js', 'wasm/image.js'];
 
 const OUTCOME = { READY: 'ready', PARTIAL: 'partial', FAILED: 'failed', CURRENT: 'up to date' };
 const EXIT = { [OUTCOME.READY]: 0, [OUTCOME.CURRENT]: 0, [OUTCOME.FAILED]: 1, [OUTCOME.PARTIAL]: 2 };
@@ -81,9 +82,7 @@ class MatchCache {
   constructor(dir) {
     this.dir = dir;
     const hash = crypto.createHash('sha256');
-    for (const file of [...fs.readdirSync(path.join(__dirname, 'match')).map(name => path.join(__dirname, 'match', name)), path.join(__dirname, 'wasm', 'module.js'), path.join(__dirname, 'wasm', 'image.js')]) {
-      hash.update(fs.readFileSync(file));
-    }
+    for (const file of MATCH_SOURCES) hash.update(fs.readFileSync(path.join(__dirname, file)));
     this.tag = hash.digest('hex').slice(0, 16);
   }
 
@@ -219,6 +218,7 @@ class Pipeline {
       }
       const warnings = [];
       if (result.count !== oldList[index][2]) warnings.push(`the text appears ${result.count} times, and it used to appear ${oldList[index][2]} times`);
+      if (result.status === 'merged') warnings.push(`Roblox edited this code, and the tool carried the edit into the patch: ${result.edits.map(edit => `\`${edit.removed}\` became \`${edit.added}\``).join('; ')}`);
       this.unit({ id: `${group}-${index}`, group, title: label, required, status: result.status === 'unchanged' ? 'unchanged' : 'ported', warnings, renames: result.renames });
       next.push([result.from, result.to, result.count]);
     });

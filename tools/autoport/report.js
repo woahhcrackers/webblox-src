@@ -3,7 +3,7 @@
 const STATUS_ORDER = { failed: 0, skipped: 1, ported: 2, unchanged: 3 };
 const GROUP_TITLES = { wasm: 'Engine wasm', models: 'Lua models', webclient: 'WebClient.js', loader: 'WasmPlayer.js', shaders: 'Shaders', patcher: 'Patcher' };
 const WEAK = new Set(['fuzzy', 'twin']);
-const PROBLEM_KINDS = { stub: 'Function the backport replaces', function: 'Function', address: 'Data address', string: 'String', slot: 'Table slot', type: 'Function type', import: 'Import', global: 'Global' };
+const PROBLEM_KINDS = { stub: 'Function the backport replaces', function: 'Function', address: 'Data address', string: 'String', slot: 'Table slot', type: 'Function type', import: 'Import', global: 'Global', vtable: 'Virtual call offset' };
 
 function cell(text) {
   return String(text === undefined || text === null ? '' : text).replace(/\|/g, '\\|').replace(/\n/g, ' ');
@@ -38,7 +38,12 @@ function renderFailure(unit) {
   if (details.func !== undefined) lines.push('', `Function ${details.func}${details.site ? `, looking for ${details.site}` : ''}.`);
   if (details.closestMatch) lines.push('', `Closest match: ${details.closestMatch}.`);
   if (details.nearby) lines.push('', '```', details.nearby, '```');
-  if (details.closest) lines.push('', `Closest text in the new file: \`${String(details.closest.text || details.closest).slice(0, 200)}\``);
+  if (typeof details.closest === 'string') lines.push('', `Closest text in the new file: \`${details.closest.slice(0, 300)}\``);
+  else if (details.closest && details.closest.text) lines.push('', `Closest text in the new file: \`${details.closest.text.slice(0, 300)}\``);
+  else if (details.closest && details.closest.totalTokens) {
+    const { matchedTokens, totalTokens, continuesWith, found } = details.closest;
+    lines.push('', `The first ${matchedTokens} of ${totalTokens} tokens still match. The patch expects \`${continuesWith}\` next, and the new file has \`${found.slice(0, 120)}\`.`);
+  }
   if (details.problems) {
     const rows = details.problems.slice(0, 40).map(problem => [PROBLEM_KINDS[problem.kind] || problem.kind, problem.old !== undefined ? problem.old : problem.name, problem.where || problem.reason || '']);
     lines.push('', table(['Kind', 'Old value', 'Where'], rows));
@@ -90,11 +95,14 @@ function renderReport(report) {
   }
 
   if (report.symbols && Object.keys(report.symbols).length) {
-    const rows = Object.entries(report.symbols).map(([name, entry]) => [name, entry.old, entry.target, entry.how, entry.unchanged === undefined ? '' : entry.unchanged ? 'yes' : 'no', entry.similarity === undefined ? '' : entry.similarity, entry.neighbors || '']);
-    const weak = rows.filter(row => WEAK.has(row[3]));
+    const confirmation = entry => (entry.witness ? 'code pattern' : entry.confirmed || '');
+    const entries = Object.entries(report.symbols);
+    const rows = entries.map(([name, entry]) => [name, entry.old, entry.target, entry.how, entry.unchanged === undefined ? '' : entry.unchanged ? 'yes' : 'no', entry.similarity === undefined ? '' : entry.similarity, entry.neighbors || '', confirmation(entry)]);
+    const weak = entries.filter(([, entry]) => WEAK.has(entry.how) || entry.inferred);
+    const unconfirmed = weak.filter(([, entry]) => entry.unchanged === false && !confirmation(entry));
     out.push('## Named functions', '');
-    if (weak.length) out.push(`${weak.length} of these came from a weak match. A pattern check confirmed each one that a patch edits.`, '');
-    out.push(table(['Name', 'Old', 'New', 'Match', 'Same code', 'Similarity', 'Neighbours'], rows), '');
+    if (weak.length) out.push(`${weak.length} of these came from a weak match or were inferred. ${unconfirmed.length ? `${unconfirmed.length} of them have no independent confirmation and are listed under the checks above.` : 'A code pattern, the call sites or the table position confirmed each one that changed.'}`, '');
+    out.push(table(['Name', 'Old', 'New', 'Match', 'Same code', 'Similarity', 'Neighbours', 'Confirmed by'], rows), '');
     if (report.missingSymbols && report.missingSymbols.length) out.push(`No match for: ${report.missingSymbols.join(', ')}.`, '');
   }
 

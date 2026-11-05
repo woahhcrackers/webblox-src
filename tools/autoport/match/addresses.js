@@ -7,6 +7,13 @@ const BSS_BRACKET_SPAN = 4096;
 const CONTENT_RADIUS_WORDS = 8;
 const MIN_CONTENT_AGREEMENT = 0.9;
 const MIN_INFORMATIVE_WORDS = 2;
+const ROLE_WINDOW = 16;
+const ROLE_ANCHOR_REACH = 8;
+const ROLE_DEPTHS = [2, 1];
+const I32_CONST = 0x41;
+const CALL = 0x10;
+const MEMORY_KINDS = new Set([9, 16]);
+const INDEX_KINDS = new Set([2, 4]);
 
 class AddressResolver {
   constructor(matcher, alignmentFor) {
@@ -71,6 +78,84 @@ class AddressResolver {
     const ranked = [...votes.entries()].sort((a, b) => b[1] - a[1]);
     if (ranked[0][1] / total < MIN_WITNESS_SHARE) return null;
     return { value: ranked[0][0], how: 'aligned code', votes: ranked[0][1] };
+  }
+
+  regionOf(features, value) {
+    if (features.image.contains(value)) return 'data';
+    if (value >= features.image.high && value < features.heapBase) return 'bss';
+    return null;
+  }
+
+  roleToken(side, instruction) {
+    if (!instruction) return '|';
+    const features = side ? this.to : this.from;
+    if (instruction.op === I32_CONST) return `const:${this.regionOf(features, instruction.a) || 'number'}`;
+    if (instruction.op === CALL) return `call:${side ? instruction.a : this.matcher.map[instruction.a]}`;
+    const sub = instruction.sub >= 0 ? `.${instruction.sub}` : '';
+    if (MEMORY_KINDS.has(instruction.kind) || INDEX_KINDS.has(instruction.kind)) return `${instruction.op}${sub}:${instruction.a}`;
+    return `${instruction.op}${sub}`;
+  }
+
+  roleKey(side, decoded, index, step, depth) {
+    const parts = [];
+    for (let k = 1; k <= depth; k++) parts.push(this.roleToken(side, decoded[index + step * k]));
+    return parts.join(' ');
+  }
+
+  nearestAligned(alignment, index) {
+    const direct = alignment.newIndexFor(index);
+    if (direct >= 0) return direct;
+    for (let distance = 1; distance <= ROLE_ANCHOR_REACH; distance++) {
+      const before = alignment.newIndexFor(index - distance);
+      if (before >= 0) return before + distance;
+      const after = alignment.newIndexFor(index + distance);
+      if (after >= 0) return Math.max(0, after - distance);
+    }
+    return -1;
+  }
+
+  roleCandidate(oldDecoded, newDecoded, index, center, region) {
+    const before = this.roleKey(0, oldDecoded, index, -1, 1);
+    for (const depth of ROLE_DEPTHS) {
+      const after = this.roleKey(0, oldDecoded, index, 1, depth);
+      const found = [];
+      for (let k = Math.max(0, center - ROLE_WINDOW); k < Math.min(newDecoded.length, center + ROLE_WINDOW + 1); k++) {
+        const instruction = newDecoded[k];
+        if (instruction.op !== I32_CONST || this.regionOf(this.to, instruction.a) !== region) continue;
+        if (this.roleKey(1, newDecoded, k, 1, depth) !== after) continue;
+        found.push({ value: instruction.a, sameBefore: this.roleKey(1, newDecoded, k, -1, 1) === before });
+      }
+      if (!found.length) continue;
+      const strong = found.filter(entry => entry.sameBefore);
+      const values = new Set((strong.length ? strong : found).map(entry => entry.value));
+      return values.size === 1 ? [...values][0] : null;
+    }
+    return null;
+  }
+
+  byRole(address) {
+    const region = this.regionOf(this.from, address);
+    if (!region) return null;
+    const votes = new Map();
+    let total = 0;
+    for (const func of this.usersOf(address).slice(0, MAX_WITNESS_FUNCTIONS)) {
+      const target = this.matcher.map[func];
+      if (target < this.to.importCount) continue;
+      const { alignment, oldDecoded, newDecoded } = this.alignmentFor(func, target);
+      for (let i = 0; i < oldDecoded.length; i++) {
+        if (oldDecoded[i].op !== I32_CONST || oldDecoded[i].a !== address) continue;
+        const center = this.nearestAligned(alignment, i);
+        if (center < 0) continue;
+        const value = this.roleCandidate(oldDecoded, newDecoded, i, center, region);
+        if (value === null) continue;
+        votes.set(value, (votes.get(value) || 0) + 1);
+        total++;
+      }
+    }
+    if (!total) return null;
+    const ranked = [...votes.entries()].sort((a, b) => b[1] - a[1]);
+    if (ranked[0][1] / total < MIN_WITNESS_SHARE) return null;
+    return { value: ranked[0][0], how: 'code roles', votes: ranked[0][1] };
   }
 
   byString(address) {
@@ -160,7 +245,7 @@ class AddressResolver {
     const direct = this.matcher.addresses.get(address);
     let result;
     if (direct >= 0) result = { value: direct, how: 'code votes' };
-    else result = this.byWitness(address) || this.byString(address) || this.byInterpolation(address);
+    else result = this.byWitness(address) || this.byString(address) || this.byInterpolation(address) || this.byRole(address);
     this.results.set(address, result || null);
     return result || null;
   }

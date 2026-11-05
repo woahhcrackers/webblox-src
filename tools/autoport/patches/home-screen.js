@@ -11,6 +11,13 @@ const { HOW, HOW_NAMES } = require('../match/matcher');
 const MAIN_EXIT_TEXT = '[LIFECYCLE] no startup place id; exiting\n';
 const ASYNC_JS_IMPORT = 'emscripten_asm_const_async_on_main_thread';
 const NOP = 0x01;
+const LOCAL_GET = 0x20;
+const LOCAL_SET = 0x21;
+const LOCAL_TEE = 0x22;
+const I32_LOAD = 0x28;
+const I32_STORE = 0x36;
+const I32_CONST = 0x41;
+const MAX_VTABLE_BYTES = 1024;
 const WEAK_MATCHES = new Set([HOW.FUZZY, HOW.TWIN]);
 
 function sha(data) {
@@ -74,6 +81,13 @@ class HomeScreenPort {
     this.problems.push({ kind, ...detail });
   }
 
+  noteInferred(oldFunc, inferred) {
+    if (!this.inferred) this.inferred = new Set();
+    if (this.inferred.has(oldFunc)) return;
+    this.inferred.add(oldFunc);
+    this.warnings.push(`function ${oldFunc} has no direct match, so it maps to ${inferred.value} from ${inferred.how} (${inferred.detail})`);
+  }
+
   mapFunction(oldFunc, where) {
     if (oldFunc >= this.oldFunctionEnd) return this.newFunctionEnd + (oldFunc - this.oldFunctionEnd);
     if (oldFunc < this.oldModule.importCount) {
@@ -85,11 +99,25 @@ class HomeScreenPort {
     if (this.ctx.identity) return oldFunc;
     const target = this.ctx.matcher.map[oldFunc];
     if (target < 0) {
+      const inferred = this.ctx.inferFunction(oldFunc);
+      if (inferred) {
+        this.noteInferred(oldFunc, inferred);
+        return inferred.value;
+      }
       this.problem('function', { old: oldFunc, where, size: this.ctx.matcher.from.sizes[oldFunc] });
       return 0;
     }
-    if (WEAK_MATCHES.has(this.ctx.matcher.how[oldFunc])) this.warnings.push(`function ${oldFunc} (${where}) maps to ${target} by a ${HOW_NAMES[this.ctx.matcher.how[oldFunc]]} match`);
-    return target;
+    if (!WEAK_MATCHES.has(this.ctx.matcher.how[oldFunc])) return target;
+    if (!this.weakChecked) this.weakChecked = new Map();
+    if (!this.weakChecked.has(oldFunc)) {
+      const how = HOW_NAMES[this.ctx.matcher.how[oldFunc]];
+      const unchanged = this.ctx.matcher.from.canon[oldFunc] === this.ctx.matcher.to.canon[target];
+      const verdict = unchanged ? { keep: true, detail: 'same code' } : this.ctx.reconsiderFunction(oldFunc, target);
+      if (!verdict.keep) this.warnings.push(`function ${oldFunc} (${where}) had a ${how} match to ${target}, but ${verdict.detail}, so it maps to ${verdict.value}`);
+      else if (!verdict.detail) this.warnings.push(`function ${oldFunc} (${where}) maps to ${target} by a ${how} match that nothing else confirms`);
+      this.weakChecked.set(oldFunc, verdict.keep ? target : verdict.value);
+    }
+    return this.weakChecked.get(oldFunc);
   }
 
   mapType(oldType, where) {
@@ -156,6 +184,10 @@ class HomeScreenPort {
       return 0;
     }
     if (resolved.how.includes('layout')) this.warnings.push(`address ${address} (${where}) was placed at ${resolved.value} from the ${resolved.how}`);
+    else if (resolved.how === 'code roles' && !this.roleNoted?.has(address)) {
+      (this.roleNoted || (this.roleNoted = new Set())).add(address);
+      this.warnings.push(`address ${address} maps to ${resolved.value} by matching how the code uses it (${resolved.votes} vote(s)), because the compiler reordered the instructions around it`);
+    }
     return resolved.value;
   }
 
@@ -170,11 +202,85 @@ class HomeScreenPort {
     }
   }
 
+  singletonVtable(module, image, func) {
+    if (func < module.importCount || func >= module.functionCount) return null;
+    const decoded = module.decode(func);
+    const result = decoded[decoded.length - 2];
+    if (!result || result.op !== I32_CONST) return null;
+    for (let i = 0; i + 2 < decoded.length; i++) {
+      const [object, value, write] = [decoded[i], decoded[i + 1], decoded[i + 2]];
+      if (object.op === I32_CONST && object.a === result.a && value.op === I32_CONST && write.op === I32_STORE && write.a === 0 && image.contains(value.a)) return value.a;
+    }
+    return null;
+  }
+
+  vtableMethods(module, image, vtable) {
+    const methods = [];
+    for (let offset = 0; offset < MAX_VTABLE_BYTES; offset += 4) {
+      const word = image.word(vtable + offset);
+      if (word === null) break;
+      const func = module.slotFunctions.get(word);
+      if (func === undefined && word !== 0) break;
+      methods.push(func === undefined ? -1 : func);
+    }
+    return methods;
+  }
+
+  translateVtableOffset(oldGetter, offset, where) {
+    const oldVtable = this.singletonVtable(this.oldModule, this.oldImage, oldGetter);
+    if (oldVtable === null) return offset;
+    const newGetter = this.mapFunction(oldGetter, where);
+    const newVtable = this.singletonVtable(this.module, this.newImage, newGetter);
+    const label = `the virtual call at offset ${offset} on the object from function ${oldGetter} (${where})`;
+    if (newVtable === null) {
+      this.problem('vtable', { old: offset, where: label, reason: `function ${newGetter} no longer stores a vtable this tool can read` });
+      return offset;
+    }
+    const oldMethod = this.oldModule.slotFunctions.get(this.oldImage.word(oldVtable + offset));
+    if (oldMethod === undefined) {
+      this.problem('vtable', { old: offset, where: label, reason: 'the old vtable has no function there' });
+      return offset;
+    }
+    const target = this.mapFunction(oldMethod, label);
+    const hits = [];
+    this.vtableMethods(this.module, this.newImage, newVtable).forEach((func, index) => {
+      if (func === target) hits.push(index * 4);
+    });
+    if (hits.length === 1) {
+      if (hits[0] !== offset) this.warnings.push(`Roblox changed the vtable of the object from function ${oldGetter}, so ${label} now calls offset ${hits[0]}`);
+      return hits[0];
+    }
+    if (hits.includes(offset)) return offset;
+    this.problem('vtable', { old: offset, where: label, reason: `the new vtable holds the method ${target} in ${hits.length} places` });
+    return offset;
+  }
+
+  receiversOf(list) {
+    const receivers = new Map();
+    const writes = new Map();
+    list.forEach((instruction, index) => {
+      if (instruction.op !== LOCAL_SET && instruction.op !== LOCAL_TEE) return;
+      writes.set(instruction.a, (writes.get(instruction.a) || 0) + 1);
+      const previous = list[index - 1];
+      if (previous && previous.op === 0x10) receivers.set(instruction.a, previous.a);
+    });
+    for (const local of [...receivers.keys()]) if (writes.get(local) !== 1) receivers.delete(local);
+    return receivers;
+  }
+
   translateBody(index) {
     const { bytes } = this.parsed.bodies[index];
     const relocations = new Map(this.plan.relocations.bodies[index]);
     const code = bodyStart(bytes, 0);
     const parts = [bytes.subarray(0, code)];
+    const list = [];
+    for (let at = code; at < bytes.length;) {
+      const decoded = {};
+      readInstruction(bytes, at, decoded);
+      list.push(decoded);
+      at = decoded.end;
+    }
+    const receivers = this.receiversOf(list);
     let at = code;
     let position = 0;
     const where = `backport function ${index}`;
@@ -185,7 +291,13 @@ class HomeScreenPort {
       at = instruction.end;
       const raw = bytes.subarray(start, at);
       const op = instruction.op;
-      if (op === 0x10 || op === 0x12) {
+      const next = list[position + 1];
+      const vptr = list[position - 1];
+      const receiver = list[position - 2];
+      if (op === I32_LOAD && next && next.op === 0x11 && vptr && vptr.op === I32_LOAD && vptr.a === 0 && receiver && receiver.op === LOCAL_GET && receivers.has(receiver.a)) {
+        const offset = this.translateVtableOffset(receivers.get(receiver.a), instruction.a, where);
+        parts.push(Buffer.from([op]), uleb(instruction.align), uleb(offset));
+      } else if (op === 0x10 || op === 0x12) {
         parts.push(Buffer.from([op]), uleb(this.mapFunction(instruction.a, where)));
       } else if (op === 0x11 || op === 0x13) {
         parts.push(Buffer.from([op]), uleb(this.mapType(instruction.a, where)), uleb(instruction.b));
@@ -265,7 +377,14 @@ class HomeScreenPort {
     const count = this.parsed.bodies.length;
     const order = plan.order.map((target, index) => {
       if (target >= this.oldFunctionEnd) return this.newFunctionEnd + (target - this.oldFunctionEnd);
-      const mapped = this.ctx.identity ? target : this.ctx.matcher.map[target];
+      let mapped = this.ctx.identity ? target : this.ctx.matcher.map[target];
+      if ((mapped === undefined || mapped < 0) && !this.ctx.identity) {
+        const inferred = this.ctx.inferFunction(target);
+        if (inferred) {
+          this.noteInferred(target, inferred);
+          mapped = inferred.value;
+        }
+      }
       if (mapped === undefined || mapped < 0) {
         this.problem('stub', { old: target, index });
         return -1;

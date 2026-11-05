@@ -6,6 +6,7 @@ const { listing } = require('./wasm/print');
 const { alignTokens, gaps } = require('./match/align');
 const { HOW_NAMES } = require('./match/matcher');
 const { AddressResolver } = require('./match/addresses');
+const { FunctionInference } = require('./match/infer');
 
 class PortError extends Error {
   constructor(message, details = {}) {
@@ -99,24 +100,58 @@ class PortContext {
     return this.matcher.map[oldIndex];
   }
 
+  inferenceEngine() {
+    if (!this.inference) {
+      this.inference = new FunctionInference({
+        matcher: this.matcher,
+        alignmentFor: (func, target) => ({ alignment: this.alignment(func, target), oldDecoded: this.decoded('old', func), newDecoded: this.decoded('new', target) }),
+      });
+    }
+    return this.inference;
+  }
+
+  inferFunction(oldIndex) {
+    if (this.identity) return { value: oldIndex, how: 'identity', detail: '' };
+    return this.inferenceEngine().resolve(oldIndex);
+  }
+
+  confirmFunction(oldIndex, target) {
+    if (this.identity) return 'identity';
+    return this.inferenceEngine().confirm(oldIndex, target);
+  }
+
+  reconsiderFunction(oldIndex, target) {
+    if (this.identity) return { keep: true, detail: 'identity' };
+    return this.inferenceEngine().reconsider(oldIndex, target);
+  }
+
   func(name) {
     if (this.boundFunctions.has(name)) return this.boundFunctions.get(name);
     const oldIndex = this.oldFunc(name);
-    const target = this.mapFunction(oldIndex);
+    let target = this.mapFunction(oldIndex);
+    let inferred = null;
+    if (target === undefined || target < 0) {
+      inferred = this.inferFunction(oldIndex);
+      if (inferred) target = inferred.value;
+    }
     if (target === undefined || target < 0) throw new PortError(`no match for ${name} (function ${oldIndex} in the old build)`, { symbol: name });
     this.boundFunctions.set(name, target);
-    this.recordEvidence(name, oldIndex, target);
+    this.recordEvidence(name, oldIndex, target, inferred);
     return target;
   }
 
-  recordEvidence(name, oldIndex, target) {
+  recordEvidence(name, oldIndex, target, inferred = null) {
     if (this.symbolEvidence.has(name)) return;
     if (this.identity) {
       this.symbolEvidence.set(name, { old: oldIndex, target, how: 'identity', similarity: 1, witness: this.witnessed.has(name) });
       return;
     }
     const matcher = this.matcher;
-    const entry = { old: oldIndex, target, how: HOW_NAMES[matcher.how[oldIndex]], witness: this.witnessed.has(name) };
+    const entry = { old: oldIndex, target, how: inferred ? inferred.how : HOW_NAMES[matcher.how[oldIndex]], witness: this.witnessed.has(name) };
+    if (inferred) {
+      entry.inferred = true;
+      entry.detail = inferred.detail;
+    }
     if (oldIndex >= this.oldModule.importCount && target >= this.newModule.importCount) {
       entry.similarity = +matcher.similarity(oldIndex, target).toFixed(4);
       entry.unchanged = matcher.from.canon[oldIndex] === matcher.to.canon[target];

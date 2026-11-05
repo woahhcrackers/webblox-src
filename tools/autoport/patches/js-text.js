@@ -115,6 +115,128 @@ function findBestPrefix(text, tokens, renameable) {
   return { matchedTokens: best, totalTokens: tokens.length, continuesWith: tokens.slice(best, best + 12).join(''), found: where >= 0 ? text.slice(where, where + 120) : '' };
 }
 
+const MIN_ANCHOR_SHARE = 0.6;
+const MAX_REGION_GROWTH = 1.5;
+const REGION_SLACK = 200;
+const MAX_EDIT_SHARE = 0.25;
+
+function longestMatch(text, tokens, fromEnd, start = 0, limit = text.length) {
+  let low = 1;
+  let high = tokens.length;
+  let best = null;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const piece = fromEnd ? tokens.slice(tokens.length - mid) : tokens.slice(0, mid);
+    let compiled;
+    try {
+      compiled = compile(piece.join(''));
+    } catch {
+      high = mid - 1;
+      continue;
+    }
+    compiled.regex.lastIndex = start;
+    const match = compiled.regex.exec(text);
+    if (match && match.index + match[0].length <= limit) {
+      const names = new Map();
+      for (const [name, group] of compiled.groupOf) names.set(name, match.groups[group]);
+      best = { count: mid, index: match.index, end: match.index + match[0].length, names };
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return best;
+}
+
+function lcsPairs(a, b) {
+  const width = b.length + 1;
+  const table = new Int32Array((a.length + 1) * width);
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      table[i * width + j] = a[i] === b[j] ? table[(i + 1) * width + j + 1] + 1 : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+    }
+  }
+  const pairs = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      pairs.push([i, j]);
+      i++;
+      j++;
+    } else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return pairs;
+}
+
+function hunksOf(pairs, aLength, bLength) {
+  const hunks = [];
+  let lastA = -1;
+  let lastB = -1;
+  for (const [i, j] of [...pairs, [aLength, bLength]]) {
+    if (i > lastA + 1 || j > lastB + 1) hunks.push({ aStart: lastA + 1, aEnd: i, bStart: lastB + 1, bEnd: j });
+    lastA = i;
+    lastB = j;
+  }
+  return hunks;
+}
+
+function mergeEdits(base, ours, theirs) {
+  const oursOf = new Int32Array(base.length).fill(-1);
+  for (const [i, j] of lcsPairs(base, ours)) oursOf[i] = j;
+  const theirHunks = hunksOf(lcsPairs(base, theirs), base.length, theirs.length);
+  const edits = [];
+  for (const hunk of theirHunks) {
+    const left = hunk.aStart - 1;
+    const right = hunk.aEnd;
+    let kept = (left < 0 || oursOf[left] >= 0) && (right >= base.length || oursOf[right] >= 0);
+    for (let k = hunk.aStart; kept && k < hunk.aEnd; k++) if (oursOf[k] < 0) kept = false;
+    if (kept && left >= 0 && right < base.length && oursOf[right] - oursOf[left] !== right - left) kept = false;
+    const removed = base.slice(hunk.aStart, hunk.aEnd).join('');
+    const added = theirs.slice(hunk.bStart, hunk.bEnd).join('');
+    if (!kept) return { conflict: { removed, added } };
+    const start = left >= 0 ? oursOf[left] + 1 : oursOf[right] - right;
+    edits.push({ start, end: start + (hunk.aEnd - hunk.aStart), tokens: theirs.slice(hunk.bStart, hunk.bEnd), removed, added });
+  }
+  const out = ours.slice();
+  for (const edit of [...edits].sort((a, b) => b.start - a.start)) out.splice(edit.start, edit.end - edit.start, ...edit.tokens);
+  return { merged: out.join(''), edits: edits.map(({ removed, added }) => ({ removed, added })) };
+}
+
+function locateEdited(newText, from) {
+  const tokens = tokenize(from);
+  const head = longestMatch(newText, tokens, false);
+  if (!head) return null;
+  const limit = head.index + Math.ceil(from.length * MAX_REGION_GROWTH) + REGION_SLACK;
+  const tail = longestMatch(newText, tokens, true, head.end, limit);
+  if (!tail || head.count + tail.count < tokens.length * MIN_ANCHOR_SHARE) return null;
+  const names = new Map(head.names);
+  for (const [name, value] of tail.names) {
+    if (names.has(name) && names.get(name) !== value) return null;
+    names.set(name, value);
+  }
+  return { start: head.index, end: tail.end, names };
+}
+
+function mergeChanged(newText, from, to, shared, inFile) {
+  const region = locateEdited(newText, from);
+  if (!region) return null;
+  const theirsText = newText.slice(region.start, region.end);
+  if (newText.split(theirsText).length - 1 !== 1) return { reason: 'the edited code appears more than once in the new file' };
+  const base = tokenize(rewrite(from, region.names, shared, inFile));
+  const ours = tokenize(rewrite(to, region.names, shared, inFile));
+  const theirs = tokenize(theirsText);
+  const result = mergeEdits(base, ours, theirs);
+  if (result.conflict) return { reason: `Roblox changed code that this patch rewrites: \`${result.conflict.removed}\` became \`${result.conflict.added}\``, closest: { text: theirsText } };
+  const changed = result.edits.reduce((sum, edit) => sum + tokenize(edit.removed).length + tokenize(edit.added).length, 0);
+  if (changed > base.length * MAX_EDIT_SHARE) return { reason: `Roblox rewrote too much of this code (${changed} of ${base.length} tokens) to merge it safely`, closest: { text: theirsText } };
+  return { from: theirsText, to: result.merged, edits: result.edits, renames: [...region.names].filter(([name, value]) => name !== value) };
+}
+
 function isPlainText(from) {
   const tokens = tokenize(from);
   return !tokens.some((token, index) => isRenameable(tokens, index));
@@ -159,7 +281,13 @@ function portList(newText, patches) {
       continue;
     }
     if (!hits.length) {
-      results.push({ status: 'failed', from, reason: 'not found', closest: findBestPrefix(newText, entry.compiled.tokens) });
+      const merged = count === 1 ? mergeChanged(newText, from, to, shared, inFile) : null;
+      if (merged && merged.from !== undefined) {
+        results.push({ status: 'merged', from: merged.from, to: merged.to, count: 1, renames: merged.renames, edits: merged.edits });
+        continue;
+      }
+      const closest = findBestPrefix(newText, entry.compiled.tokens);
+      results.push({ status: 'failed', from, reason: merged ? merged.reason : 'not found', closest: merged && merged.closest ? merged.closest : closest });
       continue;
     }
     const plain = isPlainText(from);
@@ -180,4 +308,4 @@ function apply(text, list) {
   return out;
 }
 
-module.exports = { portList, apply, tokenize, compile, rewrite, isRenameable, findBestPrefix, templateIdentifiers };
+module.exports = { portList, apply, tokenize, compile, rewrite, isRenameable, findBestPrefix, templateIdentifiers, mergeEdits, locateEdited, mergeChanged };

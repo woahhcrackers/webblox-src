@@ -11,7 +11,8 @@ install the result.
    The first run for a build takes a few minutes. Later runs reuse the saved function match.
 2. Read `.cache/engine-update/<version>/report.md`. It lists every patch with its status, anything worth
    checking by hand, and what the contract checks found.
-3. Run `npm run autoport -- --smoke` to boot the stage in a headless browser.
+3. Run `npm run autoport -- --smoke` to boot the stage in a headless browser. When the boot fails, the smoke test prints
+   the last console errors and saves the whole console next to the screenshot.
 4. Run `npm run autoport -- --apply`, restart the server and play a few games. `--apply` swaps in the stage,
    updates the version in `server/config.js`, `public/index.html` and `TODO.md`, and replaces the plans in
    `tools/backport`. `npm run autoport -- --rollback` undoes all of that.
@@ -44,11 +45,22 @@ only with `--allow-partial`.
 ### How it checks itself
 
 The function matcher is only a starting point. It compares both builds using strings, call graphs, constants
-and vtables, and matches about 97% of the code between real builds. Its weak answers can be wrong, so a patch
-never trusts them. Each patch describes the code it edits as a small pattern with holes, and a hole binds
+and vtables. From 0.745 to 0.746 it matched 135,359 of 167,913 functions, which cover 88% of the old code. Its
+weak answers can be wrong, so a patch never trusts them. Each patch describes the code it edits as a small pattern with holes, and a hole binds
 to whatever the new build has there: a struct offset, a local or a callee. A missing or ambiguous site fails
 that one unit with the closest match and a code listing. The unit rolls back and the others carry on, so a
 single run reports every problem at once.
+
+A reference with no direct match isn't a failure yet. These checks look for its new home, and the report lists every answer under "Worth checking by hand":
+
+| Problem | How the tool resolves it |
+| --- | --- |
+| The linker merged identical functions, or a function became a thunk | Follows the aligned call sites of matched callers to the function they now call |
+| A function only lives in a vtable or an ops table | Finds a new function with the same callees and the same table contents, the same stores from the same fields, or the same neighbours in its table |
+| A fuzzy match picked a function that does different work | The store comparison catches it and picks one that does the same stores |
+| The compiler reordered the statements around a data address | Matches each constant by how the next instructions use it, keeping data and BSS apart |
+| Roblox added virtual methods to a class the backport calls | Reads the receiver's vtable from its getter and moves the call to the method's new offset |
+| Roblox edited code inside a `WebClient.js` patch | Merges the edit into the patch when it falls in code the patch keeps, and stops with the conflicting text when it doesn't |
 
 After porting, the contract checks test what the JavaScript side assumes:
 

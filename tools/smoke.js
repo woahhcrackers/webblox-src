@@ -22,6 +22,8 @@ const PLANS = STAGE ? path.join(STAGE, 'plans') : path.join(__dirname, 'backport
 const PROFILE = JSON.parse(fs.readFileSync(path.join(PLANS, 'profile.json'), 'utf8'));
 const THEME_ADDRESS = PROFILE.themeAddress;
 const OUT = STAGE ? path.join(STAGE, 'smoke.png') : path.join(BASE, '.cache', 'smoke.png');
+const CONSOLE_OUT = OUT.replace(/\.png$/, '-console.log');
+const CONSOLE_TAIL = 20;
 const STAGE_ENV = STAGE ? {
   WEBBLOX_ENGINE_DIR: path.join(STAGE, 'public', 'engine'),
   WEBBLOX_GEN_DIR: path.join(STAGE, 'public', 'gen'),
@@ -73,7 +75,18 @@ async function main() {
 
     const tab = cdp(page.webSocketDebuggerUrl);
     await tab.opened;
+    const consoleLines = [];
+    const valueText = item => (item.value !== undefined ? String(item.value) : item.description || item.type);
+    tab.on('Runtime.consoleAPICalled', ({ type, args: items = [] }) => consoleLines.push(`${type}: ${items.map(valueText).join(' ')}`));
+    tab.on('Runtime.exceptionThrown', ({ exceptionDetails = {} }) => consoleLines.push(`exception: ${exceptionDetails.exception ? exceptionDetails.exception.description || exceptionDetails.exception.value : exceptionDetails.text}`));
+    await tab.send('Runtime.enable');
     await tab.send('Page.enable');
+    const saveConsole = () => {
+      fs.mkdirSync(path.dirname(CONSOLE_OUT), { recursive: true });
+      fs.writeFileSync(CONSOLE_OUT, `${consoleLines.join('\n')}\n`);
+    };
+    process.on('exit', saveConsole);
+    tab.consoleLines = consoleLines;
     await tab.send('Page.navigate', { url: `http://localhost:${port}/?launcher=roblox` });
 
     const isolated = await waitFor(() => tab.evaluate('window.crossOriginIsolated === true'), 20);
@@ -81,6 +94,12 @@ async function main() {
 
     const loaded = await waitFor(() => tab.evaluate("(() => { const o = document.getElementById('loading-overlay'); return !o || o.hidden || o.classList.contains('loading-exiting'); })()"), TIMEOUT_S);
     check('loader finishes and the launcher starts', Boolean(loaded));
+    if (!loaded) {
+      const problems = consoleLines.filter(line => /^(error|exception|warning|assert)|abort|RuntimeError|unreachable|Aborted/i.test(line));
+      console.log(`\n  last console problems (all output in ${path.relative(BASE, CONSOLE_OUT)}):`);
+      for (const line of problems.slice(-CONSOLE_TAIL)) console.log(`    ${line.slice(0, 400)}`);
+      console.log('');
+    }
 
     const theme = await waitFor(() => tab.evaluate(`(() => { const M = window.Module; const H = M && (M.HEAP32 || (M.wasmMemory && new Int32Array(M.wasmMemory.buffer))); return H ? H[${THEME_ADDRESS} >> 2] : null; })()`), 30);
     check('device theme reaches the engine', theme === 1 || theme === 2, theme === 1 ? 'light' : theme === 2 ? 'dark' : String(theme));
