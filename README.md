@@ -55,3 +55,5 @@ To use without the Node server, see [Wisp mode](docs/usage.md#wisp-mode).
 | Stuck loading while window is hidden | Keep the window visible. |
 | Join failing with 401 or 403 | Cookie/session expired. Sign in again. |
 | Joins hang | Run `npm run flags` to see what Roblox changed since the flag pin, and `npm run flags -- bisect start` to find the flag. See [Pinning the flags](docs/maintaining.md#pinning-the-flags). |
+
+leak = ban
