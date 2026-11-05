@@ -1,36 +1,35 @@
 {
-  "version": "version-75f1039cb4964863",
+  "version": "version-db62701aba0b4bcd",
   "wasm": {
     "functions": {
-      "PTHREAD_CREATE": 464,
-      "PTHREAD_SELF": 163376,
-      "OPERATOR_NEW": 166572,
-      "FILL_PARTICLES": 14472,
-      "CURVE_TABLE": 14473,
-      "CURVE_COPY": 14414,
-      "SHADOW_UPDATE": 17978,
-      "TILE_JOB": 17952,
-      "RENDER_OUTER": 17050,
-      "RENDER_PERFORM": 17051,
-      "LIGHTING": 19374,
-      "LIGHT_UPLOAD": 17775,
-      "RASTER_STATE": 135466,
-      "RASTER_WRITER": 17886,
-      "CULL_TREE": 17347,
-      "PACK_RECT": 17822,
-      "RECT_OF": 17830,
-      "CLEAR_PACKER": 17836,
-      "SCENE_PREPARE": 17417,
-      "BOUNDS_UPDATE": 14541,
-      "OCCLUSION": 14524,
-      "RENDER_CONFIG": 17320,
-      "TEXTURE_MARK": 18889,
-      "LOCKED_GATHER": 15523,
-      "LOCKED_MARK_B": 16176,
-      "LOCKED_MARK_C": 17785,
-      "CLUSTER_PREPARE": 15520,
-      "CLUSTER_DRAW": 15573,
-      "CLUSTER_NEW": 15476
+      "PTHREAD_CREATE": 415,
+      "PTHREAD_SELF": 164336,
+      "OPERATOR_NEW": 167600,
+      "FILL_PARTICLES": 14503,
+      "CURVE_TABLE": 14419,
+      "CURVE_COPY": 14436,
+      "SHADOW_UPDATE": 17986,
+      "TILE_JOB": 18028,
+      "RENDER_OUTER": 17143,
+      "RENDER_PERFORM": 17080,
+      "LIGHTING": 19451,
+      "LIGHT_UPLOAD": 17834,
+      "RASTER_STATE": 136394,
+      "CULL_TREE": 17459,
+      "PACK_RECT": 17884,
+      "RECT_OF": 17885,
+      "CLEAR_PACKER": 17882,
+      "SCENE_PREPARE": 17443,
+      "BOUNDS_UPDATE": 15326,
+      "OCCLUSION": 15309,
+      "RENDER_CONFIG": 17482,
+      "TEXTURE_MARK": 18919,
+      "LOCKED_GATHER": 14912,
+      "LOCKED_MARK_B": 16165,
+      "LOCKED_MARK_C": 17842,
+      "CLUSTER_PREPARE": 14951,
+      "CLUSTER_DRAW": 14878,
+      "CLUSTER_NEW": 14927
     },
     "constants": {
       "CLUSTER_FIELDS": [
@@ -39,60 +38,60 @@
         300
       ],
       "BATCH_VECTOR": [
-        18080148,
-        18080152,
-        18080156
+        18009836,
+        18009840,
+        18009844
       ],
       "MAIN_EXIT_TEXT": "[LIFECYCLE] no startup place id; exiting\n"
     }
   },
   "windows": "version-5a21b87bbc2641cf",
-  "themeAddress": 24207536,
+  "themeAddress": 24316272,
   "systemTheme": {
     "vtableSlots": [
-      5868,
-      5869,
-      5870,
-      5871
+      5881,
+      5882,
+      5883,
+      5884
     ],
     "typeIndex": 2,
     "valueOffset": 3600,
-    "patchedSha256": "bedba389f4e922999ff630c4e21ab7bc05c46a29755cb237b9bdf0a11358daa2",
-    "vtableAddress": 2921396
+    "vtableAddress": 2940468,
+    "patchedSha256": "fb19b22d8d8ecd95690992875fb6cc3466f461f2569b20553e4d1e6b4ad6c6af"
   },
   "gateConstants": {
     "functions": [
-      19808,
-      19724
+      19807,
+      19808
     ],
-    "apiAllowlistFlag": 8196232,
+    "apiAllowlistFlag": 8258972,
     "vulkanName": "vulkan_desktop",
     "webPackName": "glsles3_web",
     "computeCapability": 94
   },
   "lightingGates": [
     {
-      "func": 19808,
-      "from": "4188a1f4032d0000410146",
-      "to": "4188a1f4032d0000410246"
+      "func": 19807,
+      "from": "419c8bf8032d0000410146",
+      "to": "419c8bf8032d0000410246"
+    },
+    {
+      "func": 19807,
+      "from": "41efc5c40010",
+      "to": "41cda6840110"
     },
     {
       "func": 19808,
-      "from": "4181a1c40010",
-      "to": "41e3c8830110"
+      "from": "419c8bf8032d0000410146",
+      "to": "419c8bf8032d0000410246"
     },
     {
-      "func": 19724,
-      "from": "4188a1f4032d0000410146",
-      "to": "4188a1f4032d0000410246"
+      "func": 19808,
+      "from": "41efc5c40010",
+      "to": "41cda6840110"
     },
     {
-      "func": 19724,
-      "from": "4181a1c40010",
-      "to": "41e3c8830110"
-    },
-    {
-      "func": 19724,
+      "func": 19808,
       "from": "2d005e4101470d00",
       "to": "2d005e4101460d00"
     }
@@ -315,43 +314,43 @@
   ],
   "webClient": [
     [
-      "function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var r=1,t=0;e.port1.onmessage=async function(){var n=performance.now()-t;n<r&&await new Promise(function(a){setTimeout(a,r-n)}),t=performance.now();try{await l._main_loop_iteration()}catch(a){console.error(\"main_loop_iteration threw\",a)}e.port2.postMessage(0)},e.port2.postMessage(0)}}",
-      "function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var b=!1,t=0,f=typeof requestAnimationFrame==\"function\"&&typeof document!=\"undefined\";async function k(){if(b||window.__webbloxFrameHold&&window.__webbloxFrameHold(k))return;b=!0;var s=performance.now();Ze.fresh&&Ze.fresh();var g=window.__webgpuGL;g&&(g.inIteration=!0);try{await l._main_loop_iteration()}catch(a){console.error(\"main_loop_iteration threw\",a)}g&&g.frameEnd();t=performance.now(),b=!1;window.__webbloxFrameLate&&window.__webbloxFrameLate(t-s,k)}function d(){requestAnimationFrame(d),k()}e.port1.onmessage=function(){(!f||document.hidden||performance.now()-t>100)&&k(),setTimeout(function(){e.port2.postMessage(0)},16)},f&&requestAnimationFrame(d),e.port2.postMessage(0)}}",
+      "function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var r=1,t=0;e.port1.onmessage=async function(){var n=performance.now()-t;n<r&&await new Promise(function(a){setTimeout(a,r-n)}),t=performance.now();try{await l._main_loop_iteration()}catch(a){console.error(\"main_loop_iteration threw\",a),l.reportEngineError?.(a)}e.port2.postMessage(0)},e.port2.postMessage(0)}}",
+      "function In(){if(!l._mainLoopChan){var e=new MessageChannel;l._mainLoopChan=e;var b=!1,t=0,f=typeof requestAnimationFrame==\"function\"&&typeof document!=\"undefined\";async function k(){if(b||window.__webbloxFrameHold&&window.__webbloxFrameHold(k))return;b=!0;var s=performance.now();Qe.fresh&&Qe.fresh();var g=window.__webgpuGL;g&&(g.inIteration=!0);try{await l._main_loop_iteration()}catch(a){console.error(\"main_loop_iteration threw\",a),l.reportEngineError?.(a)}g&&g.frameEnd();t=performance.now(),b=!1;window.__webbloxFrameLate&&window.__webbloxFrameLate(t-s,k)}function d(){requestAnimationFrame(d),k()}e.port1.onmessage=function(){(!f||document.hidden||performance.now()-t>100)&&k(),setTimeout(function(){e.port2.postMessage(0)},16)},f&&requestAnimationFrame(d),e.port2.postMessage(0)}}",
       1
     ],
     [
-      "Ze=()=>performance.timeOrigin+performance.now()",
-      "Ze=typeof document==\"undefined\"?()=>performance.timeOrigin+performance.now():((e,n=0,c=0,f=()=>(n++&15)==0?c=e+performance.now():c)=>(f.fresh=()=>{n=0},f))(performance.timeOrigin)",
+      "Qe=()=>performance.timeOrigin+performance.now()",
+      "Qe=typeof document==\"undefined\"?()=>performance.timeOrigin+performance.now():((e,n=0,c=0,f=()=>(n++&15)==0?c=e+performance.now():c)=>(f.fresh=()=>{n=0},f))(performance.timeOrigin)",
       1
     ],
     [
-      "function jr(){a_(),Ee.__instrumented||(Ee.__instrumented=!0,O.instrumentWasmImports(Ee));var e=",
-      "function jr(){a_(),Ee.__instrumented||(Ee.__instrumented=!0,O.instrumentWasmImports(Ee));typeof window<\"u\"&&(window.__webbloxImportPatches||[]).forEach(p=>p(Ee,Ce));typeof window>\"u\"&&globalThis.__wbThreadGl&&(importScripts(location.origin+\"/js/gl-ops.js\",location.origin+\"/js/gl-thread.js\"),globalThis.__wbInstallThreadGl(Ee,Ce));var e=",
+      "function Jr(){c_(),We.__instrumented||(We.__instrumented=!0,G.instrumentWasmImports(We));var e=",
+      "function Jr(){c_(),We.__instrumented||(We.__instrumented=!0,G.instrumentWasmImports(We));typeof window<\"u\"&&(window.__webbloxImportPatches||[]).forEach(p=>p(We,Ae));typeof window>\"u\"&&globalThis.__wbThreadGl&&(importScripts(location.origin+\"/js/gl-ops.js\",location.origin+\"/js/gl-thread.js\"),globalThis.__wbInstallThreadGl(We,Ae));var e=",
       1
     ],
     [
-      "e.postMessage({cmd:1,handlers:t,wasmMemory:Ce,wasmModule:fe})",
-      "e.postMessage({cmd:1,handlers:t,wasmMemory:Ce,wasmModule:fe,wbGl:globalThis.__webbloxThreadGl})",
+      "e.postMessage({cmd:1,handlers:t,wasmMemory:Ae,wasmModule:de})",
+      "e.postMessage({cmd:1,handlers:t,wasmMemory:Ae,wasmModule:de,wbGl:globalThis.__webbloxThreadGl})",
       1
     ],
     [
-      "Ce=t.wasmMemory,Gr(),fe=t.wasmModule,zr(),ri(),Nr()",
-      "Ce=t.wasmMemory,Gr(),fe=t.wasmModule,globalThis.__wbThreadGl=t.wbGl,zr(),ri(),Nr()",
+      "Ae=t.wasmMemory,Vr(),de=t.wasmModule,$r(),oi(),Hr()",
+      "Ae=t.wasmMemory,Vr(),de=t.wasmModule,globalThis.__wbThreadGl=t.wbGl,$r(),oi(),Hr()",
       1
     ],
     [
-      "try{await di(t.start_routine,t.arg)}",
-      "try{t.arg===2119827488?await globalThis.__wbHelperLoop(ie,Ce):await di(t.start_routine,t.arg)}",
+      "try{await bi(t.start_routine,t.arg)}",
+      "try{t.arg===2119827488?await globalThis.__wbHelperLoop(se,Ae):await bi(t.start_routine,t.arg)}",
       1
     ],
     [
-      "n_(ie),fe=c,ie}function r(s)",
-      "n_(ie),fe=c,globalThis.__webbloxEngineExports=ie,ie}function r(s)",
+      "s_(se),de=c,se}function r(s)",
+      "s_(se),de=c,globalThis.__webbloxEngineExports=se,se}function r(s)",
       1
     ],
     [
-      "console.log(\"[WebView JS] Setting iframe src to:\",s),D.src=s",
-      "console.log(\"[WebView JS] Setting iframe src to:\",s),D.src=window.__webbloxWebViewUrl?window.__webbloxWebViewUrl(s):s",
+      "console.log(\"[WebView JS] Setting iframe src to:\",s),E.src=s",
+      "console.log(\"[WebView JS] Setting iframe src to:\",s),E.src=window.__webbloxWebViewUrl?window.__webbloxWebViewUrl(s):s",
       1
     ]
   ],

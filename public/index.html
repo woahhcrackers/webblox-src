@@ -8,7 +8,7 @@
         var M = window.Module;
         var heap = M && (M.HEAP32 || (M.wasmMemory && new Int32Array(M.wasmMemory.buffer)));
         if (!heap) return false;
-        heap[24207536 >> 2] = scheme.matches ? 2 : 1;
+        heap[24316272 >> 2] = scheme.matches ? 2 : 1;
         return true;
       };
       var timer = setInterval(function () {
@@ -664,7 +664,7 @@
         workerStubUrl: '/engine/stub.js'
       };
 
-      var version = 'version-75f1039cb4964863';
+      var version = 'version-db62701aba0b4bcd';
       window.__webbloxEngineVersion = version;
       localStorage.setItem('clientVersion_prod', JSON.stringify({
         clientVersionUpload: version,

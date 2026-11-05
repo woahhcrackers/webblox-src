@@ -290,5 +290,7 @@
     "ExcludeExternalIdentityLogin": true,
     "ExcludeExternalIdentityOtherSignInOptions": true,
     "ExternalIdentityAppleUsesBrowserSignIn": false,
-    "ShouldDeeplinkToReferral": false
+    "ShouldDeeplinkToReferral": false,
+    "EnableAvatarUfrTimeoutDialog": false,
+    "ShowAppIconSetting": false
 }
